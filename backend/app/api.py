@@ -1,0 +1,287 @@
+import asyncio
+from html import escape
+import json
+from pathlib import Path
+import re
+from urllib.parse import quote
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import Response, StreamingResponse
+from pydantic import BaseModel, Field
+
+from .assessment_agent import AssessmentAgent
+from .domain import (
+    AgentEvent,
+    GenerationRun,
+    Learner,
+    LearnerProfile,
+    ProfileUpdate,
+)
+from .knowledge import KnowledgeBase, TutorAnswer
+from .learning_graph import LearningGraph
+from .model_gateway import MockProvider
+from .path_agent import LearningPath, PathAgent
+from .profile_agent import extract_profile
+from .repository import Repository
+from .resource_agents import LearningResource, ResourceBundle
+from .safety import SafetyService
+from .stream import RunStream
+
+
+class CreateLearnerRequest(BaseModel):
+    persona_id: str
+    name: str | None = None
+
+
+class ProfileChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+
+
+class CreateRunRequest(BaseModel):
+    topic: str = Field(default="神经网络", min_length=1, max_length=100)
+
+
+class TutorRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=1000)
+
+
+class AssessmentRequest(BaseModel):
+    phase: str = "post"
+    answers: dict[str, int]
+
+
+def _load_personas(data_root: Path) -> list[dict]:
+    payload = json.loads((data_root / "personas.json").read_text(encoding="utf-8"))
+    return payload["personas"]
+
+
+def _require_learner(repository: Repository, learner_id: str) -> Learner:
+    learner = repository.get_learner(learner_id)
+    if learner is None:
+        raise HTTPException(status_code=404, detail="learner_not_found")
+    return learner
+
+
+def _download_payload(resource: LearningResource) -> tuple[str, str, str]:
+    safe_title = re.sub(r"[^\w\u4e00-\u9fff-]+", "-", resource.title).strip("-")
+    if resource.type == "document":
+        return f"{safe_title}.md", "text/markdown; charset=utf-8", resource.content["markdown"]
+    if resource.type == "codelab":
+        return f"{safe_title}.py", "text/x-python; charset=utf-8", resource.content["solution"]
+    if resource.type == "animation":
+        return f"{safe_title}.html", "text/html; charset=utf-8", resource.content["html"]
+    if resource.type == "slides":
+        slides = "".join(
+            f"<section><small>{escape(slide['kicker'])}</small>"
+            f"<h2>{escape(slide['title'])}</h2>"
+            f"<p>{escape(slide['body'])}</p></section>"
+            for slide in resource.content["slides"]
+        )
+        html = (
+            "<!doctype html><html lang='zh-CN'><meta charset='utf-8'>"
+            "<style>body{margin:0;font-family:system-ui;background:#f5f0e7;color:#15324a}"
+            "section{min-height:100vh;display:grid;align-content:center;padding:8vw;"
+            "border-bottom:1px solid #bbb}small{color:#e25d3f;font-weight:700}"
+            "h2{font-size:clamp(34px,7vw,80px);margin:.2em 0}p{font-size:clamp(18px,3vw,30px)}"
+            "</style>"
+            f"{slides}</html>"
+        )
+        return f"{safe_title}.html", "text/html; charset=utf-8", html
+    return (
+        f"{safe_title}.json",
+        "application/json; charset=utf-8",
+        json.dumps(resource.content, ensure_ascii=False, indent=2),
+    )
+
+
+def build_router(
+    *,
+    repository: Repository,
+    knowledge_base: KnowledgeBase,
+    data_root: Path,
+) -> APIRouter:
+    router = APIRouter(prefix="/api")
+    personas = _load_personas(data_root)
+    persona_index = {item["id"]: item for item in personas}
+    splitter = RunStream(repository)
+    safety = SafetyService()
+    path_agent = PathAgent()
+    assessment_agent = AssessmentAgent()
+    provider = MockProvider()
+    graph = LearningGraph(ResourceBundle(), provider)
+
+    async def execute_run(run: GenerationRun, profile: LearnerProfile) -> None:
+        repository.update_run(run.id, status="running", progress=3)
+        try:
+            async for event in graph.generate(run.id, profile, run.topic):
+                repository.append_event(event)
+                resource_payload = event.data.get("resource")
+                if resource_payload:
+                    repository.save_resource(
+                        run.id, LearningResource.model_validate(resource_payload)
+                    )
+                progress = min(96, 3 + event.sequence * 8)
+                repository.update_run(
+                    run.id,
+                    status="running",
+                    progress=progress,
+                )
+                await splitter.publish(event)
+
+            final_event = repository.list_events(run.id)[-1]
+            repository.update_run(
+                run.id,
+                status=final_event.status,
+                progress=100 if final_event.status == "completed" else 92,
+            )
+        except Exception as exc:
+            sequence = len(repository.list_events(run.id)) + 1
+            failure = AgentEvent(
+                sequence=sequence,
+                run_id=run.id,
+                agent="orchestrator",
+                phase="run",
+                status="failed",
+                summary="资源生成失败，请稍后重试",
+                data={"error": type(exc).__name__},
+            )
+            repository.append_event(failure)
+            repository.update_run(
+                run.id,
+                status="failed",
+                progress=0,
+                error=str(exc),
+            )
+            await splitter.publish(failure)
+
+    @router.get("/personas")
+    def get_personas() -> dict:
+        return {"personas": personas}
+
+    @router.post("/learners", status_code=201)
+    def create_learner(request: CreateLearnerRequest) -> Learner:
+        persona = persona_index.get(request.persona_id)
+        if persona is None:
+            raise HTTPException(status_code=404, detail="persona_not_found")
+        learner = Learner(
+            id=uuid4().hex,
+            name=request.name or persona["name"],
+            persona_id=request.persona_id,
+            profile=LearnerProfile.model_validate(persona["profile"]),
+        )
+        return repository.create_learner(learner)
+
+    @router.get("/learners/{learner_id}/profile")
+    def get_profile(learner_id: str) -> dict:
+        learner = _require_learner(repository, learner_id)
+        return {"learner": learner.model_dump(mode="json"), "profile": learner.profile.model_dump()}
+
+    @router.post("/learners/{learner_id}/profile/chat")
+    def chat_profile(learner_id: str, request: ProfileChatRequest) -> ProfileUpdate:
+        learner = _require_learner(repository, learner_id)
+        result = safety.check(request.message)
+        if not result.allowed:
+            raise HTTPException(status_code=422, detail=result.reason)
+        update = extract_profile(learner.profile, request.message)
+        repository.update_profile(learner_id, update.profile)
+        return update
+
+    @router.post("/learners/{learner_id}/runs", status_code=202)
+    async def create_run(learner_id: str, request: CreateRunRequest) -> GenerationRun:
+        learner = _require_learner(repository, learner_id)
+        run = GenerationRun(
+            id=uuid4().hex,
+            learner_id=learner_id,
+            topic=request.topic,
+        )
+        repository.create_run(run)
+        asyncio.create_task(execute_run(run, learner.profile))
+        return run
+
+    @router.get("/runs/{run_id}")
+    def get_run(run_id: str) -> dict:
+        run = repository.get_run(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="run_not_found")
+        return {
+            **run.model_dump(mode="json"),
+            "events": [event.model_dump(mode="json") for event in repository.list_events(run_id)],
+            "resources": [
+                resource.model_dump(mode="json")
+                for resource in repository.list_resources(run_id)
+            ],
+        }
+
+    @router.get("/runs/{run_id}/stream")
+    async def stream_run(run_id: str) -> StreamingResponse:
+        if repository.get_run(run_id) is None:
+            raise HTTPException(status_code=404, detail="run_not_found")
+
+        async def frames():
+            async for event in splitter.stream(run_id):
+                payload = json.dumps(event.model_dump(mode="json"), ensure_ascii=False)
+                yield f"event: agent\ndata: {payload}\n\n"
+
+        return StreamingResponse(
+            frames(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @router.get("/resources/{resource_id}")
+    def get_resource(resource_id: str) -> LearningResource:
+        resource = repository.get_resource(resource_id)
+        if resource is None:
+            raise HTTPException(status_code=404, detail="resource_not_found")
+        return resource
+
+    @router.get("/resources/{resource_id}/download")
+    def download_resource(resource_id: str) -> Response:
+        resource = repository.get_resource(resource_id)
+        if resource is None:
+            raise HTTPException(status_code=404, detail="resource_not_found")
+        filename, media_type, content = _download_payload(resource)
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"
+            },
+        )
+
+    @router.post("/learners/{learner_id}/paths")
+    def create_learning_path(learner_id: str) -> LearningPath:
+        learner = _require_learner(repository, learner_id)
+        return path_agent.build(learner)
+
+    @router.post("/learners/{learner_id}/tutor")
+    def tutor(learner_id: str, request: TutorRequest) -> TutorAnswer:
+        _require_learner(repository, learner_id)
+        result = safety.check(request.question)
+        if not result.allowed:
+            return TutorAnswer(
+                text="这个问题涉及不安全内容，系统不能提供相关帮助。",
+                refused=True,
+                refusal_reason=result.reason,
+            )
+        return knowledge_base.answer(request.question)
+
+    @router.get("/assessments/questions")
+    def assessment_questions() -> dict:
+        return {"questions": assessment_agent.public_questions()}
+
+    @router.post("/learners/{learner_id}/assessments")
+    def submit_assessment(learner_id: str, request: AssessmentRequest):
+        learner = _require_learner(repository, learner_id)
+        try:
+            result = assessment_agent.grade(learner.profile, request.answers)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        repository.update_profile(learner_id, result.updated_profile)
+        return result
+
+    return router

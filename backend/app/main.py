@@ -1,10 +1,38 @@
+from pathlib import Path
+
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
+from .api import build_router
 from .config import load_settings
+from .knowledge import KnowledgeBase
+from .repository import Repository
 
 
-def create_app() -> FastAPI:
+def create_app(data_dir: Path | None = None) -> FastAPI:
+    backend_root = Path(__file__).resolve().parents[1]
+    runtime_dir = data_dir or (backend_root / "data" / "runtime")
+    repository = Repository(runtime_dir / "learnflow.sqlite3")
+    repository.initialize()
+
     app = FastAPI(title="LearnFlow API")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    app.state.repository = repository
+    app.include_router(
+        build_router(
+            repository=repository,
+            knowledge_base=KnowledgeBase(
+                backend_root / "data" / "knowledge" / "ai_intro"
+            ),
+            data_root=backend_root / "data",
+        )
+    )
 
     @app.get("/api/health")
     def health() -> dict[str, str]:
