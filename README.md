@@ -1,0 +1,117 @@
+# 知序 LearnFlow
+
+知序 LearnFlow 是一个面向《人工智能导论》的个性化学习多智能体 Web 应用。系统通过自然语言构建动态学生画像，由不同角色的智能体协作生成六类学习资源，并形成“画像—资源—路径—辅导—评估—画像更新”的学习闭环。
+
+## 已实现能力
+
+- 对话式八维画像：先修知识、学习目标、认知风格、薄弱点、资源偏好、学习节奏、编程基础、兴趣方向。
+- 显式多智能体状态图：编排、课程分析、资源规划、六类资源智能体、质检和最终运行状态均有可重放事件。
+- 六类可下载资源：讲解文档、思维导图、分层练习、代码实验、演示课件、动画微课。
+- 个性化学习路径：根据目标和薄弱点重排节点，并给出资源媒介与推荐理由。
+- 有依据的智能辅导：课程知识库检索、来源展示、低证据拒答、提示注入拦截。
+- 学习评估闭环：五道课程题由后端评分，掌握度回写画像。
+- 离线完整演示：没有 API Key 时自动使用确定性 Mock 模型。
+- 真实模型适配：支持 OpenAI-compatible JSON Chat Completions 接口。
+
+## 快速启动
+
+环境要求：
+
+- Python 3.11+
+- Node.js 20.19+
+- `uv`
+- npm
+- 运行端到端测试时需安装 Google Chrome
+
+```bash
+cd backend
+uv sync --group dev
+
+cd ../frontend
+npm ci
+
+cd ..
+./scripts/dev.sh
+```
+
+打开：
+
+- Web：<http://127.0.0.1:5173>
+- API 健康检查：<http://127.0.0.1:8000/api/health>
+
+## 测试
+
+```bash
+./scripts/test-all.sh
+```
+
+当前自动化验证包括：
+
+- 后端单元与 API 测试。
+- 前端组件测试、TypeScript 检查和 Vite 生产构建。
+- Playwright + Google Chrome 完整主流程测试。
+- npm 依赖审计。
+
+## 真实模型配置
+
+默认无需密钥。需要启用兼容模型时：
+
+```bash
+export LEARNFLOW_MODEL_API_KEY='...'
+export LEARNFLOW_MODEL_BASE_URL='https://your-openai-compatible-endpoint.example/v1'
+export LEARNFLOW_MODEL_NAME='4.0Ultra'
+./scripts/dev.sh
+```
+
+也可参考 [.env.example](.env.example) 配置。密钥只由后端读取，不得写入前端或提交到仓库。
+
+> 当前提交环境没有真实模型密钥，因此真实模型的回答质量、费用和延迟尚未进行线上验收。完整演示以 Mock 模式为准。
+
+## 架构
+
+```text
+React/Vite
+   │ REST + 可重放 SSE
+   ▼
+FastAPI
+   ├─ SQLite Repository
+   ├─ LearningGraph
+   │  ├─ Profile / Curriculum / Resource Planner
+   │  ├─ Document / MindMap / Quiz / CodeLab / Slides / Animation
+   │  ├─ Review / Path / Tutor / Assessment
+   ├─ KnowledgeBase（中文 n-gram + 短语边界/否定前缀）
+   ├─ SafetyService
+   └─ ModelGateway
+      ├─ MockProvider（默认）
+      └─ OpenAICompatibleProvider
+```
+
+详细内容见 [系统规格](docs/superpowers/specs/2026-11-20-a3-personalized-learning-multi-agent-design.md) 和 [架构说明](docs/competition/architecture.md)。
+
+## 项目结构
+
+```text
+backend/                  FastAPI、智能体、课程知识库和测试
+frontend/                 React 学生端和浏览器测试
+docs/competition/         参赛技术文档
+docs/superpowers/         产品规格与实施计划
+scripts/                  启动、测试和打包脚本
+```
+
+## 已知边界
+
+- 第一版课程固定为《人工智能导论》，演示学生为虚拟数据。
+- 未实现生产级登录、多租户、教务系统对接和教师管理后台。
+- 动画微课为可播放 HTML/SVG 动画，不是高成本长视频。
+- 真实模型适配器已有自动化协议测试，但没有可用密钥进行线上质量评估。
+- 学习路径已具备动态重排逻辑，更细粒度的实时轨迹推荐仍可扩展。
+
+## 参赛文档
+
+- [赛题需求映射](docs/competition/requirements.md)
+- [系统架构](docs/competition/architecture.md)
+- [测试报告](docs/competition/test-report.md)
+- [部署手册](docs/competition/deployment.md)
+- [AI Coding 工具说明](docs/competition/ai-coding-statement.md)
+- [第三方许可证](docs/competition/third-party-licenses.md)
+- [7 分钟演示视频脚本](docs/competition/demo-video-script.md)

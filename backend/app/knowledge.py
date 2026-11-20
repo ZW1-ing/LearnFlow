@@ -43,6 +43,39 @@ def _ngrams(text: str) -> frozenset[str]:
     return frozenset(grams)
 
 
+QUESTION_FRAMES = re.compile(
+    r"什么是|是什么|为什么|为何|怎么样|怎么|如何|请问|请解释|解释一下|介绍一下|有哪些|区别"
+)
+NEGATIVE_PREFIXES = frozenset("无非半反")
+
+
+def _search_term(query: str) -> str:
+    cleaned = QUESTION_FRAMES.sub("", _normalize(query))
+    return re.sub(r"[^\w\u4e00-\u9fff]", "", cleaned)
+
+
+def _phrase_signal(term: str, text: str) -> float:
+    normalized = _normalize(text)
+    if len(term) < 2:
+        return 0
+    positions = [match.start() for match in re.finditer(re.escape(term), normalized)]
+    if not positions:
+        return 0
+    positive = False
+    contradictory = False
+    for position in positions:
+        previous = normalized[position - 1] if position else ""
+        if previous in NEGATIVE_PREFIXES and not term.startswith(previous):
+            contradictory = True
+        else:
+            positive = True
+    if positive:
+        return 0.45
+    if contradictory:
+        return -0.5
+    return 0
+
+
 class KnowledgeBase:
     def __init__(self, root: Path):
         self._chunks = self._load(root)
@@ -73,14 +106,18 @@ class KnowledgeBase:
         return chunks
 
     def search(self, query: str, limit: int = 4) -> list[RetrievedChunk]:
-        query_grams = _ngrams(query)
+        term = _search_term(query)
+        query_grams = _ngrams(term or query)
         if not query_grams:
             return []
 
         scored: list[RetrievedChunk] = []
         for chunk in self._chunks:
             overlap = len(query_grams & chunk.ngrams)
-            score = overlap / len(query_grams)
+            lexical_score = overlap / len(query_grams)
+            phrase_signal = _phrase_signal(term, chunk.text)
+            length_penalty = 0.03 * max(0, len(_normalize(chunk.text)) - 120) / 100
+            score = max(0, lexical_score + phrase_signal - length_penalty)
             if score >= 0.12:
                 scored.append(
                     RetrievedChunk(text=chunk.text, source=chunk.source, score=score)
@@ -103,9 +140,18 @@ class KnowledgeBase:
                 refusal_reason="insufficient_evidence",
             )
 
-        evidence = " ".join(item.text for item in hits)
+        top_score = hits[0].score
+        primary_hits = [item for item in hits if item.score >= max(0.12, top_score * 0.78)]
+        evidence = " ".join(item.text for item in primary_hits)
+        sources: list[Source] = []
+        seen_sources: set[tuple[str, str]] = set()
+        for item in primary_hits:
+            key = (item.source.path, item.source.knowledge_point)
+            if key not in seen_sources:
+                seen_sources.add(key)
+                sources.append(item.source)
         return TutorAnswer(
             text=f"根据课程资料：{evidence}",
-            sources=[item.source for item in hits],
+            sources=sources,
             refused=False,
         )

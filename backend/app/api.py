@@ -20,13 +20,14 @@ from .domain import (
 )
 from .knowledge import KnowledgeBase, TutorAnswer
 from .learning_graph import LearningGraph
-from .model_gateway import MockProvider
+from .model_gateway import create_provider
 from .path_agent import LearningPath, PathAgent
 from .profile_agent import extract_profile
 from .repository import Repository
 from .resource_agents import LearningResource, ResourceBundle
 from .safety import SafetyService
 from .stream import RunStream
+from .config import load_settings
 
 
 class CreateLearnerRequest(BaseModel):
@@ -108,8 +109,9 @@ def build_router(
     safety = SafetyService()
     path_agent = PathAgent()
     assessment_agent = AssessmentAgent()
-    provider = MockProvider()
+    provider = create_provider(load_settings())
     graph = LearningGraph(ResourceBundle(), provider)
+    background_tasks: set[asyncio.Task] = set()
 
     async def execute_run(run: GenerationRun, profile: LearnerProfile) -> None:
         repository.update_run(run.id, status="running", progress=3)
@@ -196,7 +198,9 @@ def build_router(
             topic=request.topic,
         )
         repository.create_run(run)
-        asyncio.create_task(execute_run(run, learner.profile))
+        task = asyncio.create_task(execute_run(run, learner.profile))
+        background_tasks.add(task)
+        task.add_done_callback(background_tasks.discard)
         return run
 
     @router.get("/runs/{run_id}")
