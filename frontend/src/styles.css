@@ -1130,6 +1130,34 @@ h1 {
   gap: 16px;
 }
 
+.page-next-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 0;
+  border-top: 1px solid rgba(21, 50, 74, 0.13);
+  border-bottom: 1px solid rgba(21, 50, 74, 0.13);
+}
+
+.page-next-actions > div {
+  margin-right: auto;
+}
+
+.page-next-actions strong,
+.page-next-actions span {
+  display: block;
+}
+
+.page-next-actions strong {
+  font-size: 14px;
+}
+
+.page-next-actions span {
+  margin-top: 3px;
+  color: #748187;
+  font-size: 10px;
+}
+
 .progress-copy {
   display: flex;
   gap: 8px;

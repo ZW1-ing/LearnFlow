@@ -1,14 +1,18 @@
-import { AlertCircle, Clock3, LoaderCircle, Sparkles } from "lucide-react";
-import { useState } from "react";
+import { AlertCircle, ArrowRight, Clock3, LoaderCircle, Sparkles } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import { api } from "../api";
 import AgentTimeline from "../components/AgentTimeline";
 import ResourcePanel from "../components/ResourcePanel";
 import type { AgentEvent, Learner, LearningResource } from "../types";
+import type { WorkspaceState, WorkspaceTarget } from "../workspace";
 
 interface Props {
   learner: Learner | null;
   onNeedLearner: () => void;
+  workspace: WorkspaceState;
+  onWorkspaceChange: (patch: Partial<WorkspaceState>) => void;
+  onNavigate: (target: WorkspaceTarget) => void;
 }
 
 const topics = [
@@ -19,12 +23,68 @@ const topics = [
   "人工智能概述",
 ];
 
-export default function StudioPage({ learner, onNeedLearner }: Props) {
-  const [topic, setTopic] = useState("神经网络");
+export default function StudioPage({
+  learner,
+  onNeedLearner,
+  workspace,
+  onWorkspaceChange,
+  onNavigate,
+}: Props) {
+  const [topic, setTopic] = useState(workspace.activeTopic);
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [resources, setResources] = useState<LearningResource[]>([]);
   const [generating, setGenerating] = useState(false);
+  const generatingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTopic(workspace.activeTopic);
+  }, [workspace.activeTopic, learner?.id]);
+
+  useEffect(() => {
+    if (
+      !learner ||
+      !workspace.latestRunId ||
+      resources.length > 0 ||
+      generatingRef.current
+    ) {
+      return;
+    }
+    let active = true;
+    generatingRef.current = true;
+    setGenerating(true);
+    setError(null);
+    api
+      .getRun(workspace.latestRunId)
+      .then((snapshot) => {
+        if (!active) return;
+        setEvents(snapshot.events);
+        setResources(snapshot.resources);
+        onWorkspaceChange({
+          latestRunStatus: snapshot.status as WorkspaceState["latestRunStatus"],
+          resourceCount: snapshot.resources.length,
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        onWorkspaceChange({
+          latestRunId: null,
+          latestRunStatus: "idle",
+          resourceCount: 0,
+        });
+        setError("上次资源运行已失效，请重新生成。");
+      })
+      .finally(() => {
+        if (active) {
+          generatingRef.current = false;
+          setGenerating(false);
+        }
+      });
+    return () => {
+      active = false;
+      generatingRef.current = false;
+    };
+  }, [learner, onWorkspaceChange, resources.length, workspace.latestRunId]);
 
   if (!learner) {
     return (
@@ -41,11 +101,25 @@ export default function StudioPage({ learner, onNeedLearner }: Props) {
 
   const generate = async () => {
     setGenerating(true);
+    generatingRef.current = true;
     setError(null);
     setEvents([]);
     setResources([]);
+    onWorkspaceChange({
+      activeTopic: topic,
+      latestRunId: null,
+      latestRunStatus: "queued",
+      resourceCount: 0,
+      pathGenerated: false,
+      lastAssessmentScore: null,
+      lastAssessmentAt: null,
+    });
     try {
       const run = await api.createRun(learner.id, topic);
+      onWorkspaceChange({
+        latestRunId: run.id,
+        latestRunStatus: "queued",
+      });
       await api.streamRun(run.id, (event) => {
         setEvents((current) =>
           current.some((item) => item.sequence === event.sequence)
@@ -55,13 +129,22 @@ export default function StudioPage({ learner, onNeedLearner }: Props) {
         if (event.data.resource?.id) {
           setResources((current) => [...current, event.data.resource!]);
         }
+        if (event.phase === "run" && event.status === "running") {
+          onWorkspaceChange({ latestRunStatus: "running" });
+        }
       });
       const snapshot = await api.getRun(run.id);
       setEvents(snapshot.events);
       setResources(snapshot.resources);
+      onWorkspaceChange({
+        latestRunStatus: snapshot.status as WorkspaceState["latestRunStatus"],
+        resourceCount: snapshot.resources.length,
+      });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "资源生成失败");
+      onWorkspaceChange({ latestRunStatus: "failed" });
     } finally {
+      generatingRef.current = false;
       setGenerating(false);
     }
   };
@@ -133,6 +216,22 @@ export default function StudioPage({ learner, onNeedLearner }: Props) {
           <ResourcePanel resources={resources} />
         </section>
       </div>
+
+      {completed > 0 && !generating ? (
+        <div className="page-next-actions">
+          <div>
+            <strong>资源已经准备好</strong>
+            <span>接下来确定学习顺序，或直接针对疑问继续学习。</span>
+          </div>
+          <button className="primary-button" onClick={() => onNavigate("path")}>
+            查看学习路径
+            <ArrowRight size={16} />
+          </button>
+          <button className="secondary-button" onClick={() => onNavigate("tutor")}>
+            进入智能辅导
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

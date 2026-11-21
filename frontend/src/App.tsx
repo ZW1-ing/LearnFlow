@@ -9,7 +9,7 @@ import {
   Route,
   Sparkles,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { api } from "./api";
 import WorkspaceBar from "./components/WorkspaceBar";
@@ -155,13 +155,13 @@ function App() {
     setActive("home");
   };
 
-  const navigate = (target: WorkspaceTarget) => {
+  const navigate = useCallback((target: WorkspaceTarget) => {
     setActive(target);
-  };
+  }, []);
 
-  const updateWorkspace = (patch: Partial<WorkspaceState>) => {
+  const updateWorkspace = useCallback((patch: Partial<WorkspaceState>) => {
     setWorkspace((current) => ({ ...current, ...patch }));
-  };
+  }, []);
 
   const currentHeading = headings[active] ?? headings.home;
 
@@ -258,7 +258,13 @@ function App() {
           />
         ) : null}
         {active === "studio" ? (
-          <StudioPage learner={learner} onNeedLearner={() => setActive("home")} />
+          <StudioPage
+            learner={learner}
+            onNeedLearner={() => setActive("home")}
+            workspace={workspace}
+            onWorkspaceChange={updateWorkspace}
+            onNavigate={navigate}
+          />
         ) : null}
         {active === "path" ? (
           <PathPage learner={learner} onNeedLearner={() => setActive("home")} />

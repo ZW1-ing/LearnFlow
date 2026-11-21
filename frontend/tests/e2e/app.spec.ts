@@ -38,6 +38,11 @@ test("complete core learner journey", async ({ page }) => {
   await expect(page.getByRole("tab", { name: "动画微课" })).toBeVisible({
     timeout: 30_000,
   });
+  await expect(page.getByText("学习资源 6/6")).toBeVisible();
+
+  await page.reload({ waitUntil: "networkidle" });
+  await page.getByRole("button", { name: "资源工作室", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "动画微课" })).toBeVisible();
 
   await page.getByRole("button", { name: "智能辅导", exact: true }).click();
   await page.getByPlaceholder("向课程知识库提问").fill("什么是监督学习？");
