@@ -15,17 +15,22 @@ import type {
   Learner,
   LearnerProfile,
 } from "../types";
+import type { WorkspaceTarget } from "../workspace";
 
 interface Props {
   learner: Learner | null;
   onNeedLearner: () => void;
   onProfileUpdated: (profile: LearnerProfile) => void;
+  onAssessmentComplete: (score: number) => void;
+  onNavigate: (target: WorkspaceTarget) => void;
 }
 
 export default function AssessmentPage({
   learner,
   onNeedLearner,
   onProfileUpdated,
+  onAssessmentComplete,
+  onNavigate,
 }: Props) {
   const [questions, setQuestions] = useState<AssessmentQuestion[]>([]);
   const [answers, setAnswers] = useState<Record<string, number>>({});
@@ -74,6 +79,7 @@ export default function AssessmentPage({
       const value = await api.submitAssessment(learner.id, answers);
       setResult(value);
       onProfileUpdated(value.updated_profile);
+      onAssessmentComplete(value.score);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "评估提交失败");
     } finally {
@@ -95,16 +101,24 @@ export default function AssessmentPage({
             <span className="eyebrow">ASSESSMENT REPORT</span>
             <h2>{result.score >= 80 ? "掌握正在成形" : "找到了需要补强的位置"}</h2>
             <p>{result.recommendation}</p>
-            <button
-              className="secondary-button"
-              onClick={() => {
-                setResult(null);
-                setAnswers({});
-              }}
-            >
-              <RotateCcw size={16} />
-              再测一次
-            </button>
+            <div className="result-actions">
+              <button
+                className="secondary-button"
+                onClick={() => {
+                  setResult(null);
+                  setAnswers({});
+                }}
+              >
+                <RotateCcw size={16} />
+                再测一次
+              </button>
+              <button
+                className="primary-button"
+                onClick={() => onNavigate("home")}
+              >
+                返回学习工作台
+              </button>
+            </div>
           </div>
         </section>
 

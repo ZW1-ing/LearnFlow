@@ -1019,6 +1019,55 @@ h1 {
   font-size: 12px;
 }
 
+.profile-next-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(21, 50, 74, 0.1);
+}
+
+.profile-next-action strong,
+.profile-next-action span {
+  display: block;
+}
+
+.profile-next-action strong {
+  font-size: 12px;
+}
+
+.profile-next-action span {
+  margin-top: 3px;
+  color: #78858a;
+  font-size: 9px;
+}
+
+.path-resource-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 13px;
+  border: 0;
+  padding: 0;
+  color: #e25d3f;
+  background: transparent;
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.tutor-next {
+  margin-top: 16px;
+}
+
+.result-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+
 .profile-side {
   display: grid;
   gap: 16px;

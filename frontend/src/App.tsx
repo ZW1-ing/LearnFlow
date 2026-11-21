@@ -255,6 +255,7 @@ function App() {
             learner={learner}
             onProfileUpdated={updateProfile}
             onNeedLearner={() => setActive("home")}
+            onNavigate={navigate}
           />
         ) : null}
         {active === "studio" ? (
@@ -267,16 +268,33 @@ function App() {
           />
         ) : null}
         {active === "path" ? (
-          <PathPage learner={learner} onNeedLearner={() => setActive("home")} />
+          <PathPage
+            learner={learner}
+            onNeedLearner={() => setActive("home")}
+            onWorkspaceChange={updateWorkspace}
+            onNavigate={navigate}
+          />
         ) : null}
         {active === "tutor" ? (
-          <TutorPage learner={learner} onNeedLearner={() => setActive("home")} />
+          <TutorPage
+            learner={learner}
+            onNeedLearner={() => setActive("home")}
+            workspace={workspace}
+            onNavigate={navigate}
+          />
         ) : null}
         {active === "assessment" ? (
           <AssessmentPage
             learner={learner}
             onNeedLearner={() => setActive("home")}
             onProfileUpdated={updateProfile}
+            onAssessmentComplete={(score) =>
+              updateWorkspace({
+                lastAssessmentScore: score,
+                lastAssessmentAt: new Date().toISOString(),
+              })
+            }
+            onNavigate={navigate}
           />
         ) : null}
       </main>

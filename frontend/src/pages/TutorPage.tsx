@@ -12,10 +12,13 @@ import ReactMarkdown from "react-markdown";
 
 import { api } from "../api";
 import type { Learner, TutorAnswer } from "../types";
+import type { WorkspaceState, WorkspaceTarget } from "../workspace";
 
 interface Props {
   learner: Learner | null;
   onNeedLearner: () => void;
+  workspace: WorkspaceState;
+  onNavigate: (target: WorkspaceTarget) => void;
 }
 
 interface Turn {
@@ -29,7 +32,12 @@ const suggestions = [
   "A* 搜索中的启发式函数起什么作用？",
 ];
 
-export default function TutorPage({ learner, onNeedLearner }: Props) {
+export default function TutorPage({
+  learner,
+  onNeedLearner,
+  workspace,
+  onNavigate,
+}: Props) {
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [asking, setAsking] = useState(false);
@@ -81,7 +89,7 @@ export default function TutorPage({ learner, onNeedLearner }: Props) {
           </div>
           <span className="verified">
             <BookMarked size={16} />
-            5 个课程模块
+            当前主题：{workspace.activeTopic}
           </span>
         </div>
 
@@ -139,6 +147,19 @@ export default function TutorPage({ learner, onNeedLearner }: Props) {
               </div>
             </div>
           ))}
+        </div>
+
+        <div className="page-next-actions tutor-next">
+          <div>
+            <strong>继续巩固理解</strong>
+            <span>完成评估后，系统会记录你的知识点掌握度。</span>
+          </div>
+          <button
+            className="secondary-button"
+            onClick={() => onNavigate("assessment")}
+          >
+            进入学习评估
+          </button>
         </div>
 
         {error ? (

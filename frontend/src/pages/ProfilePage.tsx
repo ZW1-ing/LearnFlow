@@ -4,11 +4,13 @@ import { useState } from "react";
 import { api } from "../api";
 import ProfileRadar from "../components/ProfileRadar";
 import type { Learner, ProfileUpdate } from "../types";
+import type { WorkspaceTarget } from "../workspace";
 
 interface Props {
   learner: Learner | null;
   onProfileUpdated: (update: ProfileUpdate) => void;
   onNeedLearner: () => void;
+  onNavigate: (target: WorkspaceTarget) => void;
 }
 
 interface Message {
@@ -20,6 +22,7 @@ export default function ProfilePage({
   learner,
   onProfileUpdated,
   onNeedLearner,
+  onNavigate,
 }: Props) {
   const [messages, setMessages] = useState<Message[]>([
     {
@@ -125,6 +128,18 @@ export default function ProfilePage({
             </button>
           </div>
         </div>
+
+        {dimensions.length >= 6 ? (
+          <div className="profile-next-action">
+            <div>
+              <strong>画像信息已足够</strong>
+              <span>用当前画像生成一套个性化学习资源。</span>
+            </div>
+            <button className="primary-button" onClick={() => onNavigate("studio")}>
+              用画像生成资源
+            </button>
+          </div>
+        ) : null}
       </section>
 
       <aside className="profile-side">

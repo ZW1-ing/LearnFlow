@@ -32,8 +32,11 @@ test("complete core learner journey", async ({ page }) => {
     .fill("我零基础，想完成项目，喜欢视频，每周学6小时。");
   await page.getByRole("button", { name: "发送" }).click();
   await expect(page.getByText(/已更新/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "用画像生成资源" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "用画像生成资源" }).click();
 
-  await page.getByRole("button", { name: "资源工作室", exact: true }).click();
   await page.getByRole("button", { name: "生成六类资源" }).click();
   await expect(page.getByRole("tab", { name: "动画微课" })).toBeVisible({
     timeout: 30_000,
@@ -45,6 +48,7 @@ test("complete core learner journey", async ({ page }) => {
   await expect(page.getByRole("tab", { name: "动画微课" })).toBeVisible();
 
   await page.getByRole("button", { name: "智能辅导", exact: true }).click();
+  await expect(page.getByText("当前主题：神经网络")).toBeVisible();
   await page.getByPlaceholder("向课程知识库提问").fill("什么是监督学习？");
   await page.getByRole("button", { name: "提问" }).click();
   await expect(page.getByText(/^根据课程资料：监督学习/)).toBeVisible();
@@ -52,8 +56,11 @@ test("complete core learner journey", async ({ page }) => {
   await page.getByRole("button", { name: "学习路径", exact: true }).click();
   await expect(page.getByText("建立人工智能的基本坐标系")).toBeVisible();
   await expect(page.getByText("当前节点")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "学习路径 已生成" }),
+  ).toBeVisible();
 
-  await page.getByRole("button", { name: "效果评估", exact: true }).click();
+  await page.getByRole("button", { name: "进入学习评估" }).click();
   await expect(
     page.getByText("监督学习与无监督学习最关键的差别是什么？"),
   ).toBeVisible();
@@ -66,4 +73,12 @@ test("complete core learner journey", async ({ page }) => {
     .click();
   await page.getByRole("button", { name: "提交并更新画像" }).click();
   await expect(page.getByText("掌握正在成形")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "学习评估 最近 100 分" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "返回学习工作台" }).click();
+  await expect(page.getByText("继续你的学习")).toBeVisible();
+  await page.getByRole("button", { name: /林小满.*切换演示学生/ }).click();
+  await expect(page.getByText("选择一位演示学生")).toBeVisible();
+  await expect(page.getByText(/人工智能导论 · 神经网络/)).toHaveCount(0);
 });

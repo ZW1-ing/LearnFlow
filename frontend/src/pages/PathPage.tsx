@@ -11,13 +11,21 @@ import { useEffect, useState } from "react";
 
 import { api } from "../api";
 import type { Learner, LearningPath } from "../types";
+import type { WorkspaceState, WorkspaceTarget } from "../workspace";
 
 interface Props {
   learner: Learner | null;
   onNeedLearner: () => void;
+  onWorkspaceChange: (patch: Partial<WorkspaceState>) => void;
+  onNavigate: (target: WorkspaceTarget) => void;
 }
 
-export default function PathPage({ learner, onNeedLearner }: Props) {
+export default function PathPage({
+  learner,
+  onNeedLearner,
+  onWorkspaceChange,
+  onNavigate,
+}: Props) {
   const [path, setPath] = useState<LearningPath | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -29,7 +37,10 @@ export default function PathPage({ learner, onNeedLearner }: Props) {
     api
       .createPath(learner.id)
       .then((value) => {
-        if (active) setPath(value);
+        if (active) {
+          setPath(value);
+          onWorkspaceChange({ pathGenerated: true });
+        }
       })
       .catch((caught) => {
         if (active) setError(caught instanceof Error ? caught.message : "路径生成失败");
@@ -40,7 +51,7 @@ export default function PathPage({ learner, onNeedLearner }: Props) {
     return () => {
       active = false;
     };
-  }, [learner]);
+  }, [learner, onWorkspaceChange]);
 
   if (!learner) {
     return (
@@ -120,10 +131,32 @@ export default function PathPage({ learner, onNeedLearner }: Props) {
                   {node.dependency ? (
                     <small>前置节点：{node.dependency}</small>
                   ) : null}
+                  {node.status === "current" ? (
+                    <button
+                      className="path-resource-action"
+                      onClick={() => onNavigate("studio")}
+                    >
+                      查看匹配资源
+                      <ArrowRight size={14} />
+                    </button>
+                  ) : null}
                 </article>
               </li>
             ))}
           </ol>
+          <div className="page-next-actions">
+            <div>
+              <strong>路径已经生成</strong>
+              <span>完成一次评估，让掌握度继续更新学习计划。</span>
+            </div>
+            <button
+              className="primary-button"
+              onClick={() => onNavigate("assessment")}
+            >
+              进入学习评估
+              <ArrowRight size={16} />
+            </button>
+          </div>
         </>
       ) : null}
     </div>

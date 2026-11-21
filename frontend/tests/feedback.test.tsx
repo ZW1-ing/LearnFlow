@@ -4,6 +4,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import ResourcePanel from "../src/components/ResourcePanel";
 import TutorPage from "../src/pages/TutorPage";
 import type { Learner, LearningResource } from "../src/types";
+import { createDefaultWorkspace } from "../src/workspace";
 
 const learner: Learner = {
   id: "learner-1",
@@ -38,7 +39,14 @@ test("tutor request failure shows a visible retryable error", async () => {
       }),
     ),
   );
-  render(<TutorPage learner={learner} onNeedLearner={() => undefined} />);
+  render(
+    <TutorPage
+      learner={learner}
+      onNeedLearner={() => undefined}
+      workspace={createDefaultWorkspace()}
+      onNavigate={() => undefined}
+    />,
+  );
 
   fireEvent.change(screen.getByPlaceholderText("向课程知识库提问"), {
     target: { value: "什么是监督学习？" },
