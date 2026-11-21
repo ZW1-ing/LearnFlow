@@ -732,6 +732,136 @@ h1 {
   font-size: 12px;
 }
 
+.workspace-home {
+  gap: 20px;
+}
+
+.workspace-home-hero {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 26px;
+  padding: 30px 32px;
+  border-radius: 24px;
+  background: #15324a;
+  color: #fffaf0;
+}
+
+.workspace-home-hero h2 {
+  margin-bottom: 12px;
+  font-size: clamp(34px, 4vw, 54px);
+  letter-spacing: -0.05em;
+}
+
+.workspace-home-hero p {
+  max-width: 700px;
+  margin-bottom: 0;
+  color: rgba(255, 250, 240, 0.7);
+  line-height: 1.75;
+  font-size: 13px;
+}
+
+.workspace-home-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 16px;
+}
+
+.workspace-focus-card,
+.workspace-next-card {
+  padding: 25px;
+  border: 1px solid rgba(21, 50, 74, 0.11);
+  border-radius: 20px;
+  background: rgba(255, 252, 246, 0.78);
+}
+
+.workspace-focus-card h3,
+.workspace-next-card h3 {
+  margin: 4px 0 9px;
+  font-size: 29px;
+  letter-spacing: -0.035em;
+}
+
+.workspace-focus-card > p,
+.workspace-next-card > p {
+  color: #69777d;
+  line-height: 1.7;
+  font-size: 12px;
+}
+
+.workspace-focus-status {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 22px;
+}
+
+.workspace-focus-status span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 9px;
+  border-radius: 999px;
+  background: rgba(127, 156, 120, 0.12);
+  color: #526e4d;
+  font-size: 10px;
+}
+
+.workspace-next-card {
+  background: #e9e1d5;
+}
+
+.workspace-next-card .secondary-button {
+  margin-top: 8px;
+}
+
+.workspace-progress-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid rgba(21, 50, 74, 0.12);
+  border-bottom: 1px solid rgba(21, 50, 74, 0.12);
+}
+
+.workspace-progress-row div {
+  display: grid;
+  gap: 5px;
+  padding: 18px;
+  border-right: 1px solid rgba(21, 50, 74, 0.1);
+}
+
+.workspace-progress-row div:last-child {
+  border-right: 0;
+}
+
+.workspace-progress-row svg {
+  color: #e25d3f;
+  margin-bottom: 5px;
+}
+
+.workspace-progress-row span {
+  color: #7b888d;
+  font-size: 10px;
+}
+
+.workspace-progress-row strong {
+  font-size: 14px;
+}
+
+.workspace-home-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.text-button {
+  border: 0;
+  background: transparent;
+  color: #69777d;
+  cursor: pointer;
+  padding: 10px;
+  font-size: 11px;
+}
+
 .empty-page {
   min-height: 62vh;
   border: 1px dashed rgba(21, 50, 74, 0.2);
