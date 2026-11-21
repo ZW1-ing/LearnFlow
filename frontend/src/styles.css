@@ -2278,13 +2278,41 @@ h1 {
   }
 
   .topbar {
-    align-items: flex-start;
-    gap: 14px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 10px;
     margin-bottom: 22px;
   }
 
   .topbar h1 {
-    font-size: 36px;
+    font-size: 34px;
+    line-height: 1.05;
+  }
+
+  .topbar-actions {
+    gap: 6px;
+  }
+
+  .topbar-capture {
+    padding: 10px 12px;
+    white-space: nowrap;
+  }
+
+  .learner-chip {
+    padding: 3px;
+    border-color: transparent;
+    background: transparent;
+  }
+
+  .learner-chip > span {
+    width: 38px;
+    height: 38px;
+  }
+
+  .learner-chip > div,
+  .learner-chip > svg {
+    display: none;
   }
 
   .workspace-bar {
