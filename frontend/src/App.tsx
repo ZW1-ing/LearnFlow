@@ -12,6 +12,7 @@ import {
 import { useEffect, useState } from "react";
 
 import { api } from "./api";
+import WorkspaceBar from "./components/WorkspaceBar";
 import AssessmentPage from "./pages/AssessmentPage";
 import HomePage from "./pages/HomePage";
 import PathPage from "./pages/PathPage";
@@ -24,6 +25,14 @@ import type {
   Persona,
   ProfileUpdate,
 } from "./types";
+import {
+  clearWorkspace,
+  createDefaultWorkspace,
+  loadWorkspace,
+  saveWorkspace,
+  type WorkspaceState,
+  type WorkspaceTarget,
+} from "./workspace";
 
 const navigation = [
   { id: "home", label: "首页", icon: Home },
@@ -54,10 +63,30 @@ function readStoredLearner(): Learner | null {
   }
 }
 
+function readInitialSession() {
+  const storedLearner = readStoredLearner();
+  if (!storedLearner) {
+    clearWorkspace();
+    return { learner: null, workspace: createDefaultWorkspace() };
+  }
+  const storedWorkspace = loadWorkspace();
+  return {
+    learner: storedLearner,
+    workspace:
+      storedWorkspace.courseId === storedLearner.course_id
+        ? storedWorkspace
+        : createDefaultWorkspace(),
+  };
+}
+
 function App() {
+  const [initialSession] = useState(readInitialSession);
   const [active, setActive] = useState("home");
   const [personas, setPersonas] = useState<Persona[]>([]);
-  const [learner, setLearner] = useState<Learner | null>(() => readStoredLearner());
+  const [learner, setLearner] = useState<Learner | null>(initialSession.learner);
+  const [workspace, setWorkspace] = useState<WorkspaceState>(
+    initialSession.workspace,
+  );
   const [loadingPersonas, setLoadingPersonas] = useState(true);
   const [personaError, setPersonaError] = useState<string | null>(null);
   const [busyPersona, setBusyPersona] = useState<string | null>(null);
@@ -87,6 +116,11 @@ function App() {
     };
   }, [reloadToken]);
 
+  useEffect(() => {
+    if (learner) saveWorkspace(workspace);
+    else clearWorkspace();
+  }, [learner, workspace]);
+
   const persistLearner = (value: Learner | null) => {
     setLearner(value);
     if (value) localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
@@ -99,6 +133,7 @@ function App() {
     try {
       const created = await api.createLearner(personaId);
       persistLearner(created);
+      setWorkspace(createDefaultWorkspace());
       setActive("profile");
     } catch (caught) {
       setPersonaError(caught instanceof Error ? caught.message : "创建学习者失败");
@@ -113,9 +148,19 @@ function App() {
     persistLearner({ ...learner, profile });
   };
 
-  const resetLearner = () => {
+  const switchLearner = () => {
     persistLearner(null);
+    clearWorkspace();
+    setWorkspace(createDefaultWorkspace());
     setActive("home");
+  };
+
+  const navigate = (target: WorkspaceTarget) => {
+    setActive(target);
+  };
+
+  const updateWorkspace = (patch: Partial<WorkspaceState>) => {
+    setWorkspace((current) => ({ ...current, ...patch }));
   };
 
   const currentHeading = headings[active] ?? headings.home;
@@ -167,7 +212,7 @@ function App() {
           </div>
           <div className="topbar-actions">
             {learner ? (
-              <button className="learner-chip" onClick={resetLearner}>
+              <button className="learner-chip" onClick={switchLearner}>
                 <span>{learner.name.slice(0, 1)}</span>
                 <div>
                   <strong>{learner.name}</strong>
@@ -183,6 +228,14 @@ function App() {
           </div>
         </header>
 
+        {learner ? (
+          <WorkspaceBar
+            learner={learner}
+            workspace={workspace}
+            onNavigate={navigate}
+          />
+        ) : null}
+
         {active === "home" ? (
           <HomePage
             personas={personas}
@@ -191,6 +244,10 @@ function App() {
             busyPersona={busyPersona}
             onStart={startPersona}
             onRetry={() => setReloadToken((value) => value + 1)}
+            learner={learner}
+            workspace={workspace}
+            onNavigate={navigate}
+            onSwitchLearner={switchLearner}
           />
         ) : null}
         {active === "profile" ? (

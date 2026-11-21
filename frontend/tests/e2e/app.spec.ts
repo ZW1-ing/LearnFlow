@@ -18,6 +18,14 @@ test("complete core learner journey", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("知序 LearnFlow")).toBeVisible();
   await page.getByRole("button", { name: "以入门型学生开始" }).click();
+  await expect(page.getByText(/人工智能导论 · 神经网络/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "生成个性化资源" }),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "首页", exact: true }).click();
+  await expect(page.getByText("继续你的学习")).toBeVisible();
+  await page.getByRole("button", { name: "学习画像", exact: true }).click();
 
   await page
     .getByPlaceholder("描述你的学习情况")
@@ -25,22 +33,22 @@ test("complete core learner journey", async ({ page }) => {
   await page.getByRole("button", { name: "发送" }).click();
   await expect(page.getByText(/已更新/)).toBeVisible();
 
-  await page.getByRole("button", { name: "资源工作室" }).click();
+  await page.getByRole("button", { name: "资源工作室", exact: true }).click();
   await page.getByRole("button", { name: "生成六类资源" }).click();
   await expect(page.getByRole("tab", { name: "动画微课" })).toBeVisible({
     timeout: 30_000,
   });
 
-  await page.getByRole("button", { name: "智能辅导" }).click();
+  await page.getByRole("button", { name: "智能辅导", exact: true }).click();
   await page.getByPlaceholder("向课程知识库提问").fill("什么是监督学习？");
   await page.getByRole("button", { name: "提问" }).click();
   await expect(page.getByText(/^根据课程资料：监督学习/)).toBeVisible();
 
-  await page.getByRole("button", { name: "学习路径" }).click();
+  await page.getByRole("button", { name: "学习路径", exact: true }).click();
   await expect(page.getByText("建立人工智能的基本坐标系")).toBeVisible();
   await expect(page.getByText("当前节点")).toBeVisible();
 
-  await page.getByRole("button", { name: "效果评估" }).click();
+  await page.getByRole("button", { name: "效果评估", exact: true }).click();
   await expect(
     page.getByText("监督学习与无监督学习最关键的差别是什么？"),
   ).toBeVisible();
