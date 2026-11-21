@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 
 from .ingestion import MAX_UPLOAD_BYTES, TextExtraction, extract_text, validate_upload
@@ -59,8 +59,12 @@ def build_knowledge_router(store: KnowledgeStore) -> APIRouter:
         return store.overview()
 
     @router.get("/knowledge/search", response_model=KnowledgeSearchResponse)
-    def search_knowledge(q: str = "", tag: str = "") -> KnowledgeSearchResponse:
-        return store.search(q, tag)
+    def search_knowledge(
+        q: str = "",
+        tag: str = "",
+        course_id: str = Query("", alias="courseId"),
+    ) -> KnowledgeSearchResponse:
+        return store.search(q, tag, course_id)
 
     @router.get("/courses", response_model=dict)
     def list_courses() -> dict:

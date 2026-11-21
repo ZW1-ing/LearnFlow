@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .assessment_agent import AssessmentAgent
 from .domain import (
@@ -19,6 +19,8 @@ from .domain import (
     ProfileUpdate,
 )
 from .knowledge import KnowledgeBase, TutorAnswer
+from .knowledge_domain import KnowledgeChunk
+from .knowledge_store import KnowledgeStore
 from .learning_graph import LearningGraph
 from .model_gateway import create_provider
 from .path_agent import LearningPath, PathAgent
@@ -40,7 +42,10 @@ class ProfileChatRequest(BaseModel):
 
 
 class CreateRunRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     topic: str = Field(default="神经网络", min_length=1, max_length=100)
+    course_id: str | None = Field(default=None, alias="courseId")
 
 
 class TutorRequest(BaseModel):
@@ -101,6 +106,7 @@ def build_router(
     repository: Repository,
     knowledge_base: KnowledgeBase,
     data_root: Path,
+    knowledge_store: KnowledgeStore | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api")
     personas = _load_personas(data_root)
@@ -113,10 +119,19 @@ def build_router(
     graph = LearningGraph(ResourceBundle(), provider)
     background_tasks: set[asyncio.Task] = set()
 
-    async def execute_run(run: GenerationRun, profile: LearnerProfile) -> None:
+    async def execute_run(
+        run: GenerationRun,
+        profile: LearnerProfile,
+        personal_sources: list[KnowledgeChunk],
+    ) -> None:
         repository.update_run(run.id, status="running", progress=3)
         try:
-            async for event in graph.generate(run.id, profile, run.topic):
+            async for event in graph.generate(
+                run.id,
+                profile,
+                run.topic,
+                personal_sources,
+            ):
                 repository.append_event(event)
                 resource_payload = event.data.get("resource")
                 if resource_payload:
@@ -200,13 +215,31 @@ def build_router(
     @router.post("/learners/{learner_id}/runs", status_code=202)
     async def create_run(learner_id: str, request: CreateRunRequest) -> GenerationRun:
         learner = _require_learner(repository, learner_id)
+        personal_sources: list[KnowledgeChunk] = []
+        if request.course_id:
+            if (
+                knowledge_store is None
+                or knowledge_store.get_course(request.course_id) is None
+            ):
+                raise HTTPException(status_code=404, detail="course_not_found")
+            personal_sources = knowledge_store.search(
+                request.topic,
+                course_id=request.course_id,
+            ).items
+            if not personal_sources:
+                personal_sources = knowledge_store.search(
+                    "",
+                    course_id=request.course_id,
+                ).items[:6]
         run = GenerationRun(
             id=uuid4().hex,
             learner_id=learner_id,
             topic=request.topic,
         )
         repository.create_run(run)
-        task = asyncio.create_task(execute_run(run, learner.profile))
+        task = asyncio.create_task(
+            execute_run(run, learner.profile, personal_sources)
+        )
         background_tasks.add(task)
         task.add_done_callback(background_tasks.discard)
         return run

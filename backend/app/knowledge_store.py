@@ -504,14 +504,21 @@ class KnowledgeStore:
             return None
         return path, row["mime_type"] or "application/octet-stream", row["original_name"]
 
-    def search(self, query: str, tag: str = "") -> KnowledgeSearchResponse:
+    def search(
+        self,
+        query: str,
+        tag: str = "",
+        course_id: str = "",
+    ) -> KnowledgeSearchResponse:
         query_value = " ".join(query.split()).casefold()
         tag_value = tag.strip().casefold()
+        course_value = course_id.strip()
         with self._lock:
             rows = self.connection.execute(
                 self._chunk_select()
                 + """
                 WHERE a.workspace_id = ?
+                  AND (? = '' OR c.course_id = ?)
                   AND (
                     ? = ''
                     OR lower(
@@ -525,6 +532,8 @@ class KnowledgeStore:
                 """,
                 (
                     WORKSPACE_ID,
+                    course_value,
+                    course_value,
                     query_value,
                     f"%{query_value}%",
                     tag_value,

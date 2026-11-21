@@ -45,6 +45,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 backend_root / "data" / "knowledge" / "ai_intro"
             ),
             data_root=backend_root / "data",
+            knowledge_store=knowledge_store,
         )
     )
 

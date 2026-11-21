@@ -128,6 +128,43 @@ async def test_personal_learner_can_start_without_demo_persona(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_run_uses_selected_personal_course_sources(tmp_path):
+    async with await _client_for(tmp_path) as client:
+        course = (await client.get("/api/courses")).json()["items"][0]
+        source = await client.post(
+            f"/api/courses/{course['id']}/notes",
+            json={
+                "title": "个人监督学习笔记",
+                "content": "监督学习使用带标签数据训练分类器，并在验证集上评估泛化。",
+                "tags": ["监督学习"],
+            },
+        )
+        assert source.status_code == 201
+        learner = (
+            await client.post("/api/learners", json={"name": "我的学习空间"})
+        ).json()
+        run = (
+            await client.post(
+                f"/api/learners/{learner['id']}/runs",
+                json={
+                    "topic": "监督学习",
+                    "courseId": course["id"],
+                },
+            )
+        ).json()
+        snapshot = await _wait_for_run(client, run["id"])
+
+    assert snapshot["status"] == "completed"
+    document = next(
+        item for item in snapshot["resources"] if item["type"] == "document"
+    )
+    sources = document["metadata"]["sources"]
+    assert sources[0]["assetTitle"] == "个人监督学习笔记"
+    assert "个人监督学习笔记" in document["content"]["markdown"]
+    assert "来自你的资料" in document["content"]["markdown"]
+
+
+@pytest.mark.asyncio
 async def test_downloaded_slides_escape_user_topic_html(tmp_path):
     async with await _client_for(tmp_path) as client:
         learner = (

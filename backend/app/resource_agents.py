@@ -4,6 +4,7 @@ import json
 from pydantic import BaseModel, Field
 
 from .domain import LearnerProfile, utc_now
+from .knowledge_domain import KnowledgeChunk
 from .model_gateway import ModelProvider
 
 
@@ -83,9 +84,35 @@ class ResourceBundle:
         profile: LearnerProfile,
         topic: str,
         provider: ModelProvider,
+        personal_sources: list[KnowledgeChunk] | None = None,
     ) -> list[LearningResource]:
         safe_topic = escape(topic)
+        sources = personal_sources or []
         data = _topic_content(topic)
+        source_payload = [
+            {
+                "assetId": source.asset_id,
+                "assetTitle": source.asset_title,
+                "courseTitle": source.course_title,
+                "title": source.title,
+                "excerpt": source.excerpt[:220],
+            }
+            for source in sources[:6]
+        ]
+        if source_payload:
+            excerpts = [source["excerpt"] for source in source_payload]
+            data = {
+                **data,
+                "big_idea": excerpts[0],
+                "chain": [
+                    source["title"] for source in source_payload
+                ] or data["chain"],
+                "example": (
+                    excerpts[1]
+                    if len(excerpts) > 1
+                    else data["example"]
+                ),
+            }
         difficulty = _difficulty(profile)
         reason = _personalization_reason(profile)
         minutes = 25 if difficulty == "入门" else 40
@@ -93,9 +120,10 @@ class ResourceBundle:
             "difficulty": difficulty,
             "estimated_minutes": minutes,
             "personalization_reason": reason,
+            "sources": source_payload,
         }
 
-        document = self._document(topic, data, metadata)
+        document = self._document(topic, data, metadata, source_payload)
         mindmap = self._mindmap(topic, data, metadata)
         quiz = self._quiz(topic, data, difficulty, metadata)
         codelab = self._codelab(topic, data, difficulty, metadata)
@@ -104,8 +132,28 @@ class ResourceBundle:
 
         return [document, mindmap, quiz, codelab, slides, animation]
 
-    def _document(self, topic: str, data: dict, metadata: dict) -> LearningResource:
+    def _document(
+        self,
+        topic: str,
+        data: dict,
+        metadata: dict,
+        sources: list[dict],
+    ) -> LearningResource:
         chain = " → ".join(data["chain"])
+        source_section = ""
+        if sources:
+            citations = "\n".join(
+                f"- 《{source['assetTitle']}》 · {source['title']}"
+                for source in sources
+            )
+            source_section = f"""
+
+## 来自你的资料
+
+{citations}
+
+以上内容来自当前课程的个人知识库，可在资料详情中继续追溯原文。
+"""
         markdown = f"""# {topic}：从直觉到原理
 
 ## 你的学习入口
@@ -127,7 +175,7 @@ class ResourceBundle:
 ## 自检
 
 请尝试不用术语复述：输入是什么、系统做了什么、结果为什么可能出错？
-"""
+{source_section}"""
         return LearningResource(
             type="document",
             title=f"{topic}·个性化讲解",

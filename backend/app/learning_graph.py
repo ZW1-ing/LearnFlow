@@ -1,6 +1,7 @@
 from collections.abc import AsyncIterator
 
 from .domain import AgentEvent, LearnerProfile
+from .knowledge_domain import KnowledgeChunk
 from .model_gateway import ModelProvider
 from .resource_agents import ResourceBundle
 
@@ -15,8 +16,10 @@ class LearningGraph:
         run_id: str,
         profile: LearnerProfile,
         topic: str,
+        personal_sources: list[KnowledgeChunk] | None = None,
     ) -> AsyncIterator[AgentEvent]:
         sequence = 0
+        sources = personal_sources or []
 
         def event(
             agent: str,
@@ -43,10 +46,25 @@ class LearningGraph:
             "running",
             "正在读取画像并拆分学习任务",
         )
-        yield event("curriculum", "plan", "completed", "已定位课程目标与知识依赖")
+        yield event(
+            "curriculum",
+            "plan",
+            "completed",
+            (
+                f"已读取 {len(sources)} 个个人知识片段并定位知识依赖"
+                if sources
+                else "已定位课程目标与知识依赖"
+            ),
+            {"sources": [source.model_dump(mode="json") for source in sources]},
+        )
         yield event("resource_planner", "plan", "completed", "已确定六类资源组合")
 
-        resources = self.bundle.generate(profile, topic, self.provider)
+        resources = self.bundle.generate(
+            profile,
+            topic,
+            self.provider,
+            sources,
+        )
         completed = 0
         for resource in resources:
             yield event(

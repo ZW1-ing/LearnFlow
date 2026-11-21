@@ -39,8 +39,13 @@ async def test_graph_emits_progress_for_all_agents():
 @pytest.mark.asyncio
 async def test_failed_resource_does_not_abort_remaining_resources():
     class FlakyBundle(ResourceBundle):
-        def generate(self, profile, topic, provider):
-            resources = super().generate(profile, topic, provider)
+        def generate(self, profile, topic, provider, personal_sources=None):
+            resources = super().generate(
+                profile,
+                topic,
+                provider,
+                personal_sources,
+            )
             resources[0].status = "failed"
             return resources
 
