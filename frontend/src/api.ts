@@ -1,7 +1,15 @@
 import type {
   AgentEvent,
+  AssetDetail,
   AssessmentQuestion,
   AssessmentResult,
+  Course,
+  CourseInput,
+  KnowledgeAsset,
+  KnowledgeChunk,
+  KnowledgeList,
+  KnowledgeOverview,
+  KnowledgeSearchResult,
   Learner,
   LearningPath,
   Persona,
@@ -29,6 +37,29 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(body.detail ?? `请求失败：${response.status}`);
   }
   return response.json() as Promise<T>;
+}
+
+async function throwRequestError(response: Response): Promise<never> {
+  const body = await response.json().catch(() => ({}));
+  throw new Error(body.detail ?? `请求失败：${response.status}`);
+}
+
+async function formRequest<T>(
+  path: string,
+  body: FormData,
+  method = "POST",
+): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    method,
+    body,
+  });
+  if (!response.ok) await throwRequestError(response);
+  return response.json() as Promise<T>;
+}
+
+async function emptyRequest(path: string, method = "DELETE"): Promise<void> {
+  const response = await fetch(`${API_BASE}${path}`, { method });
+  if (!response.ok) await throwRequestError(response);
 }
 
 export const api = {
@@ -129,5 +160,94 @@ export const api = {
 
   resourceDownloadUrl(resourceId: string): string {
     return `${API_BASE}/resources/${resourceId}/download`;
+  },
+};
+
+export const knowledgeApi = {
+  getOverview(): Promise<KnowledgeOverview> {
+    return request("/knowledge/overview");
+  },
+
+  async listCourses(): Promise<Course[]> {
+    const payload = await request<KnowledgeList<Course>>("/courses");
+    return payload.items;
+  },
+
+  createCourse(input: CourseInput): Promise<Course> {
+    return request("/courses", {
+      method: "POST",
+      body: JSON.stringify({
+        title: input.title,
+        description: input.description ?? "",
+        color: input.color ?? "#e25d3f",
+      }),
+    });
+  },
+
+  updateCourse(courseId: string, input: CourseInput): Promise<Course> {
+    return request(`/courses/${encodeURIComponent(courseId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    });
+  },
+
+  deleteCourse(courseId: string): Promise<void> {
+    return emptyRequest(`/courses/${encodeURIComponent(courseId)}`);
+  },
+
+  async listAssets(courseId: string): Promise<KnowledgeAsset[]> {
+    const payload = await request<KnowledgeList<KnowledgeAsset>>(
+      `/courses/${encodeURIComponent(courseId)}/assets`,
+    );
+    return payload.items;
+  },
+
+  uploadAsset(
+    courseId: string,
+    file: File,
+    options: { title?: string; tags?: string[] } = {},
+  ): Promise<AssetDetail> {
+    const body = new FormData();
+    body.append("file", file);
+    if (options.title?.trim()) body.append("title", options.title.trim());
+    if (options.tags?.length) body.append("tags", options.tags.join(","));
+    return formRequest(`/courses/${encodeURIComponent(courseId)}/assets`, body);
+  },
+
+  createNote(
+    courseId: string,
+    note: { title: string; content: string; tags?: string[] },
+  ): Promise<AssetDetail> {
+    return request(`/courses/${encodeURIComponent(courseId)}/notes`, {
+      method: "POST",
+      body: JSON.stringify({
+        title: note.title,
+        content: note.content,
+        tags: note.tags ?? [],
+      }),
+    });
+  },
+
+  getAsset(assetId: string): Promise<AssetDetail> {
+    return request(`/assets/${encodeURIComponent(assetId)}`);
+  },
+
+  deleteAsset(assetId: string): Promise<void> {
+    return emptyRequest(`/assets/${encodeURIComponent(assetId)}`);
+  },
+
+  async search(query: string, tag?: string): Promise<KnowledgeChunk[]> {
+    const params = new URLSearchParams();
+    if (query.trim()) params.set("q", query.trim());
+    if (tag?.trim()) params.set("tag", tag.trim());
+    const suffix = params.size ? `?${params.toString()}` : "";
+    const payload = await request<KnowledgeSearchResult>(
+      `/knowledge/search${suffix}`,
+    );
+    return payload.items;
+  },
+
+  assetFileUrl(assetId: string): string {
+    return `${API_BASE}/assets/${encodeURIComponent(assetId)}/file`;
   },
 };

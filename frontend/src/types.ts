@@ -114,3 +114,78 @@ export interface LearningPath {
   nodes: PathNode[];
   adjustment_note: string;
 }
+
+export interface Course {
+  id: string;
+  title: string;
+  description: string;
+  color: string;
+  assetCount: number;
+  knowledgeCount: number;
+  updatedAt: string;
+}
+
+export interface CourseInput {
+  title: string;
+  description?: string;
+  color?: string;
+}
+
+export type KnowledgeAssetKind = "file" | "image" | "note";
+export type KnowledgeAssetStatus =
+  | "processing"
+  | "ready"
+  | "ready_image_only"
+  | "failed";
+
+export interface KnowledgeAsset {
+  id: string;
+  courseId: string;
+  courseTitle: string;
+  kind: KnowledgeAssetKind;
+  title: string;
+  originalName: string | null;
+  mimeType: string | null;
+  status: KnowledgeAssetStatus;
+  summary: string;
+  content: string;
+  tags: string[];
+  knowledgeCount: number;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface KnowledgeChunk {
+  id: string;
+  assetId: string;
+  assetTitle: string;
+  courseId: string;
+  courseTitle: string;
+  title: string;
+  excerpt: string;
+  tags: string[];
+}
+
+export interface AssetDetail extends KnowledgeAsset {
+  chunks: KnowledgeChunk[];
+}
+
+export interface KnowledgeOverview {
+  courseCount: number;
+  assetCount: number;
+  knowledgeCount: number;
+  pendingCount: number;
+  recentAssets: KnowledgeAsset[];
+  courses: Course[];
+  topTags: string[];
+}
+
+export interface KnowledgeList<T> {
+  items: T[];
+}
+
+export interface KnowledgeSearchResult {
+  items: KnowledgeChunk[];
+  total?: number;
+}
