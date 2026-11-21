@@ -10,6 +10,9 @@ interface Props {
   learner: Learner | null;
   onProfileUpdated: (update: ProfileUpdate) => void;
   onNeedLearner: () => void;
+  onCreatePersonalLearner?: () => void;
+  creatingPersonalLearner?: boolean;
+  learnerCreationError?: string | null;
   onNavigate: (target: WorkspaceTarget) => void;
 }
 
@@ -22,6 +25,9 @@ export default function ProfilePage({
   learner,
   onProfileUpdated,
   onNeedLearner,
+  onCreatePersonalLearner,
+  creatingPersonalLearner = false,
+  learnerCreationError = null,
   onNavigate,
 }: Props) {
   const [messages, setMessages] = useState<Message[]>([
@@ -38,10 +44,25 @@ export default function ProfilePage({
     return (
       <div className="empty-page">
         <MessageSquareText size={28} />
-        <h2>先选择一位演示学生</h2>
-        <p>画像访谈需要基于一个学习者会话开始。</p>
-        <button className="primary-button" onClick={onNeedLearner}>
-          去选择学生
+        <h2>建立你的个人学习画像</h2>
+        <p>
+          通过一段简短对话记录基础、目标、薄弱点和偏好，不需要填写长表单。
+        </p>
+        {learnerCreationError ? (
+          <p className="inline-error">
+            <AlertCircle size={15} />
+            {learnerCreationError}
+          </p>
+        ) : null}
+        <button
+          className="primary-button"
+          disabled={creatingPersonalLearner}
+          onClick={onCreatePersonalLearner ?? onNeedLearner}
+        >
+          {creatingPersonalLearner ? (
+            <LoaderCircle className="spin" size={17} />
+          ) : null}
+          {creatingPersonalLearner ? "正在建立画像" : "建立我的学习画像"}
         </button>
       </div>
     );

@@ -53,6 +53,7 @@ const asset: AssetDetail = {
   createdAt: "2026-11-21T10:00:00Z",
   updatedAt: "2026-11-21T10:00:00Z",
   chunks: [chunk],
+  fileAvailable: true,
 };
 
 afterEach(() => {
@@ -191,4 +192,31 @@ test("asset detail exposes a retry when loading fails", async () => {
   await waitFor(() =>
     expect(screen.getByText("BFS 课堂笔记")).toBeInTheDocument(),
   );
+});
+
+test("note asset does not show a missing original-file link", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          ...asset,
+          kind: "note",
+          originalName: null,
+          fileAvailable: false,
+        }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      ),
+    ),
+  );
+
+  render(<AssetDetailPage assetId={asset.id} onBack={vi.fn()} />);
+
+  expect(await screen.findByText("BFS 课堂笔记")).toBeInTheDocument();
+  expect(
+    screen.queryByRole("link", { name: "打开原始文件" }),
+  ).not.toBeInTheDocument();
 });

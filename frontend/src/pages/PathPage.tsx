@@ -64,7 +64,7 @@ export default function PathPage({
         <h2>还没有学习路径</h2>
         <p>路径会结合目标、薄弱点和学习节奏自动生成。</p>
         <button className="primary-button" onClick={onNeedLearner}>
-          去选择学生
+          建立我的学习画像
         </button>
       </div>
     );

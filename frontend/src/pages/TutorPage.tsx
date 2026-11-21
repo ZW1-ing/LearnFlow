@@ -50,7 +50,7 @@ export default function TutorPage({
         <h2>先建立课程会话</h2>
         <p>有依据的辅导需要绑定当前学习者和课程知识库。</p>
         <button className="primary-button" onClick={onNeedLearner}>
-          去选择学生
+          建立我的学习画像
         </button>
       </div>
     );

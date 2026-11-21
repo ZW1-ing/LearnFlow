@@ -93,7 +93,7 @@ export default function StudioPage({
         <h2>先建立学习画像</h2>
         <p>智能体需要画像来调整难度、媒介和资源组合。</p>
         <button className="primary-button" onClick={onNeedLearner}>
-          去选择学生
+          建立我的学习画像
         </button>
       </div>
     );

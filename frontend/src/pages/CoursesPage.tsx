@@ -7,7 +7,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
 import type { Course, CourseInput } from "../types";
 
@@ -19,6 +19,7 @@ interface Props {
   onOpen: (courseId: string) => void;
   onRefresh: () => void;
   onDelete: (courseId: string) => Promise<void>;
+  startCreating?: boolean;
 }
 
 function formatDate(value: string): string {
@@ -36,13 +37,18 @@ export default function CoursesPage({
   onOpen,
   onRefresh,
   onDelete,
+  startCreating = false,
 }: Props) {
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(startCreating);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (startCreating) setCreating(true);
+  }, [startCreating]);
 
   const create = async (event: FormEvent) => {
     event.preventDefault();

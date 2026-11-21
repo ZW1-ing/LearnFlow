@@ -1,42 +1,177 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
 import App from "../src/App";
-import type { Learner } from "../src/types";
+import type {
+  Course,
+  KnowledgeAsset,
+  KnowledgeOverview,
+  Learner,
+} from "../src/types";
 
-const learner: Learner = {
+const course: Course = {
+  id: "course-1",
+  title: "数据结构",
+  description: "树、图与算法",
+  color: "#e25d3f",
+  assetCount: 1,
+  knowledgeCount: 2,
+  updatedAt: "2026-11-21T08:00:00Z",
+};
+
+const asset: KnowledgeAsset = {
+  id: "asset-1",
+  courseId: course.id,
+  courseTitle: course.title,
+  kind: "note",
+  title: "BFS 队列",
+  originalName: null,
+  mimeType: null,
+  status: "ready",
+  summary: "广度优先搜索使用队列。",
+  content: "广度优先搜索使用队列。",
+  tags: ["图论"],
+  knowledgeCount: 1,
+  error: null,
+  createdAt: "2026-11-21T08:00:00Z",
+  updatedAt: "2026-11-21T08:00:00Z",
+};
+
+const overview: KnowledgeOverview = {
+  courseCount: 1,
+  assetCount: 1,
+  knowledgeCount: 2,
+  pendingCount: 0,
+  recentAssets: [asset],
+  courses: [course],
+  topTags: ["图论"],
+};
+
+const personalLearner: Learner = {
   id: "learner-1",
-  name: "测试学生",
+  name: "我的学习空间",
   course_id: "ai-intro",
-  persona_id: "beginner",
+  persona_id: null,
   profile: { dimensions: {}, mastery: {} },
 };
 
+function response(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function installApi(
+  nextOverview: KnowledgeOverview = overview,
+  nextCourses: Course[] = [course],
+) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/knowledge/overview")) return response(nextOverview);
+      if (url.endsWith("/courses") && (!init?.method || init.method === "GET")) {
+        return response({ items: nextCourses });
+      }
+      if (url.includes(`/courses/${course.id}/assets`)) {
+        return response({ items: [asset] });
+      }
+      if (url.endsWith("/learners") && init?.method === "POST") {
+        return response(personalLearner, 201);
+      }
+      return response({ detail: `unexpected_request: ${url}` }, 404);
+    }),
+  );
+}
+
 afterEach(() => {
   window.localStorage.clear();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
-test("renders the learning workspace navigation", () => {
+test("app opens on the personal knowledge workspace", async () => {
+  installApi();
   render(<App />);
 
-  expect(screen.getByText("知序 LearnFlow")).toBeTruthy();
-  expect(screen.getByText("学习画像")).toBeTruthy();
-  expect(screen.getByText("资源工作室")).toBeTruthy();
+  expect(await screen.findByText("个人知识工作台")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "课程空间" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "知识库" })).toBeInTheDocument();
+  expect(
+    screen.queryByText("选择一位演示学生"),
+  ).not.toBeInTheDocument();
 });
 
-test("switching learners requires confirmation before clearing progress", () => {
-  window.localStorage.setItem("learnflow_learner", JSON.stringify(learner));
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+test("dashboard can open a course without selecting a demo student", async () => {
+  installApi();
   render(<App />);
 
   fireEvent.click(
-    screen.getByRole("button", { name: /测试学生.*切换演示学生/ }),
+    await screen.findByRole("button", { name: /数据结构.*份资料/ }),
   );
 
-  expect(confirm).toHaveBeenCalledWith(
-    "切换演示学生将清空当前资源、路径与评估状态，确定继续吗？",
+  expect(await screen.findByText("课程资料")).toBeInTheDocument();
+  expect(screen.getByText("BFS 队列")).toBeInTheDocument();
+  expect(screen.queryByText("先选择一位演示学生")).not.toBeInTheDocument();
+});
+
+test("global capture button opens the personal knowledge composer", async () => {
+  installApi();
+  render(<App />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "打开添加知识" }),
   );
-  expect(screen.getByText("继续你的学习")).toBeInTheDocument();
-  expect(screen.queryByText("选择一位演示学生")).not.toBeInTheDocument();
+
+  expect(screen.getByRole("dialog", { name: "添加知识" })).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "快速笔记" })).toBeInTheDocument();
+});
+
+test("profile page can create a personal learner", async () => {
+  installApi();
+  render(<App />);
+
+  fireEvent.click(screen.getByRole("button", { name: "学习画像" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "建立我的学习画像" }),
+  );
+
+  await waitFor(() => {
+    expect(screen.getByText("让系统先认识你")).toBeInTheDocument();
+  });
+});
+
+test("learner-dependent pages guide the user to create a personal profile", async () => {
+  installApi();
+  render(<App />);
+
+  fireEvent.click(screen.getByRole("button", { name: "智能生成" }));
+
+  expect(
+    screen.getByRole("button", { name: "建立我的学习画像" }),
+  ).toBeInTheDocument();
+});
+
+test("empty dashboard create action opens the course form directly", async () => {
+  installApi(
+    {
+      courseCount: 0,
+      assetCount: 0,
+      knowledgeCount: 0,
+      pendingCount: 0,
+      recentAssets: [],
+      courses: [],
+      topTags: [],
+    },
+    [],
+  );
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "创建第一门课程" }));
+
+  expect(await screen.findByText("创建课程空间")).toBeInTheDocument();
+  expect(
+    screen.getByPlaceholderText("例如：数据结构、机器学习、思政实践"),
+  ).toBeInTheDocument();
 });

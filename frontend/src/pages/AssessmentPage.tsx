@@ -65,7 +65,7 @@ export default function AssessmentPage({
         <h2>先选择一个学习者</h2>
         <p>评估结果会回写掌握度并影响后续资源推荐。</p>
         <button className="primary-button" onClick={onNeedLearner}>
-          去选择学生
+          建立我的学习画像
         </button>
       </div>
     );

@@ -169,6 +169,7 @@ export interface KnowledgeChunk {
 
 export interface AssetDetail extends KnowledgeAsset {
   chunks: KnowledgeChunk[];
+  fileAvailable: boolean;
 }
 
 export interface KnowledgeOverview {

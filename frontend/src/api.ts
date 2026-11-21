@@ -75,6 +75,13 @@ export const api = {
     });
   },
 
+  createPersonalLearner(name = "我的学习空间"): Promise<Learner> {
+    return request("/learners", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    });
+  },
+
   chatProfile(learnerId: string, message: string): Promise<ProfileUpdate> {
     return request(`/learners/${learnerId}/profile/chat`, {
       method: "POST",
@@ -169,8 +176,10 @@ export const knowledgeApi = {
   },
 
   async listCourses(): Promise<Course[]> {
-    const payload = await request<KnowledgeList<Course>>("/courses");
-    return payload.items;
+    const payload = await request<
+      KnowledgeList<Course> & { courses?: Course[] }
+    >("/courses");
+    return payload.items ?? payload.courses ?? [];
   },
 
   createCourse(input: CourseInput): Promise<Course> {
@@ -196,10 +205,12 @@ export const knowledgeApi = {
   },
 
   async listAssets(courseId: string): Promise<KnowledgeAsset[]> {
-    const payload = await request<KnowledgeList<KnowledgeAsset>>(
+    const payload = await request<
+      KnowledgeList<KnowledgeAsset> & { assets?: KnowledgeAsset[] }
+    >(
       `/courses/${encodeURIComponent(courseId)}/assets`,
     );
-    return payload.items;
+    return payload.items ?? payload.assets ?? [];
   },
 
   uploadAsset(
@@ -241,10 +252,12 @@ export const knowledgeApi = {
     if (query.trim()) params.set("q", query.trim());
     if (tag?.trim()) params.set("tag", tag.trim());
     const suffix = params.size ? `?${params.toString()}` : "";
-    const payload = await request<KnowledgeSearchResult>(
+    const payload = await request<
+      KnowledgeSearchResult & { results?: KnowledgeChunk[] }
+    >(
       `/knowledge/search${suffix}`,
     );
-    return payload.items;
+    return payload.items ?? payload.results ?? [];
   },
 
   assetFileUrl(assetId: string): string {

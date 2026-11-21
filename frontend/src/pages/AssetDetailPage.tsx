@@ -101,15 +101,17 @@ export default function AssetDetailPage({ assetId, onBack }: Props) {
             {asset.originalName ? <span>{asset.originalName}</span> : null}
           </div>
         </div>
-        <a
-          className="secondary-button"
-          href={fileUrl}
-          target="_blank"
-          rel="noreferrer"
-        >
-          <Download size={16} />
-          打开原始文件
-        </a>
+        {asset.fileAvailable ? (
+          <a
+            className="secondary-button"
+            href={fileUrl}
+            target="_blank"
+            rel="noreferrer"
+          >
+            <Download size={16} />
+            打开原始文件
+          </a>
+        ) : null}
       </section>
 
       {asset.status === "ready_image_only" ? (
