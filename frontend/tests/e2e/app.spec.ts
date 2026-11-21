@@ -78,6 +78,11 @@ test("complete core learner journey", async ({ page }) => {
   ).toBeVisible();
   await page.getByRole("button", { name: "返回学习工作台" }).click();
   await expect(page.getByText("继续你的学习")).toBeVisible();
+  await page.reload({ waitUntil: "networkidle" });
+  await expect(page.getByText("继续你的学习")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "学习评估 最近 100 分" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: /林小满.*切换演示学生/ }).click();
   await expect(page.getByText("选择一位演示学生")).toBeVisible();
   await expect(page.getByText(/人工智能导论 · 神经网络/)).toHaveCount(0);

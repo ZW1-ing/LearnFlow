@@ -52,7 +52,10 @@ export default function WorkspaceBar({
           {profileReady ? "画像已完成" : "画像待完善"}
         </button>
         <button
-          data-ready={workspace.resourceCount > 0}
+          data-ready={
+            workspace.resourceCount === 6 &&
+            workspace.latestRunStatus === "completed"
+          }
           onClick={() => onNavigate("studio")}
           aria-label={resourceLabel}
         >

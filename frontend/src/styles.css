@@ -2168,6 +2168,27 @@ h1 {
     display: none;
   }
 
+  .workspace-bar {
+    grid-template-columns: 1fr;
+  }
+
+  .workspace-next {
+    justify-content: flex-start;
+  }
+
+  .workspace-home-hero {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .workspace-home-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .workspace-progress-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .persona-grid,
   .profile-layout,
   .studio-layout,
@@ -2236,6 +2257,32 @@ h1 {
   .code-grid,
   .path-summary {
     grid-template-columns: 1fr;
+  }
+
+  .workspace-statuses {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .workspace-next {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .workspace-progress-row {
+    grid-template-columns: 1fr;
+  }
+
+  .workspace-progress-row div {
+    border-right: 0;
+    border-bottom: 1px solid rgba(21, 50, 74, 0.1);
+  }
+
+  .profile-next-action,
+  .page-next-actions,
+  .result-actions {
+    align-items: flex-start;
+    flex-direction: column;
   }
 
   .studio-controls {
