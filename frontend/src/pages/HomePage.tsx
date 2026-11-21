@@ -5,7 +5,6 @@ import {
   ChartNoAxesCombined,
   Check,
   Code2,
-  GraduationCap,
   LoaderCircle,
   RefreshCw,
   Route,
@@ -48,6 +47,7 @@ export default function HomePage({
 }: Props) {
   if (learner && workspace) {
     const action = deriveNextAction(learner, workspace);
+    const profileReady = Object.keys(learner.profile.dimensions).length >= 6;
     const goal = learner.profile.dimensions["学习目标"]?.value ?? "继续学习";
     const weakness = learner.profile.dimensions["当前薄弱点"]?.value ?? "待发现";
     const preference = learner.profile.dimensions["资源偏好"]?.value ?? "综合";
@@ -63,14 +63,6 @@ export default function HomePage({
               系统已记住你的学习状态，你可以自由切换任意功能。
             </p>
           </div>
-          <button
-            className="primary-button"
-            onClick={() => onNavigate?.(action.target)}
-          >
-            <GraduationCap size={17} />
-            继续学习
-            <ArrowRight size={16} />
-          </button>
         </section>
 
         <section className="workspace-home-grid">
@@ -81,7 +73,7 @@ export default function HomePage({
             <div className="workspace-focus-status">
               <span>
                 <Check size={14} />
-                画像已建立
+                {profileReady ? "画像已建立" : "画像待完善"}
               </span>
               <span>
                 <Sparkles size={14} />
@@ -100,7 +92,7 @@ export default function HomePage({
               className="secondary-button"
               onClick={() => onNavigate?.(action.target)}
             >
-              进入下一步
+              {action.label}
               <ArrowRight size={16} />
             </button>
           </article>
@@ -110,7 +102,7 @@ export default function HomePage({
           <div>
             <BrainCircuit size={19} />
             <span>学习画像</span>
-            <strong>已完成</strong>
+            <strong>{profileReady ? "已完成" : "待完善"}</strong>
           </div>
           <div>
             <Sparkles size={19} />

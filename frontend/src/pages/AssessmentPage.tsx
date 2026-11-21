@@ -3,10 +3,11 @@ import {
   Check,
   ChartNoAxesCombined,
   LoaderCircle,
+  RefreshCw,
   RotateCcw,
   Sparkles,
 } from "lucide-react";
-import { useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
 
 import { api } from "../api";
 import type {
@@ -39,25 +40,23 @@ export default function AssessmentPage({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const loadQuestions = useCallback(async () => {
     if (!learner) return;
-    let active = true;
     setLoading(true);
-    api
-      .getAssessmentQuestions()
-      .then((items) => {
-        if (active) setQuestions(items);
-      })
-      .catch((caught) => {
-        if (active) setError(caught instanceof Error ? caught.message : "题目加载失败");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+    setError(null);
+    try {
+      const items = await api.getAssessmentQuestions();
+      setQuestions(items);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "题目加载失败");
+    } finally {
+      setLoading(false);
+    }
   }, [learner]);
+
+  useEffect(() => {
+    void loadQuestions();
+  }, [loadQuestions]);
 
   if (!learner) {
     return (
@@ -71,6 +70,9 @@ export default function AssessmentPage({
       </div>
     );
   }
+
+  const answeredCount = Object.keys(answers).length;
+  const remainingCount = Math.max(questions.length - answeredCount, 0);
 
   const submit = async () => {
     setSubmitting(true);
@@ -159,7 +161,7 @@ export default function AssessmentPage({
           <p>提交后由后端评分，并更新画像中的知识点掌握度。</p>
         </div>
         <span className="soft-badge">
-          {Object.keys(answers).length} / {questions.length || 5} 已作答
+          {answeredCount} / {questions.length || 5} 已作答
         </span>
       </section>
 
@@ -173,7 +175,16 @@ export default function AssessmentPage({
       {error ? (
         <div className="error-panel" role="alert">
           <AlertCircle size={18} />
-          {error}
+          <p>{error}</p>
+          {questions.length === 0 && !loading ? (
+            <button
+              className="secondary-button"
+              onClick={() => void loadQuestions()}
+            >
+              <RefreshCw size={16} />
+              重新加载题目
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -212,14 +223,18 @@ export default function AssessmentPage({
       <div className="assessment-submit">
         <div>
           <Sparkles size={17} />
-          结果会动态更新学习画像与推荐
+          <span>
+            {remainingCount > 0
+              ? `还差 ${remainingCount} 题，完成后才能提交`
+              : "题目已答完，提交后会更新画像与推荐"}
+          </span>
         </div>
         <button
           className="primary-button"
           disabled={
             submitting ||
             questions.length === 0 ||
-            Object.keys(answers).length !== questions.length
+            answeredCount !== questions.length
           }
           onClick={submit}
         >

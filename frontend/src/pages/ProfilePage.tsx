@@ -62,6 +62,8 @@ export default function ProfilePage({
         { role: "assistant", text: update.assistant_message },
       ]);
     } catch (caught) {
+      setDraft(message);
+      setMessages((current) => current.slice(0, -1));
       setError(caught instanceof Error ? caught.message : "画像更新失败");
     } finally {
       setSending(false);
@@ -81,7 +83,7 @@ export default function ProfilePage({
           <span className="soft-badge">{dimensions.length} / 8 维画像</span>
         </div>
 
-        <div className="chat-log" aria-live="polite">
+        <div className="chat-log" role="log" aria-live="polite">
           {messages.map((message, index) => (
             <div className={`chat-message ${message.role}`} key={`${message.role}-${index}`}>
               <span>{message.role === "assistant" ? "知序" : learner.name}</span>

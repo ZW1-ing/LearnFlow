@@ -462,6 +462,13 @@ h1 {
   border-color: rgba(127, 156, 120, 0.22);
 }
 
+.workspace-statuses button[data-active="true"] {
+  color: #15324a;
+  background: #fffaf0;
+  border-color: rgba(21, 50, 74, 0.3);
+  box-shadow: 0 0 0 2px rgba(21, 50, 74, 0.06);
+}
+
 .workspace-next {
   display: flex;
   justify-content: flex-end;
@@ -745,6 +752,10 @@ h1 {
   border-radius: 24px;
   background: #15324a;
   color: #fffaf0;
+}
+
+.workspace-home-hero > div {
+  max-width: 860px;
 }
 
 .workspace-home-hero h2 {
@@ -2045,6 +2056,10 @@ h1 {
   font-size: 11px;
 }
 
+.assessment-submit > div span {
+  line-height: 1.5;
+}
+
 .result-layout {
   display: grid;
   gap: 20px;
@@ -2137,27 +2152,55 @@ h1 {
 @media (max-width: 900px) {
   .app-shell {
     grid-template-columns: 1fr;
+    padding-bottom: calc(78px + env(safe-area-inset-bottom));
   }
 
   .sidebar {
-    position: static;
-    height: auto;
-    padding: 16px;
-    gap: 16px;
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 50;
+    height: calc(68px + env(safe-area-inset-bottom));
+    padding: 7px 10px max(7px, env(safe-area-inset-bottom));
+    gap: 0;
+    background: rgba(247, 243, 235, 0.96);
+    border-top: 1px solid rgba(21, 50, 74, 0.14);
+    border-right: 0;
+    box-shadow: 0 -14px 35px rgba(21, 50, 74, 0.09);
+    backdrop-filter: blur(20px);
+  }
+
+  .brand,
+  .sidebar-note {
+    display: none;
   }
 
   nav {
     display: flex;
-    overflow-x: auto;
-    padding-bottom: 2px;
+    width: 100%;
+    gap: 2px;
+    overflow: visible;
+    padding: 0;
   }
 
   .nav-item {
+    flex: 1;
+    min-width: 0;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    padding: 7px 2px;
+    border-radius: 10px;
+    font-size: 10px;
+    text-align: center;
     white-space: nowrap;
   }
 
-  .sidebar-note {
-    display: none;
+  .nav-item:hover {
+    transform: none;
+  }
+
+  .nav-item.active {
+    box-shadow: none;
   }
 
   .hero-card {
@@ -2231,11 +2274,22 @@ h1 {
 
 @media (max-width: 560px) {
   .workspace {
-    padding: 24px 16px 48px;
+    padding: 22px 14px 30px;
   }
 
   .topbar {
     align-items: flex-start;
+    gap: 14px;
+    margin-bottom: 22px;
+  }
+
+  .topbar h1 {
+    font-size: 36px;
+  }
+
+  .workspace-bar {
+    gap: 12px;
+    margin-bottom: 20px;
   }
 
   .mode-chip {
@@ -2260,13 +2314,30 @@ h1 {
   }
 
   .workspace-statuses {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 3px;
+    scrollbar-width: none;
+  }
+
+  .workspace-statuses::-webkit-scrollbar {
+    display: none;
+  }
+
+  .workspace-statuses button {
+    flex: 0 0 auto;
   }
 
   .workspace-next {
-    align-items: flex-start;
-    flex-direction: column;
+    width: 100%;
+    align-items: center;
+    justify-content: space-between;
+    flex-direction: row;
+  }
+
+  .workspace-next small {
+    max-width: 205px;
   }
 
   .workspace-progress-row {

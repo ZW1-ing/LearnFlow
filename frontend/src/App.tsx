@@ -149,6 +149,14 @@ function App() {
   };
 
   const switchLearner = () => {
+    if (
+      learner &&
+      !window.confirm(
+        "切换演示学生将清空当前资源、路径与评估状态，确定继续吗？",
+      )
+    ) {
+      return;
+    }
     persistLearner(null);
     clearWorkspace();
     setWorkspace(createDefaultWorkspace());
@@ -228,10 +236,11 @@ function App() {
           </div>
         </header>
 
-        {learner ? (
+        {learner && active !== "home" ? (
           <WorkspaceBar
             learner={learner}
             workspace={workspace}
+            active={active as WorkspaceTarget}
             onNavigate={navigate}
           />
         ) : null}

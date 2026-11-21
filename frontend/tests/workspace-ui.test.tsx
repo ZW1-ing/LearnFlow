@@ -41,10 +41,19 @@ test("workspace bar shows current topic and next action", () => {
   };
 
   render(
-    <WorkspaceBar learner={learner} workspace={state} onNavigate={navigate} />,
+    <WorkspaceBar
+      learner={learner}
+      workspace={state}
+      active="path"
+      onNavigate={navigate}
+    />,
   );
 
   expect(screen.getByText(/人工智能导论 · 神经网络/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "学习路径 待规划" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
   fireEvent.click(screen.getByRole("button", { name: "规划学习路径" }));
   expect(navigate).toHaveBeenCalledWith("path");
 });
@@ -59,6 +68,7 @@ test("partial resources are not reported as complete", () => {
         latestRunStatus: "partial",
         resourceCount: 4,
       }}
+      active="studio"
       onNavigate={vi.fn()}
     />,
   );
@@ -92,6 +102,40 @@ test("home shows resume dashboard when learner exists", () => {
 
   expect(screen.getByText("继续你的学习")).toBeInTheDocument();
   expect(screen.queryByText("选择一位演示学生")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /继续学习/ }));
+  expect(
+    screen.queryByRole("button", { name: /^继续学习$/ }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "规划学习路径" }));
   expect(navigate).toHaveBeenCalledWith("path");
+});
+
+test("home does not claim an incomplete profile is finished", () => {
+  const incompleteLearner: Learner = {
+    ...learner,
+    profile: {
+      dimensions: {
+        a: dimension,
+        b: dimension,
+      },
+      mastery: {},
+    },
+  };
+
+  render(
+    <HomePage
+      personas={[]}
+      loading={false}
+      error={null}
+      busyPersona={null}
+      learner={incompleteLearner}
+      workspace={createDefaultWorkspace()}
+      onStart={vi.fn()}
+      onRetry={vi.fn()}
+      onNavigate={vi.fn()}
+      onSwitchLearner={vi.fn()}
+    />,
+  );
+
+  expect(screen.getByText("画像待完善")).toBeInTheDocument();
+  expect(screen.queryByText("画像已建立")).not.toBeInTheDocument();
 });

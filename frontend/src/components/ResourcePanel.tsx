@@ -115,8 +115,11 @@ export default function ResourcePanel({ resources }: Props) {
     kind: "idle" | "loading" | "success" | "error";
     message: string;
   }>({ kind: "idle", message: "" });
+  const selectedType = availableTypes.includes(activeType)
+    ? activeType
+    : availableTypes[0] ?? "document";
   const resource =
-    resources.find((item) => item.type === activeType) ?? resources[0] ?? null;
+    resources.find((item) => item.type === selectedType) ?? resources[0] ?? null;
 
   const downloadResource = async (item: LearningResource) => {
     if (!item.id || downloadState.kind === "loading") return;
@@ -160,9 +163,12 @@ export default function ResourcePanel({ resources }: Props) {
         {availableTypes.map((type) => (
           <button
             role="tab"
-            aria-selected={type === activeType}
+            aria-selected={type === selectedType}
             key={type}
-            onClick={() => setActiveType(type)}
+            onClick={() => {
+              setActiveType(type);
+              setDownloadState({ kind: "idle", message: "" });
+            }}
           >
             {typeLabels[type]}
           </button>

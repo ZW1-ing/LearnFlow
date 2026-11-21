@@ -16,12 +16,14 @@ import {
 interface Props {
   learner: Learner;
   workspace: WorkspaceState;
+  active: WorkspaceTarget;
   onNavigate: (target: WorkspaceTarget) => void;
 }
 
 export default function WorkspaceBar({
   learner,
   workspace,
+  active,
   onNavigate,
 }: Props) {
   const action = deriveNextAction(learner, workspace);
@@ -45,7 +47,9 @@ export default function WorkspaceBar({
       <div className="workspace-statuses">
         <button
           data-ready={profileReady}
+          data-active={active === "profile"}
           onClick={() => onNavigate("profile")}
+          aria-current={active === "profile" ? "page" : undefined}
           aria-label={profileReady ? "学习画像 已完成" : "学习画像 待完善"}
         >
           <BrainCircuit size={15} />
@@ -56,7 +60,9 @@ export default function WorkspaceBar({
             workspace.resourceCount === 6 &&
             workspace.latestRunStatus === "completed"
           }
+          data-active={active === "studio"}
           onClick={() => onNavigate("studio")}
+          aria-current={active === "studio" ? "page" : undefined}
           aria-label={resourceLabel}
         >
           <Sparkles size={15} />
@@ -64,7 +70,9 @@ export default function WorkspaceBar({
         </button>
         <button
           data-ready={workspace.pathGenerated}
+          data-active={active === "path"}
           onClick={() => onNavigate("path")}
+          aria-current={active === "path" ? "page" : undefined}
           aria-label={workspace.pathGenerated ? "学习路径 已生成" : "学习路径 待规划"}
         >
           <Route size={15} />
@@ -72,7 +80,9 @@ export default function WorkspaceBar({
         </button>
         <button
           data-ready={workspace.lastAssessmentScore !== null}
+          data-active={active === "assessment"}
           onClick={() => onNavigate("assessment")}
+          aria-current={active === "assessment" ? "page" : undefined}
           aria-label={
             workspace.lastAssessmentScore === null
               ? "学习评估 尚未完成"

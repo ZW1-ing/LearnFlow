@@ -4,10 +4,11 @@ import {
   Check,
   Circle,
   LoaderCircle,
+  RefreshCw,
   Route,
   Sparkles,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { api } from "../api";
 import type { Learner, LearningPath } from "../types";
@@ -30,10 +31,11 @@ export default function PathPage({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const loadPath = useCallback(() => {
     if (!learner) return;
     let active = true;
     setLoading(true);
+    setError(null);
     api
       .createPath(learner.id)
       .then((value) => {
@@ -52,6 +54,8 @@ export default function PathPage({
       active = false;
     };
   }, [learner, onWorkspaceChange]);
+
+  useEffect(() => loadPath(), [loadPath]);
 
   if (!learner) {
     return (
@@ -90,6 +94,14 @@ export default function PathPage({
         <div className="error-panel" role="alert">
           <AlertCircle size={18} />
           <p>{error}</p>
+          <button
+            className="secondary-button"
+            disabled={loading}
+            onClick={() => loadPath()}
+          >
+            <RefreshCw className={loading ? "spin" : undefined} size={16} />
+            重新生成路径
+          </button>
         </div>
       ) : null}
 

@@ -151,6 +151,8 @@ export default function StudioPage({
 
   const completed = resources.filter((resource) => resource.status === "verified").length;
   const progress = generating ? Math.max(8, Math.round((events.length / 10) * 100)) : completed ? 100 : 0;
+  const failed =
+    workspace.latestRunStatus === "failed" || Boolean(error);
 
   return (
     <div className="page-stack">
@@ -163,7 +165,14 @@ export default function StudioPage({
         <div className="studio-controls">
           <label>
             学习主题
-            <select value={topic} onChange={(event) => setTopic(event.target.value)}>
+            <select
+              value={topic}
+              onChange={(event) => {
+                const nextTopic = event.target.value;
+                setTopic(nextTopic);
+                onWorkspaceChange({ activeTopic: nextTopic });
+              }}
+            >
               {topics.map((item) => (
                 <option key={item}>{item}</option>
               ))}
@@ -175,7 +184,11 @@ export default function StudioPage({
             onClick={generate}
           >
             {generating ? <LoaderCircle className="spin" size={17} /> : <Sparkles size={17} />}
-            {generating ? "智能体协作中" : "生成六类资源"}
+            {generating
+              ? "智能体协作中"
+              : failed
+                ? "重试生成六类资源"
+                : "生成六类资源"}
           </button>
         </div>
       </section>

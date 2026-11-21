@@ -57,6 +57,32 @@ test("resource panel switches between resource types", () => {
   expect(screen.getByText("神经网络练习")).toBeInTheDocument();
 });
 
+test("resource panel selects the first available type after async loading", () => {
+  const { rerender } = render(<ResourcePanel resources={[]} />);
+  const mindmap: LearningResource = {
+    id: "3",
+    type: "mindmap",
+    title: "神经网络知识导图",
+    knowledge_point: "神经网络",
+    content: {
+      root: {
+        label: "神经网络",
+        children: [{ id: "a", label: "神经元" }],
+      },
+    },
+    metadata: {},
+    status: "verified",
+  };
+
+  rerender(<ResourcePanel resources={[mindmap]} />);
+
+  expect(screen.getByRole("tab", { name: "知识导图" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  expect(screen.getByText("神经网络知识导图")).toBeInTheDocument();
+});
+
 test("timeline exposes completed and failed agent states", () => {
   render(<AgentTimeline events={events} />);
 
