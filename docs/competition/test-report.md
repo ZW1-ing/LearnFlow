@@ -7,8 +7,8 @@
 
 | 检查 | 命令 | 结果 |
 |---|---|---|
-| 后端测试 | `cd backend && uv run pytest -v` | 43 passed |
-| 前端组件测试 | `cd frontend && npm test -- --run` | 49 passed |
+| 后端测试 | `cd backend && uv run pytest -v` | 44 passed |
+| 前端组件测试 | `cd frontend && npm test -- --run` | 50 passed |
 | TypeScript + 生产构建 | `cd frontend && npm run build` | 通过 |
 | npm 依赖审计 | `cd frontend && npm audit` | 0 vulnerabilities |
 | 浏览器主流程 | `cd frontend && npm run test:e2e` | 3 passed |
@@ -30,6 +30,7 @@
 - 课程 CRUD、文件上传、快速笔记、知识片段和全文搜索。
 - PDF/DOCX/PPTX/Markdown/TXT 提取与图片 OCR 降级。
 - 示例资料幂等导入、资料级联删除和文件清理。
+- 资源运行读取所选个人课程知识片段并写入来源元数据。
 
 前端覆盖：
 
@@ -48,6 +49,7 @@
 - 搜索命中来源、原始资料读取和图片预览。
 - Playwright 完整流程：画像 → 资源 → 辅导 → 路径 → 评估结果。
 - Playwright 个人知识流程：快速笔记 → 入库 → 搜索 → 打开来源。
+- Playwright 学习闭环验证资源生成界面展示个人知识来源。
 
 ## 已知警告与限制
 

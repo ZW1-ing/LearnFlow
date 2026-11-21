@@ -8,7 +8,7 @@
 
 | 官方要求 | 实现 | 证据 |
 |---|---|---|
-| 个性化资源应结合用户学习数据 | 个人课程空间、资料、笔记、知识片段和全局搜索已完成；智能体引用个人资料范围作为下一阶段集成项 | `knowledge_store.py`、`KnowledgeDashboardPage.tsx` |
+| 个性化资源应结合用户学习数据 | 资源工作室选择个人课程，读取该课程知识片段，六类资源标注来源 | `knowledge_store.py`、`resource_agents.py`、`ResourcePanel.tsx` |
 | 对话式画像，不少于 6 个维度，动态更新 | 对话抽取 8 个维度，展示值、依据、置信度和更新时间 | `backend/app/profile_agent.py`、`ProfilePage.tsx` |
 | 多智能体协同生成不少于 5 类资源 | 编排、课程、资源规划、6 类资源、质检角色；六类资源均实际生成 | `learning_graph.py`、`resource_agents.py` |
 | 个性化学习路径和资源推送 | 按目标与薄弱点重排节点，推荐资源媒介并显示理由 | `path_agent.py`、`PathPage.tsx` |
