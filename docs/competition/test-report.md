@@ -7,11 +7,12 @@
 
 | 检查 | 命令 | 结果 |
 |---|---|---|
-| 后端测试 | `cd backend && uv run pytest -v` | 23 passed |
+| 后端测试 | `cd backend && uv run pytest -v` | 24 passed |
 | 前端组件测试 | `cd frontend && npm test -- --run` | 9 passed |
 | TypeScript + 生产构建 | `cd frontend && npm run build` | 通过 |
 | npm 依赖审计 | `cd frontend && npm audit` | 0 vulnerabilities |
 | 浏览器主流程 | `cd frontend && npm run test:e2e` | 2 passed |
+| 公网生产流程 | Playwright 访问 `http://124.223.49.44/` | 1 passed，下载成功 |
 
 ## 覆盖范围
 
