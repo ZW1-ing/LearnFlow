@@ -1173,7 +1173,8 @@ h1 {
   letter-spacing: 0.06em;
 }
 
-.studio-controls select {
+.studio-controls select,
+.studio-controls input {
   min-width: 170px;
   border: 1px solid rgba(21, 50, 74, 0.15);
   border-radius: 11px;
@@ -1181,6 +1182,22 @@ h1 {
   color: #15324a;
   padding: 10px 12px;
   outline: none;
+}
+
+.studio-knowledge-context {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 14px;
+  border: 1px solid rgba(127, 156, 120, 0.22);
+  border-radius: 12px;
+  color: #526e4d;
+  background: rgba(127, 156, 120, 0.09);
+  font-size: 11px;
+}
+
+.studio-knowledge-context strong {
+  font-size: 13px;
 }
 
 .generation-overview {
@@ -1428,6 +1445,35 @@ h1 {
   gap: 7px;
   margin: 0 0 14px;
   font-size: 12px;
+}
+
+.resource-citations {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border: 1px solid rgba(127, 156, 120, 0.2);
+  border-radius: 12px;
+  background: rgba(127, 156, 120, 0.08);
+}
+
+.resource-citations > strong {
+  color: #526e4d;
+  font-size: 11px;
+}
+
+.resource-citations > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.resource-citations span {
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.6);
+  color: #64756c;
+  font-size: 9px;
 }
 
 .resource-download-feedback {
@@ -2390,7 +2436,8 @@ h1 {
     flex-direction: column;
   }
 
-  .studio-controls select {
+  .studio-controls select,
+  .studio-controls input {
     width: 100%;
   }
 

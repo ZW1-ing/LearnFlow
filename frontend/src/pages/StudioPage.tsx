@@ -4,7 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import AgentTimeline from "../components/AgentTimeline";
 import ResourcePanel from "../components/ResourcePanel";
-import type { AgentEvent, Learner, LearningResource } from "../types";
+import type {
+  AgentEvent,
+  Course,
+  Learner,
+  LearningResource,
+} from "../types";
 import type { WorkspaceState, WorkspaceTarget } from "../workspace";
 
 interface Props {
@@ -13,6 +18,7 @@ interface Props {
   workspace: WorkspaceState;
   onWorkspaceChange: (patch: Partial<WorkspaceState>) => void;
   onNavigate: (target: WorkspaceTarget) => void;
+  courses: Course[];
 }
 
 const topics = [
@@ -29,8 +35,10 @@ export default function StudioPage({
   workspace,
   onWorkspaceChange,
   onNavigate,
+  courses,
 }: Props) {
   const [topic, setTopic] = useState(workspace.activeTopic);
+  const [courseId, setCourseId] = useState(courses[0]?.id ?? "");
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [resources, setResources] = useState<LearningResource[]>([]);
   const [generating, setGenerating] = useState(false);
@@ -40,6 +48,11 @@ export default function StudioPage({
   useEffect(() => {
     setTopic(workspace.activeTopic);
   }, [workspace.activeTopic, learner?.id]);
+
+  useEffect(() => {
+    if (courses.some((course) => course.id === courseId)) return;
+    setCourseId(courses[0]?.id ?? "");
+  }, [courseId, courses]);
 
   useEffect(() => {
     if (
@@ -115,7 +128,7 @@ export default function StudioPage({
       lastAssessmentAt: null,
     });
     try {
-      const run = await api.createRun(learner.id, topic);
+      const run = await api.createRun(learner.id, topic, courseId || undefined);
       onWorkspaceChange({
         latestRunId: run.id,
         latestRunStatus: "queued",
@@ -153,6 +166,12 @@ export default function StudioPage({
   const progress = generating ? Math.max(8, Math.round((events.length / 10) * 100)) : completed ? 100 : 0;
   const failed =
     workspace.latestRunStatus === "failed" || Boolean(error);
+  const selectedCourse =
+    courses.find((course) => course.id === courseId) ?? null;
+  const canGenerate =
+    Boolean(topic.trim()) &&
+    Boolean(selectedCourse) &&
+    (selectedCourse?.knowledgeCount ?? 0) > 0;
 
   return (
     <div className="page-stack">
@@ -164,23 +183,39 @@ export default function StudioPage({
         </div>
         <div className="studio-controls">
           <label>
-            学习主题
+            知识来源
             <select
+              value={courseId}
+              onChange={(event) => setCourseId(event.target.value)}
+            >
+              {courses.map((course) => (
+                <option value={course.id} key={course.id}>
+                  {course.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            学习主题
+            <input
+              list="learning-topic-options"
               value={topic}
               onChange={(event) => {
                 const nextTopic = event.target.value;
                 setTopic(nextTopic);
                 onWorkspaceChange({ activeTopic: nextTopic });
               }}
-            >
+              placeholder="输入课程知识点"
+            />
+            <datalist id="learning-topic-options">
               {topics.map((item) => (
-                <option key={item}>{item}</option>
+                <option value={item} key={item} />
               ))}
-            </select>
+            </datalist>
           </label>
           <button
             className="primary-button"
-            disabled={generating}
+            disabled={generating || !canGenerate}
             onClick={generate}
           >
             {generating ? <LoaderCircle className="spin" size={17} /> : <Sparkles size={17} />}
@@ -192,6 +227,19 @@ export default function StudioPage({
           </button>
         </div>
       </section>
+
+      <div className="studio-knowledge-context">
+        <Sparkles size={16} />
+        {selectedCourse ? (
+          <span>
+            将使用《{selectedCourse.title}》中的{" "}
+            <strong>{selectedCourse.knowledgeCount}</strong>{" "}
+            个个人知识片段生成并标注来源
+          </span>
+        ) : (
+          <span>请先在课程空间创建课程并添加资料</span>
+        )}
+      </div>
 
       <section className="generation-overview">
         <div className="progress-copy">

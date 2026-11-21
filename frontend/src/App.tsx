@@ -412,6 +412,7 @@ function App() {
             workspace={workspace}
             onWorkspaceChange={updateWorkspace}
             onNavigate={navigate}
+            courses={courses}
           />
         ) : null}
 

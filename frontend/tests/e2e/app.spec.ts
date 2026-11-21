@@ -76,6 +76,12 @@ test("personal learner can complete the learning agent loop", async ({
     timeout: 30_000,
   });
   await expect(page.getByText("学习资源 6/6")).toBeVisible();
+  await expect(
+    page.getByText("知识来源", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/人工智能导论 · 神经网络与深度学习/),
+  ).toBeVisible();
 
   await page.reload({ waitUntil: "networkidle" });
   await page.getByRole("button", { name: "智能生成", exact: true }).click();

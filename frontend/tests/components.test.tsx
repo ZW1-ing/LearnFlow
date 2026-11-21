@@ -83,6 +83,32 @@ test("resource panel selects the first available type after async loading", () =
   expect(screen.getByText("神经网络知识导图")).toBeInTheDocument();
 });
 
+test("resource panel exposes personal knowledge citations", () => {
+  render(
+    <ResourcePanel
+      resources={[
+        {
+          ...resources[0],
+          metadata: {
+            sources: [
+              {
+                assetId: "asset-1",
+                assetTitle: "BFS 课堂笔记",
+                courseTitle: "算法",
+                title: "广度优先搜索",
+                excerpt: "广度优先搜索使用队列。",
+              },
+            ],
+          },
+        },
+      ]}
+    />,
+  );
+
+  expect(screen.getByText("知识来源")).toBeInTheDocument();
+  expect(screen.getByText("算法 · BFS 课堂笔记")).toBeInTheDocument();
+});
+
 test("timeline exposes completed and failed agent states", () => {
   render(<AgentTimeline events={events} />);
 

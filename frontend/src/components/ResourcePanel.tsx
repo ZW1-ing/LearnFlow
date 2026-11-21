@@ -37,6 +37,14 @@ const downloadExtensions: Record<string, string> = {
   animation: "html",
 };
 
+interface ResourceSource {
+  assetId: string;
+  assetTitle: string;
+  courseTitle: string;
+  title: string;
+  excerpt: string;
+}
+
 function QuizView({ resource }: { resource: LearningResource }) {
   const questions = (resource.content.questions ?? []) as Array<{
     id: string;
@@ -120,6 +128,8 @@ export default function ResourcePanel({ resources }: Props) {
     : availableTypes[0] ?? "document";
   const resource =
     resources.find((item) => item.type === selectedType) ?? resources[0] ?? null;
+  const sources =
+    (resource?.metadata.sources as ResourceSource[] | undefined) ?? [];
 
   const downloadResource = async (item: LearningResource) => {
     if (!item.id || downloadState.kind === "loading") return;
@@ -215,6 +225,19 @@ export default function ResourcePanel({ resources }: Props) {
               <AlertCircle size={15} />
               {downloadState.message}
             </p>
+          ) : null}
+
+          {sources.length ? (
+            <section className="resource-citations" aria-label="知识来源">
+              <strong>知识来源</strong>
+              <div>
+                {sources.map((source) => (
+                  <span key={`${source.assetId}-${source.title}`}>
+                    {source.courseTitle} · {source.assetTitle}
+                  </span>
+                ))}
+              </div>
+            </section>
           ) : null}
 
           {resource.type === "document" ? (

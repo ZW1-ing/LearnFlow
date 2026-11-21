@@ -13,7 +13,7 @@ import PathPage from "../src/pages/PathPage";
 import ProfilePage from "../src/pages/ProfilePage";
 import StudioPage from "../src/pages/StudioPage";
 import TutorPage from "../src/pages/TutorPage";
-import type { Learner, LearningResource } from "../src/types";
+import type { Course, Learner, LearningResource } from "../src/types";
 import { createDefaultWorkspace } from "../src/workspace";
 
 const learner: Learner = {
@@ -22,6 +22,16 @@ const learner: Learner = {
   course_id: "ai-intro",
   persona_id: "beginner",
   profile: { dimensions: {}, mastery: {} },
+};
+
+const course: Course = {
+  id: "course-1",
+  title: "人工智能导论",
+  description: "AI 基础",
+  color: "#e25d3f",
+  assetCount: 1,
+  knowledgeCount: 2,
+  updatedAt: "2026-11-21T10:00:00Z",
 };
 
 const documentResource: LearningResource = {
@@ -115,6 +125,7 @@ test("changing the studio topic writes it to shared workspace state", () => {
       workspace={createDefaultWorkspace()}
       onWorkspaceChange={onWorkspaceChange}
       onNavigate={() => undefined}
+      courses={[course]}
     />,
   );
 
@@ -142,6 +153,7 @@ test("failed resource generation turns the primary action into a retry", async (
       workspace={createDefaultWorkspace()}
       onWorkspaceChange={() => undefined}
       onNavigate={() => undefined}
+      courses={[course]}
     />,
   );
 

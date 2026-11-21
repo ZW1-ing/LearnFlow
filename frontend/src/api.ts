@@ -89,10 +89,13 @@ export const api = {
     });
   },
 
-  createRun(learnerId: string, topic: string) {
+  createRun(learnerId: string, topic: string, courseId?: string) {
     return request<{ id: string }>(`/learners/${learnerId}/runs`, {
       method: "POST",
-      body: JSON.stringify({ topic }),
+      body: JSON.stringify({
+        topic,
+        ...(courseId ? { courseId } : {}),
+      }),
     });
   },
 
