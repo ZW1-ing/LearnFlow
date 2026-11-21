@@ -14,3 +14,13 @@ async def test_health_reports_mock_mode(monkeypatch):
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "model_mode": "mock"}
+
+
+def test_create_app_uses_configured_runtime_directory(monkeypatch, tmp_path):
+    runtime_dir = tmp_path / "persistent-data"
+    monkeypatch.setenv("LEARNFLOW_DATA_DIR", str(runtime_dir))
+
+    app = create_app()
+
+    assert app.state.repository.db_path == runtime_dir / "learnflow.sqlite3"
+    assert runtime_dir.exists()

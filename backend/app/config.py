@@ -8,6 +8,7 @@ class Settings:
     model_api_key: str | None
     model_base_url: str | None
     model_name: str | None
+    runtime_dir: str | None = None
 
 
 def load_settings() -> Settings:
@@ -17,4 +18,5 @@ def load_settings() -> Settings:
         model_api_key=api_key,
         model_base_url=os.getenv("LEARNFLOW_MODEL_BASE_URL"),
         model_name=os.getenv("LEARNFLOW_MODEL_NAME"),
+        runtime_dir=os.getenv("LEARNFLOW_DATA_DIR"),
     )

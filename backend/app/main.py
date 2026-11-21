@@ -11,7 +11,11 @@ from .repository import Repository
 
 def create_app(data_dir: Path | None = None) -> FastAPI:
     backend_root = Path(__file__).resolve().parents[1]
-    runtime_dir = data_dir or (backend_root / "data" / "runtime")
+    settings = load_settings()
+    runtime_dir = (
+        data_dir
+        or (Path(settings.runtime_dir) if settings.runtime_dir else backend_root / "data" / "runtime")
+    )
     repository = Repository(runtime_dir / "learnflow.sqlite3")
     repository.initialize()
 

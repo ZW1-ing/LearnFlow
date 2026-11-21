@@ -7,11 +7,11 @@
 
 | 检查 | 命令 | 结果 |
 |---|---|---|
-| 后端测试 | `cd backend && uv run pytest -v` | 22 passed |
-| 前端组件测试 | `cd frontend && npm test -- --run` | 3 passed |
+| 后端测试 | `cd backend && uv run pytest -v` | 23 passed |
+| 前端组件测试 | `cd frontend && npm test -- --run` | 9 passed |
 | TypeScript + 生产构建 | `cd frontend && npm run build` | 通过 |
 | npm 依赖审计 | `cd frontend && npm audit` | 0 vulnerabilities |
-| 浏览器主流程 | `cd frontend && npm run test:e2e` | 1 passed |
+| 浏览器主流程 | `cd frontend && npm run test:e2e` | 2 passed |
 
 ## 覆盖范围
 

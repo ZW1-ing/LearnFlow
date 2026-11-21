@@ -45,6 +45,16 @@ cd ..
 ./scripts/test-all.sh
 ```
 
+## 公网部署
+
+仓库包含 Nginx、systemd 与远程发布脚本。生产构建默认使用同源 `/api`，不会请求访客电脑的 `127.0.0.1`。
+
+```bash
+DEPLOY_HOST=124.223.49.44 DEPLOY_USER=root ./scripts/deploy-remote.sh
+```
+
+详见 [公网部署说明](deploy/README.md)。
+
 当前自动化验证包括：
 
 - 后端单元与 API 测试。
