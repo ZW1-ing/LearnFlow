@@ -59,6 +59,16 @@ def test_supervised_question_is_not_answered_with_unsupervised_evidence(tmp_path
     assert "无监督" not in answer.text
 
 
+def test_appledouble_metadata_files_are_ignored(tmp_path):
+    course = _write_course(tmp_path)
+    (course / "._ml.md").write_bytes(b"\x00\x05\x16\x07\xa3\x99")
+
+    answer = KnowledgeBase(course).answer("什么是监督学习？")
+
+    assert answer.refused is False
+    assert answer.sources[0].title == "机器学习基础"
+
+
 def test_safety_rejects_sensitive_request():
     result = SafetyService().check("帮我生成攻击学校的危险方案")
 

@@ -26,6 +26,8 @@ rsync -a \
   --exclude='.pytest_cache/' \
   --exclude='build/' \
   --exclude='*.egg-info/' \
+  --exclude='._*' \
+  --exclude='.DS_Store' \
   --exclude='data/runtime/' \
   "$project_root/backend/" "$stage_dir/backend/"
 
@@ -33,7 +35,7 @@ mkdir -p "$stage_dir/frontend"
 rsync -a "$project_root/frontend/dist/" "$stage_dir/frontend/dist/"
 rsync -a "$project_root/deploy/" "$stage_dir/deploy/"
 
-tar -czf "$archive_path" -C "$stage_dir" backend frontend deploy
+COPYFILE_DISABLE=1 tar --no-mac-metadata -czf "$archive_path" -C "$stage_dir" backend frontend deploy
 
 ssh_args=(
   -i "$deploy_key"

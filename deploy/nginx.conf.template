@@ -1,6 +1,6 @@
 server {
     listen 80;
-    server_name __SERVER_NAME__;
+    server_name __SERVER_NAME__ localhost 127.0.0.1;
 
     root /opt/learnflow/current/frontend/dist;
     index index.html;

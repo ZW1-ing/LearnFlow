@@ -83,6 +83,8 @@ class KnowledgeBase:
     def _load(self, root: Path) -> list[_Chunk]:
         chunks: list[_Chunk] = []
         for path in sorted(root.glob("*.md")):
+            if path.name.startswith(".") or not path.is_file():
+                continue
             raw = path.read_text(encoding="utf-8")
             header, separator, body = raw.partition("\n\n")
             values = dict(
