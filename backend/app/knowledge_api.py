@@ -48,6 +48,12 @@ async def _save_upload(upload: UploadFile, destination: Path) -> int:
 def build_knowledge_router(store: KnowledgeStore) -> APIRouter:
     router = APIRouter(prefix="/api")
 
+    def asset_detail(asset_id: str) -> AssetDetail:
+        detail = store.get_asset(asset_id)
+        if detail is None:
+            raise HTTPException(status_code=404, detail="asset_not_found")
+        return detail
+
     @router.get("/knowledge/overview", response_model=KnowledgeOverview)
     def knowledge_overview() -> KnowledgeOverview:
         return store.overview()
@@ -58,7 +64,7 @@ def build_knowledge_router(store: KnowledgeStore) -> APIRouter:
 
     @router.get("/courses", response_model=dict)
     def list_courses() -> dict:
-        return {"courses": store.list_courses()}
+        return {"items": store.list_courses()}
 
     @router.post("/courses", response_model=Course, status_code=201)
     def create_course(request: CourseCreate) -> Course:
@@ -89,13 +95,13 @@ def build_knowledge_router(store: KnowledgeStore) -> APIRouter:
     @router.get("/courses/{course_id}/assets", response_model=dict)
     def list_assets(course_id: str) -> dict:
         try:
-            return {"assets": store.list_assets(course_id)}
+            return {"items": store.list_assets(course_id)}
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="course_not_found") from exc
 
     @router.post(
         "/courses/{course_id}/assets",
-        response_model=KnowledgeAsset,
+        response_model=AssetDetail,
         status_code=201,
     )
     async def upload_asset(
@@ -103,7 +109,7 @@ def build_knowledge_router(store: KnowledgeStore) -> APIRouter:
         file: UploadFile = File(...),
         title: str = Form(""),
         tags: str = Form(""),
-    ) -> KnowledgeAsset:
+    ) -> AssetDetail:
         if store.get_course(course_id) is None:
             raise HTTPException(status_code=404, detail="course_not_found")
 
@@ -135,7 +141,7 @@ def build_knowledge_router(store: KnowledgeStore) -> APIRouter:
             )
 
         try:
-            return store.create_asset(
+            created = store.create_asset(
                 course_id=course_id,
                 kind="image" if suffix in IMAGE_EXTENSIONS else "file",
                 title=title.strip() or Path(original_name).stem,
@@ -145,18 +151,20 @@ def build_knowledge_router(store: KnowledgeStore) -> APIRouter:
                 extraction=extraction,
                 tags=_split_tags(tags),
             )
+            return asset_detail(created.id)
         except Exception:
             temporary.unlink(missing_ok=True)
             raise
 
     @router.post(
         "/courses/{course_id}/notes",
-        response_model=KnowledgeAsset,
+        response_model=AssetDetail,
         status_code=201,
     )
-    def create_note(course_id: str, request: NoteCreate) -> KnowledgeAsset:
+    def create_note(course_id: str, request: NoteCreate) -> AssetDetail:
         try:
-            return store.create_note(course_id, request)
+            created = store.create_note(course_id, request)
+            return asset_detail(created.id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="course_not_found") from exc
 

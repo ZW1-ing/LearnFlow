@@ -40,6 +40,7 @@ async def test_course_upload_search_and_asset_detail(tmp_path):
         assert asset["courseTitle"] == "算法"
         assert asset["knowledgeCount"] == 1
         assert asset["status"] == "ready"
+        assert asset["chunks"][0]["title"] == "BFS"
 
         detail = await client.get(f"/api/assets/{asset['id']}")
         assert detail.status_code == 200
@@ -75,6 +76,7 @@ async def test_notes_course_update_and_delete_flow(tmp_path):
         )
         assert note_response.status_code == 201
         note = note_response.json()
+        assert note["chunks"][0]["excerpt"]
 
         updated = await client.patch(
             f"/api/courses/{course['id']}",
@@ -97,7 +99,7 @@ async def test_upload_rejects_unsupported_and_empty_files(tmp_path):
     async with await _client_for(tmp_path) as client:
         course = (
             await client.get("/api/courses")
-        ).json()["courses"][0]
+        ).json()["items"][0]
 
         unsupported = await client.post(
             f"/api/courses/{course['id']}/assets",

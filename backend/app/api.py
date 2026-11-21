@@ -31,7 +31,7 @@ from .config import load_settings
 
 
 class CreateLearnerRequest(BaseModel):
-    persona_id: str
+    persona_id: str | None = None
     name: str | None = None
 
 
@@ -163,14 +163,22 @@ def build_router(
 
     @router.post("/learners", status_code=201)
     def create_learner(request: CreateLearnerRequest) -> Learner:
-        persona = persona_index.get(request.persona_id)
-        if persona is None:
+        persona = (
+            persona_index.get(request.persona_id)
+            if request.persona_id
+            else None
+        )
+        if request.persona_id and persona is None:
             raise HTTPException(status_code=404, detail="persona_not_found")
         learner = Learner(
             id=uuid4().hex,
-            name=request.name or persona["name"],
+            name=request.name or (persona["name"] if persona else "我的学习空间"),
             persona_id=request.persona_id,
-            profile=LearnerProfile.model_validate(persona["profile"]),
+            profile=(
+                LearnerProfile.model_validate(persona["profile"])
+                if persona
+                else LearnerProfile()
+            ),
         )
         return repository.create_learner(learner)
 

@@ -60,6 +60,40 @@ def _decode_text_file(path: Path) -> str:
     raise ValueError("unsupported_text_encoding")
 
 
+def _strip_markdown_metadata(text: str) -> str:
+    lines = text.splitlines()
+    if lines and lines[0].strip() == "---":
+        try:
+            end = next(
+                index
+                for index, line in enumerate(lines[1:], start=1)
+                if line.strip() == "---"
+            )
+        except StopIteration:
+            pass
+        else:
+            return "\n".join(lines[end + 1 :]).lstrip("\n")
+
+    known_keys = {
+        "title",
+        "module",
+        "knowledge_point",
+        "tags",
+        "course",
+    }
+    index = 0
+    while index < len(lines):
+        match = re.match(r"^([A-Za-z_][\w-]*):\s*.+$", lines[index])
+        if not match or match.group(1) not in known_keys:
+            break
+        index += 1
+    if index < 2:
+        return text
+    if index < len(lines) and not lines[index].strip():
+        index += 1
+    return "\n".join(lines[index:])
+
+
 def _extract_pdf(path: Path) -> str:
     from pypdf import PdfReader
 
@@ -103,7 +137,10 @@ def _ocr_image(path: Path) -> str:
 def extract_text(path: Path, mime_type: str | None) -> TextExtraction:
     suffix = path.suffix.casefold()
     if suffix in {".md", ".txt"}:
-        return TextExtraction(text=_decode_text_file(path), status="ready")
+        text = _decode_text_file(path)
+        if suffix == ".md":
+            text = _strip_markdown_metadata(text)
+        return TextExtraction(text=text, status="ready")
     if suffix == ".pdf":
         return TextExtraction(text=_extract_pdf(path), status="ready")
     if suffix == ".docx":

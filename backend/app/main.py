@@ -23,6 +23,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     knowledge_store = KnowledgeStore(
         runtime_dir / "learnflow.sqlite3",
         runtime_dir / "uploads",
+        seed_dir=backend_root / "data" / "knowledge" / "ai_intro",
     )
     knowledge_store.initialize()
 

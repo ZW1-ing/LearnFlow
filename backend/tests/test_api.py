@@ -113,6 +113,21 @@ async def test_unknown_learner_returns_404(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_personal_learner_can_start_without_demo_persona(tmp_path):
+    async with await _client_for(tmp_path) as client:
+        response = await client.post(
+            "/api/learners",
+            json={"name": "我的学习空间"},
+        )
+
+    assert response.status_code == 201
+    learner = response.json()
+    assert learner["name"] == "我的学习空间"
+    assert learner["persona_id"] is None
+    assert learner["profile"]["dimensions"] == {}
+
+
+@pytest.mark.asyncio
 async def test_downloaded_slides_escape_user_topic_html(tmp_path):
     async with await _client_for(tmp_path) as client:
         learner = (

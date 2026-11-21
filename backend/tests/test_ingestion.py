@@ -28,6 +28,18 @@ def test_markdown_text_is_extracted_and_chunked(tmp_path):
     assert chunks[0].tags == ["搜索", "图论"]
 
 
+def test_markdown_metadata_header_is_removed_from_body(tmp_path):
+    path = tmp_path / "lesson.md"
+    path.write_text(
+        "title: 人工智能导论\nmodule: 人工智能基础\nknowledge_point: 概述\n\n人工智能研究智能体。",
+        encoding="utf-8",
+    )
+
+    result = extract_text(path, "text/markdown")
+
+    assert result.text == "人工智能研究智能体。"
+
+
 def test_unsupported_extension_is_rejected():
     with pytest.raises(ValueError, match="unsupported_file_type"):
         validate_upload("video.mp4", 10)

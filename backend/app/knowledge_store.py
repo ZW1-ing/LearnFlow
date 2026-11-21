@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections import Counter
 import json
 from pathlib import Path
+import re
+import shutil
 import sqlite3
 from threading import RLock
 from uuid import uuid4
@@ -12,6 +14,7 @@ from .ingestion import (
     KnowledgeChunkDraft,
     TextExtraction,
     build_knowledge,
+    extract_text,
 )
 from .knowledge_domain import (
     AssetDetail,
@@ -32,9 +35,15 @@ WORKSPACE_ID = "default"
 
 
 class KnowledgeStore:
-    def __init__(self, db_path: Path, upload_dir: Path):
+    def __init__(
+        self,
+        db_path: Path,
+        upload_dir: Path,
+        seed_dir: Path | None = None,
+    ):
         self.db_path = db_path
         self.upload_dir = upload_dir
+        self.seed_dir = seed_dir
         self._lock = RLock()
         self._connection: sqlite3.Connection | None = None
 
@@ -95,19 +104,39 @@ class KnowledgeStore:
                     ON knowledge_chunks(asset_id);
                 CREATE INDEX IF NOT EXISTS idx_chunks_course
                     ON knowledge_chunks(course_id, created_at);
+
+                CREATE TABLE IF NOT EXISTS knowledge_seed_markers (
+                    key TEXT PRIMARY KEY,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             count = self.connection.execute(
                 "SELECT COUNT(*) FROM courses WHERE workspace_id = ?",
                 (WORKSPACE_ID,),
             ).fetchone()[0]
+            seeded_course_id: str | None = None
             if count == 0:
-                self._insert_course(
+                seeded_course_id = self._insert_course(
                     CourseCreate(
                         title="人工智能导论",
                         description="示例课程：AI 基础、搜索、机器学习、神经网络与伦理",
                     )
                 )
+            else:
+                row = self.connection.execute(
+                    """
+                    SELECT id FROM courses
+                    WHERE workspace_id = ? AND title = '人工智能导论'
+                    ORDER BY created_at
+                    LIMIT 1
+                    """,
+                    (WORKSPACE_ID,),
+                ).fetchone()
+                if row:
+                    seeded_course_id = row["id"]
+        if seeded_course_id:
+            self._seed_example_assets(seeded_course_id)
 
     @property
     def connection(self) -> sqlite3.Connection:
@@ -127,6 +156,80 @@ class KnowledgeStore:
         if course is None:
             raise RuntimeError("course_insert_failed")
         return course
+
+    def _seed_example_assets(self, course_id: str) -> None:
+        if self.seed_dir is None or not self.seed_dir.is_dir():
+            return
+        marker_key = "ai_intro_v3"
+        with self._lock:
+            marker = self.connection.execute(
+                "SELECT 1 FROM knowledge_seed_markers WHERE key = ?",
+                (marker_key,),
+            ).fetchone()
+        if marker is not None:
+            return
+
+        seed_names = [path.name for path in sorted(self.seed_dir.glob("*.md"))]
+        with self._lock, self.connection:
+            for name in seed_names:
+                row = self.connection.execute(
+                    """
+                    SELECT id, file_relpath FROM knowledge_assets
+                    WHERE course_id = ? AND original_name = ?
+                      AND file_relpath LIKE 'seed/%'
+                    """,
+                    (course_id, name),
+                ).fetchone()
+                if row:
+                    self.connection.execute(
+                        "DELETE FROM knowledge_assets WHERE id = ?",
+                        (row["id"],),
+                    )
+                    if row["file_relpath"]:
+                        self._unlink_relpath(row["file_relpath"])
+
+        for source in sorted(self.seed_dir.glob("*.md")):
+            try:
+                raw_text = source.read_text(encoding="utf-8")
+                text = extract_text(source, "text/markdown").text
+                frontmatter_title = re.search(
+                    r"(?m)^title:\s*(.+?)\s*$",
+                    raw_text,
+                )
+                heading = re.search(r"(?m)^#\s+(.+?)\s*$", text)
+                title = (
+                    frontmatter_title.group(1).strip()
+                    if frontmatter_title
+                    else (
+                        heading.group(1).strip()
+                        if heading
+                        else source.stem
+                    )
+                )
+                relative = Path("seed") / f"{uuid4().hex}{source.suffix}"
+                destination = self.upload_dir / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, destination)
+                self.create_asset(
+                    course_id=course_id,
+                    kind="file",
+                    title=title,
+                    original_name=source.name,
+                    mime_type="text/markdown",
+                    file_relpath=str(relative),
+                    extraction=TextExtraction(text=text, status="ready"),
+                    tags=["人工智能", "示例资料"],
+                )
+            except Exception:
+                continue
+        with self._lock, self.connection:
+            self.connection.execute(
+                """
+                INSERT OR IGNORE INTO knowledge_seed_markers (key, created_at)
+                VALUES (?, ?)
+                """,
+                (marker_key, utc_now()),
+            )
 
     def _insert_course(self, request: CourseCreate) -> str:
         course_id = uuid4().hex

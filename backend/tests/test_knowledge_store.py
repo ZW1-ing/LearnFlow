@@ -1,21 +1,36 @@
+from pathlib import Path
+
 from app.knowledge_domain import CourseCreate, NoteCreate
 from app.knowledge_store import KnowledgeStore
 
 
-def _store(tmp_path):
-    store = KnowledgeStore(tmp_path / "learnflow.sqlite3", tmp_path / "uploads")
+def _store(tmp_path, seed_dir: Path | None = None):
+    store = KnowledgeStore(
+        tmp_path / "learnflow.sqlite3",
+        tmp_path / "uploads",
+        seed_dir=seed_dir,
+    )
     store.initialize()
     return store
 
 
 def test_store_seeds_default_course_once(tmp_path):
-    store = _store(tmp_path)
+    seed_dir = tmp_path / "seed"
+    seed_dir.mkdir()
+    (seed_dir / "01-intro.md").write_text(
+        "# 人工智能概述\n\n人工智能研究智能体的感知与行动。",
+        encoding="utf-8",
+    )
+    store = _store(tmp_path, seed_dir)
 
     courses = store.list_courses()
+    overview = store.overview()
 
     assert len(courses) == 1
     assert courses[0].title == "人工智能导论"
-    assert courses[0].asset_count == 0
+    assert courses[0].asset_count == 1
+    assert overview.recent_assets[0].title == "人工智能概述"
+    assert store.search("感知与行动").items
 
 
 def test_course_note_and_search_round_trip(tmp_path):
