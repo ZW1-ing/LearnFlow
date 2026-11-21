@@ -286,7 +286,7 @@ knowledge_chunks:
 
 - [ ] **Step 4: Implement store behavior**
 
-`create_note` uses `build_knowledge` and inserts chunks in the same transaction. `search` normalizes the query, filters courses/titles/content/tags/chunks, and returns deduplicated `KnowledgeChunk` records. `overview` returns counts, recent assets, courses, and tags; `pendingCount` counts `processing` and `failed` assets. Seed a default `人工智能导论` course only when the courses table is empty.
+`create_note` uses `build_knowledge` and inserts chunks in the same transaction. `search` normalizes the query, filters courses/titles/content/tags/chunks, and returns deduplicated `KnowledgeChunk` records. `overview` returns counts, recent assets, courses, and tags; `pendingCount` counts `processing` and `failed` assets. When the courses table is empty, seed the default `人工智能导论` course and import the five existing Markdown files under `backend/data/knowledge/ai_intro/` as example assets with chunks; repeated startup must not duplicate them.
 
 - [ ] **Step 5: Run tests**
 
