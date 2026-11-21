@@ -1,0 +1,79 @@
+from app.knowledge_domain import CourseCreate, NoteCreate
+from app.knowledge_store import KnowledgeStore
+
+
+def _store(tmp_path):
+    store = KnowledgeStore(tmp_path / "learnflow.sqlite3", tmp_path / "uploads")
+    store.initialize()
+    return store
+
+
+def test_store_seeds_default_course_once(tmp_path):
+    store = _store(tmp_path)
+
+    courses = store.list_courses()
+
+    assert len(courses) == 1
+    assert courses[0].title == "人工智能导论"
+    assert courses[0].asset_count == 0
+
+
+def test_course_note_and_search_round_trip(tmp_path):
+    store = _store(tmp_path)
+    course = store.create_course(
+        CourseCreate(title="数据结构", description="树与图")
+    )
+    asset = store.create_note(
+        course.id,
+        NoteCreate(
+            title="BFS",
+            content="# 广度优先\n\n广度优先搜索使用队列。",
+            tags=["图论", "搜索"],
+        ),
+    )
+
+    detail = store.get_asset(asset.id)
+    results = store.search("队列")
+
+    assert detail is not None
+    assert detail.title == "BFS"
+    assert detail.knowledge_count == 1
+    assert detail.chunks[0].course_title == "数据结构"
+    assert results.items[0].asset_id == asset.id
+    assert results.total == 1
+
+
+def test_delete_course_removes_assets_chunks_and_files(tmp_path):
+    store = _store(tmp_path)
+    course = store.create_course(CourseCreate(title="操作系统"))
+    asset = store.create_note(
+        course.id,
+        NoteCreate(title="进程", content="进程是资源分配单位"),
+    )
+
+    store.delete_course(course.id)
+
+    assert store.get_course(course.id) is None
+    assert store.get_asset(asset.id) is None
+    assert store.search("资源分配").items == []
+
+
+def test_overview_counts_recent_assets_and_tags(tmp_path):
+    store = _store(tmp_path)
+    course = store.create_course(CourseCreate(title="编译原理"))
+    store.create_note(
+        course.id,
+        NoteCreate(
+            title="语法分析",
+            content="语法分析把词法单元组织为语法树。",
+            tags=["编译", "语法树"],
+        ),
+    )
+
+    overview = store.overview()
+
+    assert overview.course_count == 2
+    assert overview.asset_count == 1
+    assert overview.knowledge_count == 1
+    assert overview.recent_assets[0].title == "语法分析"
+    assert overview.top_tags[0] in {"编译", "语法树"}
