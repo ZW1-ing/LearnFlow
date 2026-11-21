@@ -16,11 +16,12 @@ fi
 
 if command -v apt-get >/dev/null 2>&1; then
   apt-get update
-  DEBIAN_FRONTEND=noninteractive apt-get install -y nginx python3 python3-venv curl
+  DEBIAN_FRONTEND=noninteractive apt-get install -y \
+    nginx python3 python3-venv curl tesseract-ocr tesseract-ocr-chi-sim
 elif command -v dnf >/dev/null 2>&1; then
-  dnf install -y nginx python3 python3-pip curl
+  dnf install -y nginx python3 python3-pip curl tesseract tesseract-langpack-chi_sim
 elif command -v yum >/dev/null 2>&1; then
-  yum install -y nginx python3 python3-pip curl
+  yum install -y nginx python3 python3-pip curl tesseract tesseract-langpack-chi_sim
 else
   echo "unsupported package manager: install nginx, python3 and python3-venv manually" >&2
   exit 1

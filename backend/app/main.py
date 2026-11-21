@@ -6,6 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from .api import build_router
 from .config import load_settings
 from .knowledge import KnowledgeBase
+from .knowledge_api import build_knowledge_router
+from .knowledge_store import KnowledgeStore
 from .repository import Repository
 
 
@@ -18,6 +20,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     )
     repository = Repository(runtime_dir / "learnflow.sqlite3")
     repository.initialize()
+    knowledge_store = KnowledgeStore(
+        runtime_dir / "learnflow.sqlite3",
+        runtime_dir / "uploads",
+    )
+    knowledge_store.initialize()
 
     app = FastAPI(title="LearnFlow API")
     app.add_middleware(
@@ -28,6 +35,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         allow_headers=["*"],
     )
     app.state.repository = repository
+    app.state.knowledge_store = knowledge_store
+    app.include_router(build_knowledge_router(knowledge_store))
     app.include_router(
         build_router(
             repository=repository,
