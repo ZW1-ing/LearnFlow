@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   ArrowUp,
   BookMarked,
   CircleHelp,
@@ -32,6 +33,7 @@ export default function TutorPage({ learner, onNeedLearner }: Props) {
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [asking, setAsking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   if (!learner) {
     return (
@@ -51,6 +53,7 @@ export default function TutorPage({ learner, onNeedLearner }: Props) {
     if (!text || asking) return;
     setQuestion("");
     setAsking(true);
+    setError(null);
     const turnIndex = turns.length;
     setTurns((current) => [...current, { question: text, answer: null }]);
     try {
@@ -60,6 +63,8 @@ export default function TutorPage({ learner, onNeedLearner }: Props) {
       );
     } catch {
       setTurns((current) => current.slice(0, -1));
+      setQuestion(text);
+      setError("提问失败，可能是课程服务暂时不可用。请稍后重试。");
     } finally {
       setAsking(false);
     }
@@ -135,6 +140,13 @@ export default function TutorPage({ learner, onNeedLearner }: Props) {
             </div>
           ))}
         </div>
+
+        {error ? (
+          <div className="tutor-error" role="alert">
+            <AlertCircle size={17} />
+            {error}
+          </div>
+        ) : null}
 
         <div className="tutor-composer">
           <textarea

@@ -1,5 +1,19 @@
 import { expect, test } from "@playwright/test";
 
+test("home page loads without missing static resources", async ({ page }) => {
+  const failures: string[] = [];
+  page.on("response", (response) => {
+    if (response.status() >= 400) {
+      failures.push(`${response.status()} ${response.url()}`);
+    }
+  });
+
+  await page.goto("/");
+  await page.waitForLoadState("networkidle");
+
+  expect(failures).toEqual([]);
+});
+
 test("complete core learner journey", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("知序 LearnFlow")).toBeVisible();

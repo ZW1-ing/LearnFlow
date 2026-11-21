@@ -1,4 +1,11 @@
-import { Check, Download, Play, ShieldCheck } from "lucide-react";
+import {
+  AlertCircle,
+  Check,
+  Download,
+  LoaderCircle,
+  Play,
+  ShieldCheck,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -21,6 +28,14 @@ const typeLabels: Record<string, string> = {
 };
 
 const order = ["document", "mindmap", "quiz", "codelab", "slides", "animation"];
+const downloadExtensions: Record<string, string> = {
+  document: "md",
+  mindmap: "json",
+  quiz: "json",
+  codelab: "py",
+  slides: "html",
+  animation: "html",
+};
 
 function QuizView({ resource }: { resource: LearningResource }) {
   const questions = (resource.content.questions ?? []) as Array<{
@@ -96,8 +111,36 @@ export default function ResourcePanel({ resources }: Props) {
     [resources],
   );
   const [activeType, setActiveType] = useState(availableTypes[0] ?? "document");
+  const [downloadState, setDownloadState] = useState<{
+    kind: "idle" | "loading" | "success" | "error";
+    message: string;
+  }>({ kind: "idle", message: "" });
   const resource =
     resources.find((item) => item.type === activeType) ?? resources[0] ?? null;
+
+  const downloadResource = async (item: LearningResource) => {
+    if (!item.id || downloadState.kind === "loading") return;
+    setDownloadState({ kind: "loading", message: "正在准备下载…" });
+    try {
+      const response = await fetch(api.resourceDownloadUrl(item.id));
+      if (!response.ok) throw new Error(`download_failed_${response.status}`);
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = `${item.title}.${downloadExtensions[item.type] ?? "bin"}`;
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(objectUrl);
+      setDownloadState({ kind: "success", message: "已开始下载" });
+    } catch {
+      setDownloadState({
+        kind: "error",
+        message: "下载失败，请确认后端服务正常后重试。",
+      });
+    }
+  };
 
   if (!resources.length) {
     return (
@@ -139,13 +182,34 @@ export default function ResourcePanel({ resources }: Props) {
                 已通过质检
               </span>
               {resource.id ? (
-                <a href={api.resourceDownloadUrl(resource.id)} download>
-                  <Download size={15} />
+                <button
+                  className="resource-action-button"
+                  disabled={downloadState.kind === "loading"}
+                  onClick={() => downloadResource(resource)}
+                >
+                  {downloadState.kind === "loading" ? (
+                    <LoaderCircle className="spin" size={15} />
+                  ) : (
+                    <Download size={15} />
+                  )}
                   下载
-                </a>
+                </button>
               ) : null}
             </div>
           </div>
+
+          {downloadState.kind === "success" ? (
+            <p className="resource-download-feedback" role="status">
+              <Check size={15} />
+              {downloadState.message}
+            </p>
+          ) : null}
+          {downloadState.kind === "error" ? (
+            <p className="resource-download-error" role="alert">
+              <AlertCircle size={15} />
+              {downloadState.message}
+            </p>
+          ) : null}
 
           {resource.type === "document" ? (
             <div className="markdown-body">
