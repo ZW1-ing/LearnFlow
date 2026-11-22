@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import App from "../src/App";
 import type {
+  AuthContext,
   Course,
   KnowledgeAsset,
   KnowledgeOverview,
@@ -55,6 +56,15 @@ const personalLearner: Learner = {
   profile: { dimensions: {}, mastery: {} },
 };
 
+const authContext: AuthContext = {
+  user: { id: "user-1", name: "林同学", email: "student@example.com" },
+  workspace: {
+    id: "workspace-1",
+    name: "林同学的知识空间",
+    role: "owner",
+  },
+};
+
 function response(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -70,6 +80,10 @@ function installApi(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url.endsWith("/auth/me")) return response(authContext);
+      if (url.endsWith("/auth/logout") && init?.method === "POST") {
+        return new Response(null, { status: 204 });
+      }
       if (url.includes("/knowledge/overview")) return response(nextOverview);
       if (url.endsWith("/courses") && (!init?.method || init.method === "GET")) {
         return response({ items: nextCourses });
@@ -122,6 +136,32 @@ test("app opens on the personal knowledge workspace", async () => {
   ).not.toBeInTheDocument();
 });
 
+test("anonymous visitor is required to sign in", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      response({ detail: "authentication_required" }, 401),
+    ),
+  );
+  render(<App />);
+
+  expect(await screen.findByText("登录你的知识空间")).toBeInTheDocument();
+  expect(screen.getByLabelText("邮箱")).toBeInTheDocument();
+  expect(screen.getByLabelText("密码")).toBeInTheDocument();
+  expect(screen.queryByText("个人知识工作台")).not.toBeInTheDocument();
+});
+
+test("authenticated user can sign out", async () => {
+  installApi();
+  render(<App />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "退出登录" }),
+  );
+
+  expect(await screen.findByText("登录你的知识空间")).toBeInTheDocument();
+});
+
 test("dashboard can open a course without selecting a demo student", async () => {
   installApi();
   render(<App />);
@@ -151,7 +191,9 @@ test("profile page can create a personal learner", async () => {
   installApi();
   render(<App />);
 
-  fireEvent.click(screen.getByRole("button", { name: "学习画像" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "学习画像" }),
+  );
   fireEvent.click(
     screen.getByRole("button", { name: "建立我的学习画像" }),
   );
@@ -165,7 +207,9 @@ test("learner-dependent pages guide the user to create a personal profile", asyn
   installApi();
   render(<App />);
 
-  fireEvent.click(screen.getByRole("button", { name: "智能生成" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "智能生成" }),
+  );
 
   expect(
     screen.getByRole("button", { name: "建立我的学习画像" }),

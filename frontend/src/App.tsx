@@ -6,6 +6,8 @@ import {
   GraduationCap,
   Home,
   LibraryBig,
+  LoaderCircle,
+  LogOut,
   Map,
   Plus,
   Route,
@@ -13,11 +15,12 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
-import { api, knowledgeApi } from "./api";
+import { api, authApi, knowledgeApi } from "./api";
 import CaptureDialog from "./components/CaptureDialog";
 import WorkspaceBar from "./components/WorkspaceBar";
 import AssetDetailPage from "./pages/AssetDetailPage";
 import AssessmentPage from "./pages/AssessmentPage";
+import AuthPage from "./pages/AuthPage";
 import CourseDetailPage from "./pages/CourseDetailPage";
 import CoursesPage from "./pages/CoursesPage";
 import KnowledgeDashboardPage from "./pages/KnowledgeDashboardPage";
@@ -28,6 +31,7 @@ import StudioPage from "./pages/StudioPage";
 import TutorPage from "./pages/TutorPage";
 import type {
   AssetDetail,
+  AuthContext,
   Course,
   CourseInput,
   KnowledgeOverview,
@@ -42,6 +46,7 @@ import {
   saveWorkspace,
   type WorkspaceState,
   type WorkspaceTarget,
+  workspaceStorageKey,
 } from "./workspace";
 
 type AppTarget = WorkspaceTarget | "courses" | "knowledge";
@@ -72,31 +77,19 @@ const headings: Record<AppTarget, { title: string; subtitle: string }> = {
   assessment: { title: "效果评估", subtitle: "MASTERY & FEEDBACK" },
 };
 
-const STORAGE_KEY = "learnflow_learner";
+const LEARNER_STORAGE_PREFIX = "learnflow_learner";
 
-function readStoredLearner(): Learner | null {
+function learnerStorageKey(userId: string): string {
+  return `${LEARNER_STORAGE_PREFIX}:${userId}`;
+}
+
+function readStoredLearner(userId: string): Learner | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(learnerStorageKey(userId));
     return raw ? (JSON.parse(raw) as Learner) : null;
   } catch {
     return null;
   }
-}
-
-function readInitialSession() {
-  const storedLearner = readStoredLearner();
-  if (!storedLearner) {
-    clearWorkspace();
-    return { learner: null, workspace: createDefaultWorkspace() };
-  }
-  const storedWorkspace = loadWorkspace();
-  return {
-    learner: storedLearner,
-    workspace:
-      storedWorkspace.courseId === storedLearner.course_id
-        ? storedWorkspace
-        : createDefaultWorkspace(),
-  };
 }
 
 function messageFor(caught: unknown, fallback: string): string {
@@ -104,11 +97,15 @@ function messageFor(caught: unknown, fallback: string): string {
 }
 
 function App() {
-  const [initialSession] = useState(readInitialSession);
+  const [authStatus, setAuthStatus] = useState<
+    "loading" | "anonymous" | "authenticated"
+  >("loading");
+  const [authContext, setAuthContext] = useState<AuthContext | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [active, setActiveState] = useState<AppTarget>("home");
-  const [learner, setLearner] = useState<Learner | null>(initialSession.learner);
+  const [learner, setLearner] = useState<Learner | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceState>(
-    initialSession.workspace,
+    createDefaultWorkspace(),
   );
   const [overview, setOverview] = useState<KnowledgeOverview | null>(null);
   const [courses, setCourses] = useState<Course[]>([]);
@@ -127,9 +124,74 @@ function App() {
   >(null);
 
   useEffect(() => {
-    if (learner) saveWorkspace(workspace);
-    else clearWorkspace();
-  }, [learner, workspace]);
+    let activeRequest = true;
+    authApi
+      .me()
+      .then((context) => {
+        if (!activeRequest) return;
+        if (!context) {
+          setAuthStatus("anonymous");
+          return;
+        }
+        setAuthContext(context);
+        setAuthStatus("authenticated");
+      })
+      .catch((caught) => {
+        if (!activeRequest) return;
+        setAuthError(messageFor(caught, "账号服务暂时不可用"));
+        setAuthStatus("anonymous");
+      });
+    return () => {
+      activeRequest = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      if (authContext) {
+        localStorage.removeItem(learnerStorageKey(authContext.user.id));
+        clearWorkspace(workspaceStorageKey(authContext.user.id));
+      }
+      setAuthContext(null);
+      setAuthStatus("anonymous");
+      setLearner(null);
+      setWorkspace(createDefaultWorkspace());
+      setOverview(null);
+      setCourses([]);
+      setActiveState("home");
+      setActiveAssetId(null);
+      setActiveCourseId(null);
+    };
+    window.addEventListener("learnflow:unauthorized", handleUnauthorized);
+    return () => {
+      window.removeEventListener("learnflow:unauthorized", handleUnauthorized);
+    };
+  }, [authContext]);
+
+  useEffect(() => {
+    if (!authContext) {
+      setLearner(null);
+      setWorkspace(createDefaultWorkspace());
+      return;
+    }
+    const storedLearner = readStoredLearner(authContext.user.id);
+    const key = workspaceStorageKey(authContext.user.id);
+    const storedWorkspace = loadWorkspace(key);
+    setLearner(storedLearner);
+    setWorkspace(
+      storedLearner &&
+        storedWorkspace.courseId === storedLearner.course_id
+        ? storedWorkspace
+        : createDefaultWorkspace(),
+    );
+  }, [authContext]);
+
+  useEffect(() => {
+    if (!authContext) return;
+    const key = workspaceStorageKey(authContext.user.id);
+    if (learner) saveWorkspace(workspace, key);
+    else clearWorkspace(key);
+  }, [authContext, learner, workspace]);
 
   const loadKnowledge = useCallback(async () => {
     setKnowledgeLoading(true);
@@ -149,13 +211,15 @@ function App() {
   }, []);
 
   useEffect(() => {
-    void loadKnowledge();
-  }, [loadKnowledge]);
+    if (authStatus === "authenticated") void loadKnowledge();
+  }, [authStatus, loadKnowledge]);
 
   const persistLearner = (value: Learner | null) => {
     setLearner(value);
-    if (value) localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
-    else localStorage.removeItem(STORAGE_KEY);
+    if (!authContext) return;
+    const key = learnerStorageKey(authContext.user.id);
+    if (value) localStorage.setItem(key, JSON.stringify(value));
+    else localStorage.removeItem(key);
   };
 
   const createPersonalLearner = async () => {
@@ -163,7 +227,9 @@ function App() {
     setCreatingLearner(true);
     setLearnerCreationError(null);
     try {
-      const created = await api.createPersonalLearner();
+      const created = await api.createPersonalLearner(
+        authContext?.user.name ?? "我的学习空间",
+      );
       persistLearner(created);
       setWorkspace(createDefaultWorkspace());
       setActiveState("profile");
@@ -178,6 +244,33 @@ function App() {
     if (!learner) return;
     const profile = "profile" in update ? update.profile : update;
     persistLearner({ ...learner, profile });
+  };
+
+  const handleAuthenticated = (context: AuthContext) => {
+    setAuthContext(context);
+    setAuthStatus("authenticated");
+    setAuthError(null);
+    setActiveState("home");
+  };
+
+  const logout = async () => {
+    try {
+      await authApi.logout();
+    } finally {
+      if (authContext) {
+        localStorage.removeItem(learnerStorageKey(authContext.user.id));
+        clearWorkspace(workspaceStorageKey(authContext.user.id));
+      }
+      setAuthContext(null);
+      setAuthStatus("anonymous");
+      setLearner(null);
+      setWorkspace(createDefaultWorkspace());
+      setOverview(null);
+      setCourses([]);
+      setActiveState("home");
+      setActiveAssetId(null);
+      setActiveCourseId(null);
+    }
   };
 
   const navigate = useCallback((target: AppTarget) => {
@@ -249,6 +342,24 @@ function App() {
     setWorkspace((current) => ({ ...current, ...patch }));
   }, []);
 
+  if (authStatus === "loading") {
+    return (
+      <main className="auth-loading">
+        <LoaderCircle className="spin" size={24} />
+        正在验证你的私有工作空间
+      </main>
+    );
+  }
+
+  if (authStatus === "anonymous") {
+    return (
+      <AuthPage
+        initialError={authError}
+        onAuthenticated={handleAuthenticated}
+      />
+    );
+  }
+
   const activeCourse =
     courses.find((course) => course.id === activeCourseId) ?? null;
   const currentHeading = activeAssetId
@@ -296,7 +407,7 @@ function App() {
           <div>
             <strong>私有知识空间</strong>
             <span>
-              {overview?.courseCount ?? 0} 门课程 ·{" "}
+              {overview?.courseCount ?? 0} 个文件夹 ·{" "}
               {overview?.assetCount ?? 0} 份资料
             </span>
           </div>
@@ -318,20 +429,26 @@ function App() {
               <Plus size={17} />
               添加
             </button>
-            {learner ? (
-              <button
-                className="learner-chip"
-                aria-label={`${learner.name} 我的学习画像`}
-                onClick={() => navigate("profile")}
-              >
-                <span>{learner.name.slice(0, 1)}</span>
-                <div>
-                  <strong>{learner.name}</strong>
-                  <small>我的学习画像</small>
-                </div>
-                <BrainCircuit size={14} />
-              </button>
-            ) : null}
+            <button
+              className="learner-chip"
+              aria-label={`${authContext!.user.name} 我的学习画像`}
+              onClick={() => navigate("profile")}
+            >
+              <span>{authContext!.user.name.slice(0, 1)}</span>
+              <div>
+                <strong>{authContext!.user.name}</strong>
+                <small>{authContext!.workspace.name}</small>
+              </div>
+              <BrainCircuit size={14} />
+            </button>
+            <button
+              className="logout-button"
+              aria-label="退出登录"
+              title="退出登录"
+              onClick={() => void logout()}
+            >
+              <LogOut size={17} />
+            </button>
             <div className="mode-chip">
               <span className="status-dot" />
               演示模型

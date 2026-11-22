@@ -115,6 +115,23 @@ export interface LearningPath {
   adjustment_note: string;
 }
 
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+}
+
+export interface AuthWorkspace {
+  id: string;
+  name: string;
+  role: string;
+}
+
+export interface AuthContext {
+  user: AuthUser;
+  workspace: AuthWorkspace;
+}
+
 export interface Course {
   id: string;
   title: string;
@@ -151,6 +168,7 @@ export interface KnowledgeAsset {
   content: string;
   tags: string[];
   knowledgeCount: number;
+  sizeBytes?: number;
   error: string | null;
   createdAt: string;
   updatedAt: string;

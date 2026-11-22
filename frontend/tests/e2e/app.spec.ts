@@ -1,9 +1,33 @@
 import { expect, test } from "@playwright/test";
 
+let userSequence = 0;
+
+async function registerAccount(page: import("@playwright/test").Page) {
+  userSequence += 1;
+  const email = `e2e-${Date.now()}-${Math.random()
+    .toString(36)
+    .slice(2)}-${userSequence}@example.com`;
+  await page.goto("/");
+  await page.getByText("登录你的知识空间").waitFor();
+  await page.getByRole("button", { name: "创建账号" }).click();
+  await page.getByLabel("姓名").fill("测试同学");
+  await page.getByLabel("邮箱").fill(email);
+  await page.getByLabel("密码", { exact: true }).fill("EnterprisePass123!");
+  await page
+    .getByLabel("确认密码", { exact: true })
+    .fill("EnterprisePass123!");
+  await page.getByRole("button", { name: "注册并进入" }).click();
+  await page.getByText("个人知识工作台").waitFor();
+  return { email, password: "EnterprisePass123!" };
+}
+
 test("home page loads without missing static resources", async ({ page }) => {
   const failures: string[] = [];
   page.on("response", (response) => {
-    if (response.status() >= 400) {
+    if (
+      !response.url().includes("/api/") &&
+      response.status() >= 400
+    ) {
       failures.push(`${response.status()} ${response.url()}`);
     }
   });
@@ -15,16 +39,15 @@ test("home page loads without missing static resources", async ({ page }) => {
 });
 
 test("personal knowledge main flow", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByText("个人知识工作台")).toBeVisible();
+  await registerAccount(page);
 
   await page.getByRole("button", { name: "打开添加知识" }).click();
-  await expect(page.getByRole("dialog", { name: "添加知识" })).toBeVisible();
-  await page.getByRole("tab", { name: "快速笔记" }).click();
-  await page
-    .getByRole("dialog", { name: "添加知识" })
-    .getByRole("combobox")
-    .selectOption({ label: "人工智能导论" });
+  const dialog = page.getByRole("dialog", { name: "添加知识" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("tab", { name: "快速笔记" }).click();
+  const folderSelect = dialog.getByRole("combobox");
+  const folderName = await folderSelect.locator("option").first().innerText();
+  await folderSelect.selectOption({ index: 0 });
   await page.getByLabel("资料标题", { exact: true }).fill("监督学习课堂笔记");
   await page.getByLabel("资料内容", { exact: true }).fill(
     "监督学习使用带标签数据训练模型，目标是学习输入到标签的映射。",
@@ -48,7 +71,7 @@ test("personal knowledge main flow", async ({ page }) => {
     .fill("带标签数据");
   await page.getByRole("button", { name: "搜索" }).click();
   await expect(
-    page.getByText("人工智能导论 · 监督学习课堂笔记").first(),
+    page.getByText(`${folderName} · 监督学习课堂笔记`).first(),
   ).toBeVisible();
   await page.getByRole("button", { name: "打开来源" }).first().click();
   await expect(
@@ -62,7 +85,21 @@ test("personal knowledge main flow", async ({ page }) => {
 test("personal learner can complete the learning agent loop", async ({
   page,
 }) => {
-  await page.goto("/");
+  await registerAccount(page);
+
+  await page.getByRole("button", { name: "打开添加知识" }).click();
+  const capture = page.getByRole("dialog", { name: "添加知识" });
+  await capture.getByRole("tab", { name: "快速笔记" }).click();
+  await capture.getByRole("combobox").selectOption({ index: 0 });
+  await capture.getByLabel("资料标题", { exact: true }).fill("神经网络个人笔记");
+  await capture
+    .getByLabel("资料内容", { exact: true })
+    .fill("神经网络通过多层单元学习特征，并用反向传播调整参数。");
+  await capture.getByLabel("标签", { exact: true }).fill("神经网络");
+  await page.getByRole("button", { name: "保存笔记" }).click();
+  await expect(capture.getByRole("status")).toContainText("已入库");
+  await page.getByRole("button", { name: "关闭添加知识" }).click();
+
   await page.getByRole("button", { name: "学习画像", exact: true }).click();
   await page.getByRole("button", { name: "建立我的学习画像" }).click();
   await expect(page.getByText("让系统先认识你")).toBeVisible();
@@ -88,7 +125,7 @@ test("personal learner can complete the learning agent loop", async ({
     page.getByText("知识来源", { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByText(/人工智能导论 · 神经网络与深度学习/),
+    page.getByText(/神经网络个人笔记/).first(),
   ).toBeVisible();
 
   await page.reload({ waitUntil: "networkidle" });

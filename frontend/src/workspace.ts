@@ -56,10 +56,14 @@ export function createDefaultWorkspace(): WorkspaceState {
   };
 }
 
-export function loadWorkspace(): WorkspaceState {
+export function workspaceStorageKey(userId?: string): string {
+  return userId ? `${STORAGE_KEY}:${userId}` : STORAGE_KEY;
+}
+
+export function loadWorkspace(storageKey = STORAGE_KEY): WorkspaceState {
   try {
     const parsed = JSON.parse(
-      window.localStorage.getItem(STORAGE_KEY) ?? "null",
+      window.localStorage.getItem(storageKey) ?? "null",
     ) as Partial<WorkspaceState> | null;
     if (
       !parsed ||
@@ -76,12 +80,15 @@ export function loadWorkspace(): WorkspaceState {
   }
 }
 
-export function saveWorkspace(state: WorkspaceState): void {
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+export function saveWorkspace(
+  state: WorkspaceState,
+  storageKey = STORAGE_KEY,
+): void {
+  window.localStorage.setItem(storageKey, JSON.stringify(state));
 }
 
-export function clearWorkspace(): void {
-  window.localStorage.removeItem(STORAGE_KEY);
+export function clearWorkspace(storageKey = STORAGE_KEY): void {
+  window.localStorage.removeItem(storageKey);
 }
 
 export function deriveNextAction(

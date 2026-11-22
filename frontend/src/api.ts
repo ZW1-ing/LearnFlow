@@ -3,6 +3,7 @@ import type {
   AssetDetail,
   AssessmentQuestion,
   AssessmentResult,
+  AuthContext,
   Course,
   CourseInput,
   KnowledgeAsset,
@@ -24,24 +25,44 @@ const API_BASE = resolveApiBase(
   import.meta.env.DEV,
 );
 
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
       ...init?.headers,
     },
   });
+  if (
+    response.status === 401 &&
+    !path.startsWith("/auth/") &&
+    typeof window !== "undefined"
+  ) {
+    window.dispatchEvent(new Event("learnflow:unauthorized"));
+  }
   if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(body.detail ?? `请求失败：${response.status}`);
+    await throwRequestError(response);
   }
   return response.json() as Promise<T>;
 }
 
 async function throwRequestError(response: Response): Promise<never> {
   const body = await response.json().catch(() => ({}));
-  throw new Error(body.detail ?? `请求失败：${response.status}`);
+  throw new ApiError(
+    body.detail ?? `请求失败：${response.status}`,
+    response.status,
+  );
 }
 
 async function formRequest<T>(
@@ -52,15 +73,70 @@ async function formRequest<T>(
   const response = await fetch(`${API_BASE}${path}`, {
     method,
     body,
+    credentials: "include",
   });
+  if (
+    response.status === 401 &&
+    typeof window !== "undefined"
+  ) {
+    window.dispatchEvent(new Event("learnflow:unauthorized"));
+  }
   if (!response.ok) await throwRequestError(response);
   return response.json() as Promise<T>;
 }
 
 async function emptyRequest(path: string, method = "DELETE"): Promise<void> {
-  const response = await fetch(`${API_BASE}${path}`, { method });
+  const response = await fetch(`${API_BASE}${path}`, {
+    method,
+    credentials: "include",
+  });
+  if (
+    response.status === 401 &&
+    typeof window !== "undefined"
+  ) {
+    window.dispatchEvent(new Event("learnflow:unauthorized"));
+  }
   if (!response.ok) await throwRequestError(response);
 }
+
+export const authApi = {
+  async me(): Promise<AuthContext | null> {
+    const response = await fetch(`${API_BASE}/auth/me`, {
+      credentials: "include",
+    });
+    if (response.status === 401) return null;
+    if (!response.ok) await throwRequestError(response);
+    return response.json() as Promise<AuthContext>;
+  },
+
+  login(email: string, password: string): Promise<AuthContext> {
+    return request("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    });
+  },
+
+  register(
+    name: string,
+    email: string,
+    password: string,
+    inviteCode?: string,
+  ): Promise<AuthContext> {
+    return request("/auth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        name,
+        email,
+        password,
+        ...(inviteCode?.trim() ? { inviteCode: inviteCode.trim() } : {}),
+      }),
+    });
+  },
+
+  logout(): Promise<void> {
+    return emptyRequest("/auth/logout", "POST");
+  },
+};
 
 export const api = {
   async getPersonas(): Promise<Persona[]> {
