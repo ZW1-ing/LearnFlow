@@ -40,13 +40,13 @@ LEARNFLOW_API_PORT=8100 LEARNFLOW_WEB_PORT=5200 ./scripts/dev.sh
 
 ## 4. 演示路径
 
-1. 首页选择“概念入门型”。
-2. 在学习画像发送：“我零基础，想完成项目，喜欢视频，每周学6小时。”
-3. 进入资源工作室，选择“神经网络”，启动生成。
-4. 查看六类资源并下载其中一项。
-5. 打开学习路径查看重排理由。
-6. 在智能辅导提问“什么是监督学习？”并查看来源。
-7. 完成五题评估并查看掌握度报告。
+1. 使用邀请码注册并登录独立账号。
+2. 创建自己的知识文件夹。
+3. 上传资料、课堂照片或写入快速笔记。
+4. 在知识库搜索内容并打开来源。
+5. 建立学习画像后进入资源工作室，选择个人文件夹生成六类资源。
+6. 查看资源中的个人知识来源。
+7. 完成路径、辅导和评估闭环。
 
 ## 5. 运行测试
 
@@ -75,6 +75,7 @@ LEARNFLOW_API_PORT=8100 LEARNFLOW_WEB_PORT=5200 ./scripts/dev.sh
 
 ```bash
 curl http://127.0.0.1:8000/api/health
+curl http://127.0.0.1:8000/api/health/ready
 ```
 
 ### 浏览器测试找不到 Chrome
@@ -83,10 +84,21 @@ curl http://127.0.0.1:8000/api/health
 
 ### 需要重置演示数据
 
-停止服务后删除：
+先创建备份并停止服务，再删除：
 
 ```bash
+sudo /usr/local/sbin/learnflow-backup
+sudo systemctl stop learnflow
 rm -f backend/data/runtime/learnflow.sqlite3
+sudo systemctl start learnflow
 ```
 
-该操作仅删除本地演示运行记录，不修改课程知识库。
+该操作会删除账号、工作空间、资料和学习记录，仅应在本地演示环境执行。
+
+## 8. 生产安全
+
+- 首次公网部署设置 `LEARNFLOW_REGISTRATION_INVITE`。
+- 正式账号服务必须启用 HTTPS，使会话 Cookie 获得 `Secure` 标记。
+- 每日备份位于 `/var/backups/learnflow/`，默认保留 14 天。
+- `/healthz` 和 `/api/health/ready` 检查数据库、上传目录和磁盘空间。
+- 完整基线见 [安全与生产基线](security.md)。
