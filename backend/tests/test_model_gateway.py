@@ -3,8 +3,8 @@ import json
 import httpx
 import pytest
 
-from app.model_gateway import MockProvider, OpenAICompatibleProvider, create_provider
 from app.config import Settings
+from app.model_gateway import MockProvider, OpenAICompatibleProvider, create_provider
 
 
 @pytest.mark.asyncio

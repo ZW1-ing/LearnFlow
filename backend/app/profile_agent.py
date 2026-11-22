@@ -2,7 +2,6 @@ import re
 
 from .domain import LearnerProfile, ProfileDimension, ProfileUpdate
 
-
 DIMENSION_ORDER = [
     "先修知识",
     "学习目标",

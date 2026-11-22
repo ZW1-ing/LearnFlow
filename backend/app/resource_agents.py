@@ -1,5 +1,5 @@
-from html import escape
 import json
+from html import escape
 
 from pydantic import BaseModel, Field
 

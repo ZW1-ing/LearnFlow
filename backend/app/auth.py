@@ -25,16 +25,42 @@ from .tenancy import DEFAULT_WORKSPACE_ID
 SESSION_COOKIE = "learnflow_session"
 SESSION_TTL = timedelta(days=7)
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
 def normalize_email(value: str) -> str:
     return value.strip().casefold()
 
 
+def enforce_same_origin(request: Request) -> None:
+    if request.method.upper() not in MUTATING_METHODS:
+        return
+    origin = request.headers.get("origin")
+    if not origin:
+        return
+    configured = {
+        value.strip().rstrip("/")
+        for value in os.getenv("LEARNFLOW_ALLOWED_ORIGINS", "").split(",")
+        if value.strip()
+    }
+    allowed = {
+        str(request.base_url).rstrip("/"),
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+        *configured,
+    }
+    if origin.rstrip("/") not in allowed:
+        raise HTTPException(
+            status_code=403,
+            detail="cross_origin_request_rejected",
+        )
+
+
 class RegisterRequest(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=10, max_length=128)
+    invite_code: str | None = Field(default=None, max_length=256, alias="inviteCode")
 
     @field_validator("name", "email", mode="before")
     @classmethod
@@ -511,6 +537,7 @@ class AuthManager:
         )
 
     def require_auth(self, request: Request) -> AuthContext:
+        enforce_same_origin(request)
         token = request.cookies.get(SESSION_COOKIE)
         if not token:
             authorization = request.headers.get("authorization", "")

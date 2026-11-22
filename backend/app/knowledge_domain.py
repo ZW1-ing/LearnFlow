@@ -106,6 +106,7 @@ class KnowledgeAsset(CamelModel):
     content: str = ""
     tags: list[str] = Field(default_factory=list)
     knowledge_count: int = 0
+    size_bytes: int = 0
     error: str | None = None
     created_at: str = Field(default_factory=utc_now)
     updated_at: str = Field(default_factory=utc_now)

@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: cd backend && uv sync --group dev
+      - name: Test backend
+        run: cd backend && uv run pytest -q
+      - name: Static analysis
+        run: uvx ruff check backend/app backend/tests
+      - name: Audit Python dependencies
+        run: uvx pip-audit --path backend/.venv
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: cd backend && uv sync --group dev
+      - name: Install frontend dependencies
+        run: cd frontend && npm ci
+      - name: Frontend tests
+        run: cd frontend && npm test -- --run
+      - name: Production build
+        run: cd frontend && npm run build
+      - name: Audit frontend dependencies
+        run: cd frontend && npm audit --audit-level=high
+      - name: Install Playwright browser
+        run: cd frontend && npx playwright install --with-deps chromium
+      - name: Browser tests
+        run: cd frontend && PLAYWRIGHT_CHANNEL=chromium npm run test:e2e

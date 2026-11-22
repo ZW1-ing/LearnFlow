@@ -179,3 +179,50 @@ async def test_login_attempts_are_rate_limited(tmp_path):
 
     assert statuses[:10] == [401] * 10
     assert statuses[-1] == 429
+
+
+@pytest.mark.asyncio
+async def test_cross_origin_mutation_is_rejected(tmp_path):
+    app = create_app(data_dir=tmp_path)
+    async with await _client_for(app) as client:
+        await _register(client, "origin@example.com")
+
+        response = await client.post(
+            "/api/courses",
+            json={"title": "伪造跨站请求"},
+            headers={"Origin": "https://evil.example"},
+        )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "cross_origin_request_rejected"
+
+
+@pytest.mark.asyncio
+async def test_registration_invite_can_gate_public_signup(
+    monkeypatch,
+    tmp_path,
+):
+    monkeypatch.setenv("LEARNFLOW_REGISTRATION_INVITE", "invite-secret")
+    app = create_app(data_dir=tmp_path)
+    async with await _client_for(app) as client:
+        rejected = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "未授权注册",
+                "email": "blocked@example.com",
+                "password": "EnterprisePass123!",
+            },
+        )
+        accepted = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "受邀用户",
+                "email": "invited@example.com",
+                "password": "EnterprisePass123!",
+                "inviteCode": "invite-secret",
+            },
+        )
+
+    assert rejected.status_code == 403
+    assert rejected.json()["detail"] == "registration_invite_required"
+    assert accepted.status_code == 201

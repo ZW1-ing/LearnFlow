@@ -31,6 +31,9 @@ from .knowledge_domain import (
 )
 from .tenancy import DEFAULT_WORKSPACE_ID
 
+DEFAULT_MAX_WORKSPACE_BYTES = 500 * 1024 * 1024
+DEFAULT_MAX_WORKSPACE_ASSETS = 500
+
 
 class KnowledgeStore:
     def __init__(
@@ -38,10 +41,14 @@ class KnowledgeStore:
         db_path: Path,
         upload_dir: Path,
         seed_dir: Path | None = None,
+        max_workspace_bytes: int = DEFAULT_MAX_WORKSPACE_BYTES,
+        max_workspace_assets: int = DEFAULT_MAX_WORKSPACE_ASSETS,
     ):
         self.db_path = db_path
         self.upload_dir = upload_dir
         self.seed_dir = seed_dir
+        self.max_workspace_bytes = max_workspace_bytes
+        self.max_workspace_assets = max_workspace_assets
         self._lock = RLock()
         self._connection: sqlite3.Connection | None = None
 
@@ -111,6 +118,11 @@ class KnowledgeStore:
                     created_at TEXT NOT NULL
                 );
                 """
+            )
+            self._ensure_column(
+                "knowledge_assets",
+                "size_bytes",
+                "INTEGER NOT NULL DEFAULT 0",
             )
             count = self.connection.execute(
                 "SELECT COUNT(*) FROM courses WHERE workspace_id = ?",
@@ -243,6 +255,7 @@ class KnowledgeStore:
                     file_relpath=str(relative),
                     extraction=TextExtraction(text=text, status="ready"),
                     tags=["人工智能", "示例资料"],
+                    size_bytes=source.stat().st_size,
                 )
             except Exception:
                 continue
@@ -377,6 +390,7 @@ class KnowledgeStore:
             file_relpath=None,
             extraction=TextExtraction(text=request.content, status="ready"),
             tags=request.tags,
+            size_bytes=len(request.content.encode("utf-8")),
         )
 
     def create_asset(
@@ -391,6 +405,7 @@ class KnowledgeStore:
         file_relpath: str | None,
         extraction: TextExtraction,
         tags: list[str],
+        size_bytes: int = 0,
     ) -> KnowledgeAsset:
         course = self.get_course(course_id, workspace_id)
         if course is None:
@@ -398,6 +413,22 @@ class KnowledgeStore:
 
         normalized_title = title.strip() or original_name or "未命名资料"
         normalized_tags = normalize_tags(tags)
+        with self._lock:
+            usage = self.connection.execute(
+                """
+                SELECT COUNT(*) AS asset_count,
+                       COALESCE(SUM(size_bytes), 0) AS total_bytes
+                FROM knowledge_assets
+                WHERE workspace_id = ?
+                """,
+                (workspace_id,),
+            ).fetchone()
+        if (
+            usage["asset_count"] >= self.max_workspace_assets
+            or usage["total_bytes"] + max(size_bytes, 0)
+            > self.max_workspace_bytes
+        ):
+            raise ValueError("workspace_quota_exceeded")
         chunks = build_knowledge(
             extraction.text,
             normalized_title,
@@ -430,8 +461,8 @@ class KnowledgeStore:
                 INSERT INTO knowledge_assets
                     (id, workspace_id, course_id, kind, title, original_name,
                      mime_type, file_relpath, status, content, summary, tags_json,
-                     error, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     size_bytes, error, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     asset_id,
@@ -446,6 +477,7 @@ class KnowledgeStore:
                     extraction.text,
                     summary,
                     json.dumps(normalized_tags, ensure_ascii=False),
+                    max(size_bytes, 0),
                     extraction.error,
                     now,
                     now,
@@ -764,6 +796,7 @@ class KnowledgeStore:
             content=row["content"],
             tags=json.loads(row["tags_json"]),
             knowledge_count=row["knowledge_count"],
+            size_bytes=row["size_bytes"],
             error=row["error"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
@@ -781,3 +814,20 @@ class KnowledgeStore:
             excerpt=row["excerpt"],
             tags=json.loads(row["tags_json"]),
         )
+
+    def _ensure_column(
+        self,
+        table: str,
+        column: str,
+        definition: str,
+    ) -> None:
+        columns = {
+            row["name"]
+            for row in self.connection.execute(
+                f"PRAGMA table_info({table})"
+            ).fetchall()
+        }
+        if column not in columns:
+            self.connection.execute(
+                f"ALTER TABLE {table} ADD COLUMN {column} {definition}"
+            )

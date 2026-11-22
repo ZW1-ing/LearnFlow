@@ -16,7 +16,13 @@ from fastapi import (
 from fastapi.responses import FileResponse, Response
 
 from .auth import AuthContext, AuthManager
-from .ingestion import MAX_UPLOAD_BYTES, TextExtraction, extract_text, validate_upload
+from .ingestion import (
+    MAX_UPLOAD_BYTES,
+    TextExtraction,
+    extract_text,
+    inspect_uploaded_file,
+    validate_upload,
+)
 from .knowledge_domain import (
     AssetDetail,
     Course,
@@ -207,7 +213,16 @@ def build_knowledge_router(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
         try:
-            extraction = extract_text(temporary, file.content_type)
+            canonical_mime = inspect_uploaded_file(temporary, suffix)
+        except ValueError as exc:
+            temporary.unlink(missing_ok=True)
+            raise HTTPException(
+                status_code=422,
+                detail="invalid_file_content",
+            ) from exc
+
+        try:
+            extraction = extract_text(temporary, canonical_mime)
         except Exception as exc:
             extraction = TextExtraction(
                 text="",
@@ -222,10 +237,11 @@ def build_knowledge_router(
                 kind="image" if suffix in IMAGE_EXTENSIONS else "file",
                 title=title.strip() or Path(original_name).stem,
                 original_name=original_name,
-                mime_type=file.content_type,
+                mime_type=canonical_mime,
                 file_relpath=str(temporary.relative_to(store.upload_dir)),
                 extraction=extraction,
                 tags=_split_tags(tags),
+                size_bytes=size,
             )
             auth_manager.audit(
                 workspace_id=auth.workspace_id,
@@ -236,6 +252,14 @@ def build_knowledge_router(
                 ip_address=(http_request.client.host if http_request.client else None),
             )
             return asset_detail(created.id, auth.workspace_id)
+        except ValueError as exc:
+            temporary.unlink(missing_ok=True)
+            if str(exc) == "workspace_quota_exceeded":
+                raise HTTPException(
+                    status_code=413,
+                    detail="workspace_quota_exceeded",
+                ) from exc
+            raise
         except Exception:
             temporary.unlink(missing_ok=True)
             raise
@@ -259,6 +283,13 @@ def build_knowledge_router(
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="course_not_found") from exc
+        except ValueError as exc:
+            if str(exc) == "workspace_quota_exceeded":
+                raise HTTPException(
+                    status_code=413,
+                    detail="workspace_quota_exceeded",
+                ) from exc
+            raise
         auth_manager.audit(
             workspace_id=auth.workspace_id,
             user_id=auth.user_id,
@@ -292,6 +323,9 @@ def build_knowledge_router(
             path=path,
             media_type=media_type,
             filename=original_name,
+            content_disposition_type=(
+                "inline" if media_type.startswith("image/") else "attachment"
+            ),
         )
 
     @router.delete("/assets/{asset_id}", status_code=204)

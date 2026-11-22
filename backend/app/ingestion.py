@@ -1,14 +1,14 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
-import re
+from zipfile import BadZipFile, ZipFile
 
-from PIL import Image
 import pytesseract
+from PIL import Image
 
 from .knowledge_domain import excerpt, normalize_tags
-
 
 SUPPORTED_EXTENSIONS = {
     ".pdf",
@@ -22,6 +22,25 @@ SUPPORTED_EXTENSIONS = {
     ".webp",
 }
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+MAX_ARCHIVE_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
+MAX_PDF_PAGES = 300
+MAX_IMAGE_PIXELS = 40_000_000
+
+IMAGE_FORMATS = {
+    ".png": ("PNG", "image/png"),
+    ".jpg": ("JPEG", "image/jpeg"),
+    ".jpeg": ("JPEG", "image/jpeg"),
+    ".webp": ("WEBP", "image/webp"),
+}
+
+CANONICAL_MIME_TYPES = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".md": "text/markdown",
+    ".txt": "text/plain",
+    **{suffix: mime for suffix, (_format, mime) in IMAGE_FORMATS.items()},
+}
 
 
 @dataclass(frozen=True)
@@ -48,6 +67,48 @@ def validate_upload(filename: str, size: int) -> str:
     if size > MAX_UPLOAD_BYTES:
         raise ValueError("file_too_large")
     return suffix
+
+
+def inspect_uploaded_file(path: Path, suffix: str) -> str:
+    if suffix in IMAGE_FORMATS:
+        expected_format, canonical_mime = IMAGE_FORMATS[suffix]
+        try:
+            with Image.open(path) as image:
+                if image.width * image.height > MAX_IMAGE_PIXELS:
+                    raise ValueError("invalid_file_content")
+                if image.format != expected_format:
+                    raise ValueError("invalid_file_content")
+                image.verify()
+        except (OSError, ValueError):
+            raise ValueError("invalid_file_content") from None
+        return canonical_mime
+
+    if suffix == ".pdf":
+        if path.read_bytes()[:5] != b"%PDF-":
+            raise ValueError("invalid_file_content")
+        return CANONICAL_MIME_TYPES[suffix]
+
+    if suffix in {".docx", ".pptx"}:
+        try:
+            with ZipFile(path) as archive:
+                names = set(archive.namelist())
+                total_size = sum(item.file_size for item in archive.infolist())
+                expected_prefix = "word/" if suffix == ".docx" else "ppt/"
+                if (
+                    "[Content_Types].xml" not in names
+                    or not any(name.startswith(expected_prefix) for name in names)
+                    or total_size > MAX_ARCHIVE_UNCOMPRESSED_BYTES
+                ):
+                    raise ValueError("invalid_file_content")
+        except (BadZipFile, OSError):
+            raise ValueError("invalid_file_content") from None
+        return CANONICAL_MIME_TYPES[suffix]
+
+    if suffix in {".md", ".txt"}:
+        _decode_text_file(path)
+        return CANONICAL_MIME_TYPES[suffix]
+
+    raise ValueError("unsupported_file_type")
 
 
 def _decode_text_file(path: Path) -> str:
@@ -98,6 +159,8 @@ def _extract_pdf(path: Path) -> str:
     from pypdf import PdfReader
 
     reader = PdfReader(str(path))
+    if len(reader.pages) > MAX_PDF_PAGES:
+        raise ValueError("document_too_complex")
     return "\n\n".join((page.extract_text() or "").strip() for page in reader.pages)
 
 

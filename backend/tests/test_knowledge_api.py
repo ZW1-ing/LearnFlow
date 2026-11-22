@@ -132,3 +132,30 @@ async def test_upload_rejects_unsupported_and_empty_files(tmp_path):
     assert unsupported.json()["detail"] == "unsupported_file_type"
     assert empty.status_code == 422
     assert empty.json()["detail"] == "empty_file"
+
+
+@pytest.mark.asyncio
+async def test_upload_rejects_file_with_spoofed_image_type(tmp_path):
+    async with await _client_for(tmp_path) as client:
+        await client.post(
+            "/api/auth/register",
+            json={
+                "name": "上传测试",
+                "email": "upload@example.com",
+                "password": "EnterprisePass123!",
+            },
+        )
+        course = (await client.get("/api/courses")).json()["items"][0]
+        response = await client.post(
+            f"/api/courses/{course['id']}/assets",
+            files={
+                "file": (
+                    "fake.png",
+                    b"<html><script>alert(1)</script></html>",
+                    "image/png",
+                )
+            },
+        )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "invalid_file_content"

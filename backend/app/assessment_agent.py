@@ -2,7 +2,6 @@ from pydantic import BaseModel, Field
 
 from .domain import LearnerProfile
 
-
 QUESTIONS = [
     {
         "id": "q1",

@@ -7,6 +7,8 @@ project_root="$(cd "$(dirname "$0")/.." && pwd)"
   cd "$project_root/backend"
   uv sync --group dev
   uv run pytest -v
+  uvx ruff check app tests
+  uvx pip-audit --path .venv
 )
 
 (

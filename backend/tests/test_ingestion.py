@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from docx import Document
 import pytest
+from docx import Document
 from pptx import Presentation
 
 from app.ingestion import (

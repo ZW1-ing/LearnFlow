@@ -1,5 +1,5 @@
-from dataclasses import dataclass
 import os
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
@@ -9,6 +9,7 @@ class Settings:
     model_base_url: str | None
     model_name: str | None
     runtime_dir: str | None = None
+    registration_invite: str | None = None
 
 
 def load_settings() -> Settings:
@@ -19,4 +20,5 @@ def load_settings() -> Settings:
         model_base_url=os.getenv("LEARNFLOW_MODEL_BASE_URL"),
         model_name=os.getenv("LEARNFLOW_MODEL_NAME"),
         runtime_dir=os.getenv("LEARNFLOW_DATA_DIR"),
+        registration_invite=os.getenv("LEARNFLOW_REGISTRATION_INVITE") or None,
     )

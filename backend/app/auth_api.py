@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hmac
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from .auth import (
@@ -9,6 +11,7 @@ from .auth import (
     AuthManager,
     LoginRequest,
     RegisterRequest,
+    enforce_same_origin,
 )
 from .knowledge_store import KnowledgeStore
 
@@ -42,6 +45,7 @@ def build_auth_router(
     knowledge_store: KnowledgeStore,
     *,
     session_max_age: int,
+    registration_invite: str | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -51,6 +55,15 @@ def build_auth_router(
         request: Request,
         response: Response,
     ) -> AuthIdentity:
+        enforce_same_origin(request)
+        if registration_invite and not hmac.compare_digest(
+            payload.invite_code or "",
+            registration_invite,
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="registration_invite_required",
+            )
         ip = _client_ip(request)
         manager.register_limiter.check(ip)
         try:
@@ -81,6 +94,7 @@ def build_auth_router(
         request: Request,
         response: Response,
     ) -> AuthIdentity:
+        enforce_same_origin(request)
         ip = _client_ip(request)
         manager.login_limiter.check(f"{ip}:{payload.email.casefold()}")
         try:
@@ -107,6 +121,7 @@ def build_auth_router(
         request: Request,
         context: AuthContext = Depends(manager.require_auth),
     ) -> Response:
+        enforce_same_origin(request)
         manager.logout(request.cookies.get(SESSION_COOKIE), context)
         response = Response(status_code=204)
         response.delete_cookie(

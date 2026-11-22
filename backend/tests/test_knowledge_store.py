@@ -92,3 +92,27 @@ def test_overview_counts_recent_assets_and_tags(tmp_path):
     assert overview.knowledge_count == 1
     assert overview.recent_assets[0].title == "语法分析"
     assert overview.top_tags[0] in {"编译", "语法树"}
+
+
+def test_workspace_storage_quota_is_enforced(tmp_path):
+    store = KnowledgeStore(
+        tmp_path / "learnflow.sqlite3",
+        tmp_path / "uploads",
+        max_workspace_bytes=10,
+    )
+    store.initialize()
+    course = store.create_course(
+        CourseCreate(title="配额测试"),
+        "default",
+    )
+
+    try:
+        store.create_note(
+            course.id,
+            NoteCreate(title="超限", content="01234567890123456789"),
+            "default",
+        )
+    except ValueError as exc:
+        assert str(exc) == "workspace_quota_exceeded"
+    else:
+        raise AssertionError("quota must be enforced")
