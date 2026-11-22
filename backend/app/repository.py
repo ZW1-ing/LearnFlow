@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import sqlite3
+from pathlib import Path
 from threading import RLock
 from uuid import uuid4
 
 from .domain import AgentEvent, GenerationRun, Learner, LearnerProfile, utc_now
 from .resource_agents import LearningResource
+from .tenancy import DEFAULT_WORKSPACE_ID
 
 
 class Repository:
@@ -24,6 +25,9 @@ class Repository:
             self._connection.executescript(
                 """
                 PRAGMA foreign_keys = ON;
+                PRAGMA journal_mode = WAL;
+                PRAGMA synchronous = NORMAL;
+                PRAGMA busy_timeout = 5000;
 
                 CREATE TABLE IF NOT EXISTS learners (
                     id TEXT PRIMARY KEY,
@@ -72,6 +76,46 @@ class Repository:
                 );
                 """
             )
+            self._ensure_column(
+                "learners",
+                "workspace_id",
+                "TEXT NOT NULL DEFAULT 'default'",
+            )
+            self._ensure_column(
+                "runs",
+                "workspace_id",
+                "TEXT NOT NULL DEFAULT 'default'",
+            )
+            self._ensure_column(
+                "resources",
+                "workspace_id",
+                "TEXT NOT NULL DEFAULT 'default'",
+            )
+            self.connection.executescript(
+                """
+                CREATE INDEX IF NOT EXISTS idx_learners_workspace
+                    ON learners(workspace_id, updated_at);
+                CREATE INDEX IF NOT EXISTS idx_runs_workspace
+                    ON runs(workspace_id, created_at);
+                CREATE INDEX IF NOT EXISTS idx_resources_workspace
+                    ON resources(workspace_id, created_at);
+                """
+            )
+
+    def _ensure_column(
+        self,
+        table: str,
+        column: str,
+        definition: str,
+    ) -> None:
+        columns = {
+            row["name"]
+            for row in self.connection.execute(f"PRAGMA table_info({table})").fetchall()
+        }
+        if column not in columns:
+            self.connection.execute(
+                f"ALTER TABLE {table} ADD COLUMN {column} {definition}"
+            )
 
     @property
     def connection(self) -> sqlite3.Connection:
@@ -84,16 +128,22 @@ class Repository:
             self._connection.close()
             self._connection = None
 
-    def create_learner(self, learner: Learner) -> Learner:
+    def create_learner(
+        self,
+        learner: Learner,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> Learner:
         with self._lock, self.connection:
             self.connection.execute(
                 """
                 INSERT INTO learners
-                    (id, name, course_id, persona_id, profile_json, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                    (id, workspace_id, name, course_id, persona_id,
+                     profile_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     learner.id,
+                    workspace_id,
                     learner.name,
                     learner.course_id,
                     learner.persona_id,
@@ -104,10 +154,18 @@ class Repository:
             )
         return learner
 
-    def get_learner(self, learner_id: str) -> Learner | None:
+    def get_learner(
+        self,
+        learner_id: str,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> Learner | None:
         with self._lock:
             row = self.connection.execute(
-                "SELECT * FROM learners WHERE id = ?", (learner_id,)
+                """
+                SELECT * FROM learners
+                WHERE id = ? AND workspace_id = ?
+                """,
+                (learner_id, workspace_id),
             ).fetchone()
         if row is None:
             return None
@@ -121,25 +179,44 @@ class Repository:
             updated_at=row["updated_at"],
         )
 
-    def update_profile(self, learner_id: str, profile: LearnerProfile) -> None:
+    def update_profile(
+        self,
+        learner_id: str,
+        profile: LearnerProfile,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> None:
         with self._lock, self.connection:
             result = self.connection.execute(
-                "UPDATE learners SET profile_json = ?, updated_at = ? WHERE id = ?",
-                (profile.model_dump_json(), utc_now(), learner_id),
+                """
+                UPDATE learners SET profile_json = ?, updated_at = ?
+                WHERE id = ? AND workspace_id = ?
+                """,
+                (
+                    profile.model_dump_json(),
+                    utc_now(),
+                    learner_id,
+                    workspace_id,
+                ),
             )
         if result.rowcount == 0:
             raise KeyError(learner_id)
 
-    def create_run(self, run: GenerationRun) -> GenerationRun:
+    def create_run(
+        self,
+        run: GenerationRun,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> GenerationRun:
         with self._lock, self.connection:
             self.connection.execute(
                 """
                 INSERT INTO runs
-                    (id, learner_id, topic, status, progress, error, created_at, completed_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    (id, workspace_id, learner_id, topic, status, progress,
+                     error, created_at, completed_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     run.id,
+                    workspace_id,
                     run.learner_id,
                     run.topic,
                     run.status,
@@ -151,10 +228,15 @@ class Repository:
             )
         return run
 
-    def get_run(self, run_id: str) -> GenerationRun | None:
+    def get_run(
+        self,
+        run_id: str,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> GenerationRun | None:
         with self._lock:
             row = self.connection.execute(
-                "SELECT * FROM runs WHERE id = ?", (run_id,)
+                "SELECT * FROM runs WHERE id = ? AND workspace_id = ?",
+                (run_id, workspace_id),
             ).fetchone()
         return self._run_from_row(row) if row else None
 
@@ -165,6 +247,7 @@ class Repository:
         status: str,
         progress: int,
         error: str | None = None,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
     ) -> None:
         completed_at = (
             utc_now() if status in {"completed", "partial", "failed"} else None
@@ -174,9 +257,16 @@ class Repository:
                 """
                 UPDATE runs
                 SET status = ?, progress = ?, error = ?, completed_at = COALESCE(?, completed_at)
-                WHERE id = ?
+                WHERE id = ? AND workspace_id = ?
                 """,
-                (status, progress, error, completed_at, run_id),
+                (
+                    status,
+                    progress,
+                    error,
+                    completed_at,
+                    run_id,
+                    workspace_id,
+                ),
             )
         if result.rowcount == 0:
             raise KeyError(run_id)
@@ -221,19 +311,25 @@ class Repository:
             for row in rows
         ]
 
-    def save_resource(self, run_id: str, resource: LearningResource) -> LearningResource:
+    def save_resource(
+        self,
+        run_id: str,
+        resource: LearningResource,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> LearningResource:
         if resource.id is None:
             resource = resource.model_copy(update={"id": uuid4().hex})
         with self._lock, self.connection:
             self.connection.execute(
                 """
                 INSERT INTO resources
-                    (id, run_id, type, title, knowledge_point, content_json,
-                     metadata_json, status, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (id, workspace_id, run_id, type, title, knowledge_point,
+                     content_json, metadata_json, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     resource.id,
+                    workspace_id,
                     run_id,
                     resource.type,
                     resource.title,
@@ -246,18 +342,34 @@ class Repository:
             )
         return resource
 
-    def list_resources(self, run_id: str) -> list[LearningResource]:
+    def list_resources(
+        self,
+        run_id: str,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> list[LearningResource]:
         with self._lock:
             rows = self.connection.execute(
-                "SELECT * FROM resources WHERE run_id = ? ORDER BY rowid",
-                (run_id,),
+                """
+                SELECT * FROM resources
+                WHERE run_id = ? AND workspace_id = ?
+                ORDER BY rowid
+                """,
+                (run_id, workspace_id),
             ).fetchall()
         return [self._resource_from_row(row) for row in rows]
 
-    def get_resource(self, resource_id: str) -> LearningResource | None:
+    def get_resource(
+        self,
+        resource_id: str,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> LearningResource | None:
         with self._lock:
             row = self.connection.execute(
-                "SELECT * FROM resources WHERE id = ?", (resource_id,)
+                """
+                SELECT * FROM resources
+                WHERE id = ? AND workspace_id = ?
+                """,
+                (resource_id, workspace_id),
             ).fetchone()
         return self._resource_from_row(row) if row else None
 

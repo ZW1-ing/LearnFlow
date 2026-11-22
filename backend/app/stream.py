@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 
 from .domain import AgentEvent
 from .repository import Repository
+from .tenancy import DEFAULT_WORKSPACE_ID
 
 
 class RunStream:
@@ -15,7 +16,11 @@ class RunStream:
         for queue in tuple(self._subscribers[event.run_id]):
             await queue.put(event)
 
-    async def stream(self, run_id: str) -> AsyncIterator[AgentEvent]:
+    async def stream(
+        self,
+        run_id: str,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> AsyncIterator[AgentEvent]:
         queue: asyncio.Queue[AgentEvent] = asyncio.Queue()
         subscribers = self._subscribers[run_id]
         subscribers.add(queue)
@@ -25,7 +30,7 @@ class RunStream:
                 seen.add(event.sequence)
                 yield event
 
-            run = self.repository.get_run(run_id)
+            run = self.repository.get_run(run_id, workspace_id)
             if run is None:
                 return
             if run.status in {"completed", "partial", "failed"}:

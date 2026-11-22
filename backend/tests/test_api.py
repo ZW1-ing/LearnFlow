@@ -9,7 +9,25 @@ from app.main import create_app
 async def _client_for(tmp_path):
     app = create_app(data_dir=tmp_path)
     transport = httpx.ASGITransport(app=app)
-    return httpx.AsyncClient(transport=transport, base_url="http://test")
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://test",
+    ) as registration_client:
+        registration = await registration_client.post(
+            "/api/auth/register",
+            json={
+                "name": "API 测试用户",
+                "email": f"{tmp_path.name}@example.com",
+                "password": "EnterprisePass123!",
+            },
+        )
+    assert registration.status_code == 201
+    cookie = registration.headers["set-cookie"].split(";", 1)[0]
+    return httpx.AsyncClient(
+        transport=transport,
+        base_url="http://test",
+        headers={"Cookie": cookie},
+    )
 
 
 async def _wait_for_run(client, run_id):

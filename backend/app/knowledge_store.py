@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from collections import Counter
 import json
-from pathlib import Path
 import re
 import shutil
 import sqlite3
+from collections import Counter
+from pathlib import Path
 from threading import RLock
 from uuid import uuid4
 
@@ -29,9 +29,7 @@ from .knowledge_domain import (
     excerpt,
     normalize_tags,
 )
-
-
-WORKSPACE_ID = "default"
+from .tenancy import DEFAULT_WORKSPACE_ID
 
 
 class KnowledgeStore:
@@ -56,6 +54,9 @@ class KnowledgeStore:
             self.connection.executescript(
                 """
                 PRAGMA foreign_keys = ON;
+                PRAGMA journal_mode = WAL;
+                PRAGMA synchronous = NORMAL;
+                PRAGMA busy_timeout = 5000;
 
                 CREATE TABLE IF NOT EXISTS courses (
                     id TEXT PRIMARY KEY,
@@ -113,7 +114,7 @@ class KnowledgeStore:
             )
             count = self.connection.execute(
                 "SELECT COUNT(*) FROM courses WHERE workspace_id = ?",
-                (WORKSPACE_ID,),
+                (DEFAULT_WORKSPACE_ID,),
             ).fetchone()[0]
             seeded_course_id: str | None = None
             if count == 0:
@@ -121,7 +122,8 @@ class KnowledgeStore:
                     CourseCreate(
                         title="人工智能导论",
                         description="示例课程：AI 基础、搜索、机器学习、神经网络与伦理",
-                    )
+                    ),
+                    DEFAULT_WORKSPACE_ID,
                 )
             else:
                 row = self.connection.execute(
@@ -131,12 +133,12 @@ class KnowledgeStore:
                     ORDER BY created_at
                     LIMIT 1
                     """,
-                    (WORKSPACE_ID,),
+                    (DEFAULT_WORKSPACE_ID,),
                 ).fetchone()
                 if row:
                     seeded_course_id = row["id"]
         if seeded_course_id:
-            self._seed_example_assets(seeded_course_id)
+            self._seed_example_assets(seeded_course_id, DEFAULT_WORKSPACE_ID)
 
     @property
     def connection(self) -> sqlite3.Connection:
@@ -149,15 +151,40 @@ class KnowledgeStore:
             self._connection.close()
             self._connection = None
 
-    def create_course(self, request: CourseCreate) -> Course:
+    def ensure_workspace(
+        self,
+        workspace_id: str,
+        *,
+        title: str = "我的知识文件夹",
+    ) -> Course:
+        courses = self.list_courses(workspace_id)
+        if courses:
+            return courses[0]
+        return self.create_course(
+            CourseCreate(
+                title=title,
+                description="用于整理个人资料、照片、笔记和知识点",
+            ),
+            workspace_id,
+        )
+
+    def create_course(
+        self,
+        request: CourseCreate,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> Course:
         with self._lock, self.connection:
-            course_id = self._insert_course(request)
-        course = self.get_course(course_id)
+            course_id = self._insert_course(request, workspace_id)
+        course = self.get_course(course_id, workspace_id)
         if course is None:
             raise RuntimeError("course_insert_failed")
         return course
 
-    def _seed_example_assets(self, course_id: str) -> None:
+    def _seed_example_assets(
+        self,
+        course_id: str,
+        workspace_id: str,
+    ) -> None:
         if self.seed_dir is None or not self.seed_dir.is_dir():
             return
         marker_key = "ai_intro_v3"
@@ -200,11 +227,7 @@ class KnowledgeStore:
                 title = (
                     frontmatter_title.group(1).strip()
                     if frontmatter_title
-                    else (
-                        heading.group(1).strip()
-                        if heading
-                        else source.stem
-                    )
+                    else (heading.group(1).strip() if heading else source.stem)
                 )
                 relative = Path("seed") / f"{uuid4().hex}{source.suffix}"
                 destination = self.upload_dir / relative
@@ -212,6 +235,7 @@ class KnowledgeStore:
                 shutil.copyfile(source, destination)
                 self.create_asset(
                     course_id=course_id,
+                    workspace_id=workspace_id,
                     kind="file",
                     title=title,
                     original_name=source.name,
@@ -231,7 +255,11 @@ class KnowledgeStore:
                 (marker_key, utc_now()),
             )
 
-    def _insert_course(self, request: CourseCreate) -> str:
+    def _insert_course(
+        self,
+        request: CourseCreate,
+        workspace_id: str,
+    ) -> str:
         course_id = uuid4().hex
         now = utc_now()
         self.connection.execute(
@@ -242,7 +270,7 @@ class KnowledgeStore:
             """,
             (
                 course_id,
-                WORKSPACE_ID,
+                workspace_id,
                 request.title,
                 request.description,
                 request.color,
@@ -252,20 +280,27 @@ class KnowledgeStore:
         )
         return course_id
 
-    def get_course(self, course_id: str) -> Course | None:
+    def get_course(
+        self,
+        course_id: str,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> Course | None:
         with self._lock:
             row = self.connection.execute(
                 self._course_select() + " WHERE c.id = ? AND c.workspace_id = ?",
-                (course_id, WORKSPACE_ID),
+                (course_id, workspace_id),
             ).fetchone()
         return self._course_from_row(row) if row else None
 
-    def list_courses(self) -> list[Course]:
+    def list_courses(
+        self,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> list[Course]:
         with self._lock:
             rows = self.connection.execute(
                 self._course_select()
                 + " WHERE c.workspace_id = ? ORDER BY c.updated_at DESC",
-                (WORKSPACE_ID,),
+                (workspace_id,),
             ).fetchall()
         return [self._course_from_row(row) for row in rows]
 
@@ -273,6 +308,7 @@ class KnowledgeStore:
         self,
         course_id: str,
         request: CourseUpdate,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
     ) -> Course:
         updates: list[str] = []
         values: list[str] = []
@@ -288,28 +324,36 @@ class KnowledgeStore:
             updates.append("updated_at = ?")
             values.append(utc_now())
             values.append(course_id)
+            values.append(workspace_id)
             with self._lock, self.connection:
                 result = self.connection.execute(
-                    f"UPDATE courses SET {', '.join(updates)} WHERE id = ?",
+                    f"UPDATE courses SET {', '.join(updates)} WHERE id = ? AND workspace_id = ?",
                     values,
                 )
             if result.rowcount == 0:
                 raise KeyError(course_id)
-        course = self.get_course(course_id)
+        course = self.get_course(course_id, workspace_id)
         if course is None:
             raise KeyError(course_id)
         return course
 
-    def delete_course(self, course_id: str) -> None:
+    def delete_course(
+        self,
+        course_id: str,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> None:
         with self._lock:
             rows = self.connection.execute(
-                "SELECT file_relpath FROM knowledge_assets WHERE course_id = ?",
-                (course_id,),
+                """
+                SELECT file_relpath FROM knowledge_assets
+                WHERE course_id = ? AND workspace_id = ?
+                """,
+                (course_id, workspace_id),
             ).fetchall()
             with self.connection:
                 result = self.connection.execute(
                     "DELETE FROM courses WHERE id = ? AND workspace_id = ?",
-                    (course_id, WORKSPACE_ID),
+                    (course_id, workspace_id),
                 )
         if result.rowcount == 0:
             raise KeyError(course_id)
@@ -317,9 +361,15 @@ class KnowledgeStore:
             if row["file_relpath"]:
                 self._unlink_relpath(row["file_relpath"])
 
-    def create_note(self, course_id: str, request: NoteCreate) -> KnowledgeAsset:
+    def create_note(
+        self,
+        course_id: str,
+        request: NoteCreate,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> KnowledgeAsset:
         return self.create_asset(
             course_id=course_id,
+            workspace_id=workspace_id,
             kind="note",
             title=request.title,
             original_name=None,
@@ -333,6 +383,7 @@ class KnowledgeStore:
         self,
         *,
         course_id: str,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
         kind: str,
         title: str,
         original_name: str | None,
@@ -341,7 +392,7 @@ class KnowledgeStore:
         extraction: TextExtraction,
         tags: list[str],
     ) -> KnowledgeAsset:
-        course = self.get_course(course_id)
+        course = self.get_course(course_id, workspace_id)
         if course is None:
             raise KeyError(course_id)
 
@@ -384,7 +435,7 @@ class KnowledgeStore:
                 """,
                 (
                     asset_id,
-                    WORKSPACE_ID,
+                    workspace_id,
                     course_id,
                     kind,
                     normalized_title,
@@ -420,18 +471,23 @@ class KnowledgeStore:
                     ),
                 )
             self.connection.execute(
-                "UPDATE courses SET updated_at = ? WHERE id = ?",
-                (now, course_id),
+                """
+                UPDATE courses SET updated_at = ?
+                WHERE id = ? AND workspace_id = ?
+                """,
+                (now, course_id, workspace_id),
             )
-        asset = self.get_asset(asset_id)
+        asset = self.get_asset(asset_id, workspace_id)
         if asset is None:
             raise RuntimeError("asset_insert_failed")
-        return KnowledgeAsset.model_validate(
-            asset.model_dump(exclude={"chunks"})
-        )
+        return KnowledgeAsset.model_validate(asset.model_dump(exclude={"chunks"}))
 
-    def list_assets(self, course_id: str) -> list[KnowledgeAsset]:
-        if self.get_course(course_id) is None:
+    def list_assets(
+        self,
+        course_id: str,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> list[KnowledgeAsset]:
+        if self.get_course(course_id, workspace_id) is None:
             raise KeyError(course_id)
         with self._lock:
             rows = self.connection.execute(
@@ -440,16 +496,19 @@ class KnowledgeStore:
                 WHERE a.course_id = ? AND a.workspace_id = ?
                 ORDER BY a.created_at DESC
                 """,
-                (course_id, WORKSPACE_ID),
+                (course_id, workspace_id),
             ).fetchall()
         return [self._asset_from_row(row) for row in rows]
 
-    def get_asset(self, asset_id: str) -> AssetDetail | None:
+    def get_asset(
+        self,
+        asset_id: str,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> AssetDetail | None:
         with self._lock:
             row = self.connection.execute(
-                self._asset_select()
-                + " WHERE a.id = ? AND a.workspace_id = ?",
-                (asset_id, WORKSPACE_ID),
+                self._asset_select() + " WHERE a.id = ? AND a.workspace_id = ?",
+                (asset_id, workspace_id),
             ).fetchone()
             if row is None:
                 return None
@@ -459,7 +518,7 @@ class KnowledgeStore:
                 WHERE c.asset_id = ? AND a.workspace_id = ?
                 ORDER BY c.rowid
                 """,
-                (asset_id, WORKSPACE_ID),
+                (asset_id, workspace_id),
             ).fetchall()
         asset = self._asset_from_row(row)
         file_available = bool(
@@ -471,23 +530,31 @@ class KnowledgeStore:
             file_available=file_available,
         )
 
-    def delete_asset(self, asset_id: str) -> None:
+    def delete_asset(
+        self,
+        asset_id: str,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> None:
         with self._lock:
             row = self.connection.execute(
                 "SELECT file_relpath FROM knowledge_assets WHERE id = ? AND workspace_id = ?",
-                (asset_id, WORKSPACE_ID),
+                (asset_id, workspace_id),
             ).fetchone()
             if row is None:
                 raise KeyError(asset_id)
             with self.connection:
                 self.connection.execute(
-                    "DELETE FROM knowledge_assets WHERE id = ?",
-                    (asset_id,),
+                    "DELETE FROM knowledge_assets WHERE id = ? AND workspace_id = ?",
+                    (asset_id, workspace_id),
                 )
         if row["file_relpath"]:
             self._unlink_relpath(row["file_relpath"])
 
-    def asset_file(self, asset_id: str) -> tuple[Path, str, str | None] | None:
+    def asset_file(
+        self,
+        asset_id: str,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> tuple[Path, str, str | None] | None:
         with self._lock:
             row = self.connection.execute(
                 """
@@ -495,20 +562,25 @@ class KnowledgeStore:
                 FROM knowledge_assets
                 WHERE id = ? AND workspace_id = ?
                 """,
-                (asset_id, WORKSPACE_ID),
+                (asset_id, workspace_id),
             ).fetchone()
         if row is None or not row["file_relpath"]:
             return None
         path = self._safe_path(row["file_relpath"])
         if not path.is_file():
             return None
-        return path, row["mime_type"] or "application/octet-stream", row["original_name"]
+        return (
+            path,
+            row["mime_type"] or "application/octet-stream",
+            row["original_name"],
+        )
 
     def search(
         self,
         query: str,
         tag: str = "",
         course_id: str = "",
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
     ) -> KnowledgeSearchResponse:
         query_value = " ".join(query.split()).casefold()
         tag_value = tag.strip().casefold()
@@ -531,7 +603,7 @@ class KnowledgeStore:
                 LIMIT 100
                 """,
                 (
-                    WORKSPACE_ID,
+                    workspace_id,
                     course_value,
                     course_value,
                     query_value,
@@ -549,12 +621,15 @@ class KnowledgeStore:
                 unique.append(item)
         return KnowledgeSearchResponse(items=unique, total=len(unique))
 
-    def overview(self) -> KnowledgeOverview:
-        courses = self.list_courses()
+    def overview(
+        self,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> KnowledgeOverview:
+        courses = self.list_courses(workspace_id)
         with self._lock:
             asset_count = self.connection.execute(
                 "SELECT COUNT(*) FROM knowledge_assets WHERE workspace_id = ?",
-                (WORKSPACE_ID,),
+                (workspace_id,),
             ).fetchone()[0]
             knowledge_count = self.connection.execute(
                 """
@@ -563,7 +638,7 @@ class KnowledgeStore:
                 JOIN knowledge_assets a ON a.id = c.asset_id
                 WHERE a.workspace_id = ?
                 """,
-                (WORKSPACE_ID,),
+                (workspace_id,),
             ).fetchone()[0]
             pending_count = self.connection.execute(
                 """
@@ -571,7 +646,7 @@ class KnowledgeStore:
                 FROM knowledge_assets
                 WHERE workspace_id = ? AND status IN ('processing', 'failed')
                 """,
-                (WORKSPACE_ID,),
+                (workspace_id,),
             ).fetchone()[0]
             recent_rows = self.connection.execute(
                 self._asset_select()
@@ -580,11 +655,11 @@ class KnowledgeStore:
                 ORDER BY a.created_at DESC
                 LIMIT 6
                 """,
-                (WORKSPACE_ID,),
+                (workspace_id,),
             ).fetchall()
             tag_rows = self.connection.execute(
                 "SELECT tags_json FROM knowledge_assets WHERE workspace_id = ?",
-                (WORKSPACE_ID,),
+                (workspace_id,),
             ).fetchall()
         tag_counts: Counter[str] = Counter()
         display_tags: dict[str, str] = {}
@@ -600,10 +675,7 @@ class KnowledgeStore:
             pending_count=pending_count,
             recent_assets=[self._asset_from_row(row) for row in recent_rows],
             courses=courses,
-            top_tags=[
-                display_tags[key]
-                for key, _count in tag_counts.most_common(10)
-            ],
+            top_tags=[display_tags[key] for key, _count in tag_counts.most_common(10)],
         )
 
     def _safe_path(self, relpath: str) -> Path:
