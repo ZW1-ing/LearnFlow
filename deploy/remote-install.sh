@@ -17,11 +17,11 @@ fi
 if command -v apt-get >/dev/null 2>&1; then
   apt-get update
   DEBIAN_FRONTEND=noninteractive apt-get install -y \
-    nginx python3 python3-venv curl tesseract-ocr tesseract-ocr-chi-sim
+    nginx python3 python3-venv curl sqlite3 tesseract-ocr tesseract-ocr-chi-sim
 elif command -v dnf >/dev/null 2>&1; then
-  dnf install -y nginx python3 python3-pip curl tesseract tesseract-langpack-chi_sim
+  dnf install -y nginx python3 python3-pip curl sqlite tesseract tesseract-langpack-chi_sim
 elif command -v yum >/dev/null 2>&1; then
-  yum install -y nginx python3 python3-pip curl tesseract tesseract-langpack-chi_sim
+  yum install -y nginx python3 python3-pip curl sqlite tesseract tesseract-langpack-chi_sim
 else
   echo "unsupported package manager: install nginx, python3 and python3-venv manually" >&2
   exit 1
@@ -36,6 +36,7 @@ fi
 
 install -d -m 755 "$app_root" "$release_root" "$env_dir"
 install -d -o learnflow -g learnflow -m 750 "$data_dir"
+install -d -o learnflow -g learnflow -m 750 /var/backups/learnflow
 mkdir -p "$release_dir"
 tar -xzf "$archive_path" -C "$release_dir"
 
@@ -53,18 +54,24 @@ if [[ ! -f "$env_dir/learnflow.env" ]]; then
     printf '# LEARNFLOW_MODEL_API_KEY=\n'
     printf '# LEARNFLOW_MODEL_BASE_URL=\n'
     printf '# LEARNFLOW_MODEL_NAME=\n'
+    printf '# LEARNFLOW_REGISTRATION_INVITE=\n'
+    printf '# LEARNFLOW_ALLOWED_ORIGINS=\n'
   } > "$env_dir/learnflow.env"
 fi
 
 ln -sfn "$release_dir" "$app_root/current"
 
 install -m 644 "$release_dir/deploy/learnflow.service" /etc/systemd/system/learnflow.service
+install -m 755 "$release_dir/deploy/learnflow-backup" /usr/local/sbin/learnflow-backup
+install -m 644 "$release_dir/deploy/learnflow-backup.service" /etc/systemd/system/learnflow-backup.service
+install -m 644 "$release_dir/deploy/learnflow-backup.timer" /etc/systemd/system/learnflow-backup.timer
 sed "s/__SERVER_NAME__/${server_name}/g" \
   "$release_dir/deploy/nginx.conf.template" > /etc/nginx/conf.d/learnflow.conf
 
 systemctl daemon-reload
 systemctl enable --now learnflow
 systemctl restart learnflow
+systemctl enable --now learnflow-backup.timer
 nginx -t
 systemctl enable --now nginx
 systemctl reload nginx

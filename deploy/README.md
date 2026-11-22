@@ -8,6 +8,7 @@
 - Nginx：将 `/api/` 反向代理到 `127.0.0.1:8000`，支持 SSE。
 - systemd：托管 FastAPI，单进程运行。
 - 持久数据：`/var/lib/learnflow/learnflow.sqlite3`。
+- 每日备份：`/var/backups/learnflow/`，默认保留 14 天。
 - 发布目录：`/opt/learnflow/releases/<timestamp>`。
 - 当前版本：`/opt/learnflow/current` 符号链接。
 
@@ -46,6 +47,7 @@ DEPLOY_SKIP_TESTS=1 DEPLOY_USER=root ./scripts/deploy-remote.sh
 ```bash
 curl http://124.223.49.44/healthz
 curl http://124.223.49.44/api/health
+curl http://124.223.49.44/api/health/ready
 ```
 
 浏览器访问：
@@ -60,3 +62,6 @@ http://124.223.49.44/
 - SQLite 数据不随 release 更新。
 - systemd 环境文件：`/etc/learnflow/learnflow.env`。
 - 模型密钥只写入服务器环境文件，不进入发布包。
+- 首次公网部署建议设置 `LEARNFLOW_REGISTRATION_INVITE`，防止陌生访问者抢先成为第一个用户并接管既有数据。
+- `learnflow-backup.timer` 每日执行 SQLite 在线备份并检查完整性。
+- HTTPS 启用前，会话 Cookie 不会带 `Secure`；正式账号服务必须配置域名和 TLS。

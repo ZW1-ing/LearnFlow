@@ -4,6 +4,10 @@
 
 ## 已实现能力
 
+- 正式账号体系：邮箱注册、登录、登出、HttpOnly 会话 Cookie 和 scrypt 密码哈希。
+- 多租户隔离：每位用户拥有独立工作空间，课程、资料、知识点、学习者、运行和资源按工作空间授权。
+- 安全基线：跨站写操作检查、登录/注册限流、上传内容签名校验、工作空间存储配额和审计日志。
+- 运维基线：WAL、readiness、请求 ID、自动 SQLite 备份、Nginx 限流和安全响应头。
 - 个人知识工作台：用户自建知识文件夹、资料统计、最近添加、常用标签与全局知识搜索。
 - 个人资料入库：PDF、PPTX、DOCX、Markdown、TXT、图片和快速笔记，单文件上限 25 MB。
 - 文本解析与知识片段：Markdown/TXT/PDF/Office 文本提取、图片 OCR 降级、摘要、标签和知识片段切分。
@@ -119,7 +123,7 @@ scripts/                  启动、测试和打包脚本
 
 ## 已知边界
 
-- 当前为单用户私有工作空间，未实现生产级登录、多租户和跨设备账号同步。
+- 已实现账号和单节点多工作空间隔离；尚未启用邮箱验证、找回密码、密码修改和多因素认证。
 - 《人工智能导论》作为带初始资料的知识文件夹，用户可以创建、重命名和管理自己的知识文件夹。
 - 学习通资料需要用户主动上传或通过自己导出的文件导入，不实现账号代登录和后台抓取。
 - 资源工作室已支持从所选个人课程读取知识片段并展示来源；更大规模资料的向量检索和资料级来源跳转仍可扩展。
@@ -127,12 +131,15 @@ scripts/                  启动、测试和打包脚本
 - 动画微课为可播放 HTML/SVG 动画，不是高成本长视频。
 - 真实模型适配器已有自动化协议测试，但没有可用密钥进行线上质量评估。
 - 学习路径已具备动态重排逻辑，更细粒度的实时轨迹推荐仍可扩展。
+- 当前部署为 SQLite 单节点架构；高并发生产环境应迁移 PostgreSQL、Redis 和独立任务 worker。
+- 正式 HTTPS、域名证书和大陆 ICP 备案仍取决于正式域名。
 
 ## 参赛文档
 
 - [赛题需求映射](docs/competition/requirements.md)
 - [系统架构](docs/competition/architecture.md)
 - [测试报告](docs/competition/test-report.md)
+- [安全与生产基线](docs/competition/security.md)
 - [部署手册](docs/competition/deployment.md)
 - [AI Coding 工具说明](docs/competition/ai-coding-statement.md)
 - [第三方许可证](docs/competition/third-party-licenses.md)

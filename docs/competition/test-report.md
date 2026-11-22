@@ -7,8 +7,8 @@
 
 | 检查 | 命令 | 结果 |
 |---|---|---|
-| 后端测试 | `cd backend && uv run pytest -v` | 44 passed |
-| 前端组件测试 | `cd frontend && npm test -- --run` | 50 passed |
+| 后端测试 | `cd backend && uv run pytest -v` | 56 passed |
+| 前端组件测试 | `cd frontend && npm test -- --run` | 55 passed |
 | TypeScript + 生产构建 | `cd frontend && npm run build` | 通过 |
 | npm 依赖审计 | `cd frontend && npm audit` | 0 vulnerabilities |
 | 浏览器主流程 | `cd frontend && npm run test:e2e` | 3 passed |
@@ -31,6 +31,10 @@
 - PDF/DOCX/PPTX/Markdown/TXT 提取与图片 OCR 降级。
 - 示例资料幂等导入、资料级联删除和文件清理。
 - 资源运行读取所选个人课程知识片段并写入来源元数据。
+- 匿名访问 401、跨站写请求 403、登录限流 429。
+- scrypt 密码哈希、会话撤销、用户/工作空间隔离和首用户迁移。
+- 伪装图片上传拒绝、工作空间配额和文件内容 MIME 校验。
+- readiness、请求 ID、审计日志和 SQLite WAL。
 
 前端覆盖：
 
@@ -46,6 +50,7 @@
 - 手机端使用底部导航和横向状态胶囊。
 - 个人知识首页、用户自建知识文件夹、采集面板、知识搜索和资料详情。
 - 文件夹重命名、知识点聚合和来源跳转。
+- 注册、登录、登出、会话恢复和匿名访问拦截。
 - 文件、拍照/相册、快速笔记三种入库方式的状态反馈。
 - 搜索命中来源、原始资料读取和图片预览。
 - Playwright 完整流程：画像 → 资源 → 辅导 → 路径 → 评估结果。
@@ -59,6 +64,7 @@
 - 真实模型端点未提供密钥，因此未验证真实模型的质量、费用和延迟。
 - Playwright 自动化在桌面 Chrome 执行；另使用 390 × 844 视口完成个人知识首页和采集面板截图检查，尚未做真实手机验收。
 - 图片 OCR 的实际识别质量依赖服务器安装 Tesseract 与中文语言包；未安装时系统明确降级为仅保存图片。
+- 当前为 SQLite 单节点版本。PostgreSQL、邮箱验证、密码重置和独立任务队列属于下一阶段。
 
 ## 复现
 
