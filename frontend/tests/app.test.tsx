@@ -77,6 +77,25 @@ function installApi(
       if (url.includes(`/courses/${course.id}/assets`)) {
         return response({ items: [asset] });
       }
+      if (
+        url.includes("/knowledge/search") &&
+        url.includes(`courseId=${course.id}`)
+      ) {
+        return response({
+          items: [
+            {
+              id: "chunk-1",
+              assetId: asset.id,
+              assetTitle: asset.title,
+              courseId: course.id,
+              courseTitle: course.title,
+              title: "广度优先搜索",
+              excerpt: "广度优先搜索使用队列。",
+              tags: ["图论"],
+            },
+          ],
+        });
+      }
       if (url.endsWith("/learners") && init?.method === "POST") {
         return response(personalLearner, 201);
       }
@@ -96,7 +115,7 @@ test("app opens on the personal knowledge workspace", async () => {
   render(<App />);
 
   expect(await screen.findByText("个人知识工作台")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "课程空间" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "知识文件夹" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "知识库" })).toBeInTheDocument();
   expect(
     screen.queryByText("选择一位演示学生"),
@@ -111,7 +130,7 @@ test("dashboard can open a course without selecting a demo student", async () =>
     await screen.findByRole("button", { name: /数据结构.*份资料/ }),
   );
 
-  expect(await screen.findByText("课程资料")).toBeInTheDocument();
+  expect(await screen.findByText("文件夹资料")).toBeInTheDocument();
   expect(screen.getByText("BFS 队列")).toBeInTheDocument();
   expect(screen.queryByText("先选择一位演示学生")).not.toBeInTheDocument();
 });
@@ -168,10 +187,10 @@ test("empty dashboard create action opens the course form directly", async () =>
   );
   render(<App />);
 
-  fireEvent.click(await screen.findByRole("button", { name: "创建第一门课程" }));
+  fireEvent.click(await screen.findByRole("button", { name: "创建第一个文件夹" }));
 
-  expect(await screen.findByText("创建课程空间")).toBeInTheDocument();
+  expect(await screen.findByText("创建知识文件夹")).toBeInTheDocument();
   expect(
-    screen.getByPlaceholderText("例如：数据结构、机器学习、思政实践"),
+    screen.getByPlaceholderText("例如：数据结构、考研英语、课堂重点"),
   ).toBeInTheDocument();
 });

@@ -250,10 +250,15 @@ export const knowledgeApi = {
     return emptyRequest(`/assets/${encodeURIComponent(assetId)}`);
   },
 
-  async search(query: string, tag?: string): Promise<KnowledgeChunk[]> {
+  async search(
+    query: string,
+    tag?: string,
+    courseId?: string,
+  ): Promise<KnowledgeChunk[]> {
     const params = new URLSearchParams();
     if (query.trim()) params.set("q", query.trim());
     if (tag?.trim()) params.set("tag", tag.trim());
+    if (courseId?.trim()) params.set("courseId", courseId.trim());
     const suffix = params.size ? `?${params.toString()}` : "";
     const payload = await request<
       KnowledgeSearchResult & { results?: KnowledgeChunk[] }

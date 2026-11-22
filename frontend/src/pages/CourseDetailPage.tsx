@@ -2,6 +2,7 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  BookMarked,
   BookOpen,
   FileText,
   Image,
@@ -14,7 +15,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 
 import { knowledgeApi } from "../api";
-import type { Course, KnowledgeAsset } from "../types";
+import type { Course, KnowledgeAsset, KnowledgeChunk } from "../types";
 
 interface Props {
   course: Course;
@@ -49,6 +50,7 @@ export default function CourseDetailPage({
   onOpenAsset,
 }: Props) {
   const [assets, setAssets] = useState<KnowledgeAsset[]>([]);
+  const [chunks, setChunks] = useState<KnowledgeChunk[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -56,10 +58,15 @@ export default function CourseDetailPage({
     setLoading(true);
     setError(null);
     try {
-      setAssets(await knowledgeApi.listAssets(course.id));
+      const [nextAssets, nextChunks] = await Promise.all([
+        knowledgeApi.listAssets(course.id),
+        knowledgeApi.search("", undefined, course.id),
+      ]);
+      setAssets(nextAssets);
+      setChunks(nextChunks);
     } catch (caught) {
       setError(
-        caught instanceof Error ? caught.message : "课程资料加载失败",
+        caught instanceof Error ? caught.message : "文件夹内容加载失败",
       );
     } finally {
       setLoading(false);
@@ -87,7 +94,7 @@ export default function CourseDetailPage({
     <div className="page-stack course-detail-page">
       <button className="knowledge-back" onClick={onBack}>
         <ArrowLeft size={16} />
-        返回课程空间
+        返回知识文件夹
       </button>
 
       <section className="course-detail-hero">
@@ -95,9 +102,9 @@ export default function CourseDetailPage({
           {course.title.slice(0, 1)}
         </span>
         <div>
-          <span className="eyebrow">COURSE KNOWLEDGE SPACE</span>
+          <span className="eyebrow">PERSONAL KNOWLEDGE FOLDER</span>
           <h2>{course.title}</h2>
-          <p>{course.description || "把课程资料、照片和笔记集中到这里。"}</p>
+          <p>{course.description || "把资料、照片、笔记和知识点集中到这里。"}</p>
           <div className="course-detail-meta">
             <span>{course.assetCount} 份资料</span>
             <span>{course.knowledgeCount} 个知识片段</span>
@@ -120,10 +127,44 @@ export default function CourseDetailPage({
         </div>
       ) : null}
 
+      <section className="folder-knowledge-panel">
+        <div className="knowledge-section-heading compact-heading">
+          <div>
+            <span className="eyebrow">EXTRACTED KNOWLEDGE</span>
+            <h2>文件夹知识点</h2>
+          </div>
+          <span className="soft-badge">{chunks.length} 条</span>
+        </div>
+        {chunks.length ? (
+          <div className="folder-knowledge-list">
+            {chunks.slice(0, 12).map((chunk) => (
+              <article key={chunk.id}>
+                <span className="folder-knowledge-icon">
+                  <BookMarked size={16} />
+                </span>
+                <div>
+                  <strong>{chunk.title}</strong>
+                  <p>{chunk.excerpt}</p>
+                  <small>来源：{chunk.assetTitle}</small>
+                </div>
+                <button onClick={() => onOpenAsset(chunk.assetId)}>
+                  查看来源
+                  <ArrowRight size={14} />
+                </button>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <p className="folder-knowledge-empty">
+            添加资料或快速笔记后，知识点会自动出现在这里。
+          </p>
+        )}
+      </section>
+
       <section className="knowledge-section-heading compact-heading">
         <div>
           <span className="eyebrow">COURSE MATERIALS</span>
-          <h2>课程资料</h2>
+          <h2>文件夹资料</h2>
         </div>
         <span className="soft-badge">{assets.length} 项</span>
       </section>
@@ -131,7 +172,7 @@ export default function CourseDetailPage({
       {loading ? (
         <div className="loading-panel">
           <LoaderCircle className="spin" size={20} />
-          正在读取课程资料
+          正在读取文件夹内容
         </div>
       ) : null}
 
@@ -151,7 +192,7 @@ export default function CourseDetailPage({
           <span className="knowledge-empty-icon">
             <BookOpen size={28} />
           </span>
-          <h2>这门课程还没有资料</h2>
+          <h2>这个文件夹还没有资料</h2>
           <p>上传老师课件、拍下板书，或直接记录第一条课堂笔记。</p>
           <button
             className="primary-button"

@@ -2773,7 +2773,8 @@ h1 {
 }
 
 /* Course spaces */
-.course-create-form {
+.course-create-form,
+.course-inline-edit {
   display: grid;
   gap: 14px;
   padding: 22px;
@@ -2783,6 +2784,7 @@ h1 {
 }
 
 .course-create-form label,
+.course-inline-edit label,
 .capture-fields label,
 .capture-course-row label {
   display: grid;
@@ -2794,6 +2796,8 @@ h1 {
 
 .course-create-form input,
 .course-create-form textarea,
+.course-inline-edit input,
+.course-inline-edit textarea,
 .capture-fields input,
 .capture-fields textarea,
 .capture-course-row select {
@@ -2809,6 +2813,8 @@ h1 {
 
 .course-create-form input:focus,
 .course-create-form textarea:focus,
+.course-inline-edit input:focus,
+.course-inline-edit textarea:focus,
 .capture-fields input:focus,
 .capture-fields textarea:focus,
 .capture-course-row select:focus {
@@ -2946,6 +2952,12 @@ h1 {
   cursor: pointer;
 }
 
+.course-rename {
+  color: #526e4d;
+  border-color: rgba(127, 156, 120, 0.22);
+  background: rgba(127, 156, 120, 0.1);
+}
+
 /* Course detail */
 .knowledge-back {
   width: fit-content;
@@ -3011,6 +3023,78 @@ h1 {
   display: flex;
   gap: 7px;
   flex-wrap: wrap;
+}
+
+.folder-knowledge-panel {
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+  border: 1px solid rgba(21, 50, 74, 0.11);
+  border-radius: 20px;
+  background: rgba(255, 252, 246, 0.78);
+}
+
+.folder-knowledge-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.folder-knowledge-list article {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  padding: 13px;
+  border: 1px solid rgba(127, 156, 120, 0.16);
+  border-radius: 14px;
+  background: rgba(127, 156, 120, 0.06);
+}
+
+.folder-knowledge-icon {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  color: #526e4d;
+  background: rgba(127, 156, 120, 0.14);
+}
+
+.folder-knowledge-list strong {
+  display: block;
+  font-size: 12px;
+}
+
+.folder-knowledge-list p {
+  margin: 5px 0;
+  color: #67767d;
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.folder-knowledge-list small {
+  color: #8b9598;
+  font-size: 8px;
+}
+
+.folder-knowledge-list button {
+  border: 0;
+  padding: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #e25d3f;
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  font-size: 9px;
+}
+
+.folder-knowledge-empty {
+  margin: 0;
+  color: #7a878c;
+  font-size: 11px;
 }
 
 .asset-list {
@@ -3552,6 +3636,19 @@ h1 {
 
   .course-card-grid {
     grid-template-columns: 1fr;
+  }
+
+  .folder-knowledge-list {
+    grid-template-columns: 1fr;
+  }
+
+  .folder-knowledge-list article {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .folder-knowledge-list article > button {
+    grid-column: 2;
+    justify-self: start;
   }
 
   .asset-card {

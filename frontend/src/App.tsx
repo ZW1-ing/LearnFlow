@@ -48,7 +48,7 @@ type AppTarget = WorkspaceTarget | "courses" | "knowledge";
 
 const navigation = [
   { id: "home" as const, label: "知识首页", icon: Home },
-  { id: "courses" as const, label: "课程空间", icon: FolderKanban },
+  { id: "courses" as const, label: "知识文件夹", icon: FolderKanban },
   { id: "knowledge" as const, label: "知识库", icon: LibraryBig },
   { id: "profile" as const, label: "学习画像", icon: BrainCircuit },
   { id: "studio" as const, label: "智能生成", icon: Sparkles },
@@ -63,7 +63,7 @@ const navigation = [
 
 const headings: Record<AppTarget, { title: string; subtitle: string }> = {
   home: { title: "知识工作台", subtitle: "PERSONAL KNOWLEDGE WORKSPACE" },
-  courses: { title: "课程空间", subtitle: "COURSE KNOWLEDGE SPACES" },
+  courses: { title: "知识文件夹", subtitle: "PERSONAL KNOWLEDGE FOLDERS" },
   knowledge: { title: "知识库", subtitle: "PERSONAL KNOWLEDGE SEARCH" },
   profile: { title: "学习画像", subtitle: "PROFILE & EVIDENCE" },
   studio: { title: "智能生成", subtitle: "MULTI-AGENT RESOURCE STUDIO" },
@@ -218,6 +218,12 @@ function App() {
     setCourseCreateRequested(false);
     await loadKnowledge();
     return created;
+  };
+
+  const updateCourse = async (courseId: string, input: CourseInput) => {
+    const updated = await knowledgeApi.updateCourse(courseId, input);
+    await loadKnowledge();
+    return updated;
   };
 
   const openCourseCreate = () => {
@@ -378,6 +384,7 @@ function App() {
               loading={knowledgeLoading}
               error={knowledgeError}
               onCreate={createCourse}
+              onUpdate={updateCourse}
               onOpen={openCourse}
               onRefresh={() => void loadKnowledge()}
               onDelete={deleteCourse}

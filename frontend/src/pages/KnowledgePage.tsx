@@ -57,13 +57,13 @@ export default function KnowledgePage({ tags, onOpenAsset }: Props) {
       <section className="knowledge-search-hero">
         <span className="eyebrow">PERSONAL KNOWLEDGE SEARCH</span>
         <h2>在自己的资料里找到答案</h2>
-        <p>搜索课程名、资料标题、正文、标签或已经提取的知识片段。</p>
+        <p>搜索文件夹名、资料标题、正文、标签或已经提取的知识片段。</p>
         <form className="knowledge-search-form" role="search" onSubmit={submit}>
           <Search size={20} />
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索课程、资料、标签或正文"
+            placeholder="搜索文件夹、资料、标签或正文"
           />
           <button className="primary-button" type="submit">
             搜索

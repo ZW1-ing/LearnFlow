@@ -125,7 +125,7 @@ export default function CaptureDialog({
           <div>
             <span className="eyebrow">ADD TO PERSONAL KNOWLEDGE</span>
             <h2 id="capture-title">添加知识</h2>
-            <p>文件、课堂照片和临时想法，都可以归入自己的课程空间。</p>
+            <p>文件、课堂照片和临时想法，都可以归入自己的知识文件夹。</p>
           </div>
           <button
             className="capture-close"
@@ -169,13 +169,13 @@ export default function CaptureDialog({
 
         <div className="capture-course-row">
           <label>
-            课程
+            存放文件夹
             <select
               value={courseId}
               onChange={(event) => setCourseId(event.target.value)}
               disabled={!courses.length}
             >
-              {!courses.length ? <option value="">请先创建课程</option> : null}
+              {!courses.length ? <option value="">请先创建文件夹</option> : null}
               {courses.map((course) => (
                 <option value={course.id} key={course.id}>
                   {course.title}
@@ -193,7 +193,7 @@ export default function CaptureDialog({
         {mode === "file" ? (
           <label className="capture-dropzone">
             <FileUp size={30} />
-            <strong>{file ? file.name : "选择课程资料"}</strong>
+            <strong>{file ? file.name : "选择学习资料"}</strong>
             <span>支持 PDF、PPTX、DOCX、Markdown、TXT，最大 25 MB</span>
             <input
               aria-label="选择资料文件"

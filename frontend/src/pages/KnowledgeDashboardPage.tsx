@@ -72,7 +72,7 @@ export default function KnowledgeDashboardPage({
           <span className="eyebrow">PERSONAL KNOWLEDGE WORKSPACE</span>
           <h2>个人知识工作台</h2>
           <p>
-            把自己的课程资料、课堂照片和笔记整理成可搜索的知识库，
+            把自己的学习资料、课堂照片和笔记整理成可搜索的知识文件夹，
             再让学习智能体基于这些真实内容生成资源、路径与辅导。
           </p>
         </div>
@@ -96,7 +96,7 @@ export default function KnowledgeDashboardPage({
       <section className="knowledge-stats" aria-label="知识库统计">
         <article>
           <BookOpen size={20} />
-          <span>课程空间</span>
+          <span>知识文件夹</span>
           <strong>{data.courseCount}</strong>
         </article>
         <article>
@@ -121,10 +121,10 @@ export default function KnowledgeDashboardPage({
           <span className="knowledge-empty-icon">
             <FolderPlus size={30} />
           </span>
-          <h2>创建你的第一门课程</h2>
-          <p>课程是个人知识空间的基本分类，资料、照片和笔记都会归档其中。</p>
+          <h2>创建你的第一个知识文件夹</h2>
+          <p>每个文件夹独立存放资料、照片、笔记和提取出的知识点。</p>
           <button className="primary-button" onClick={onCreateCourse}>
-            创建第一门课程
+            创建第一个文件夹
           </button>
         </div>
       ) : (
@@ -133,11 +133,11 @@ export default function KnowledgeDashboardPage({
             <div className="knowledge-panel">
               <div className="knowledge-panel-heading">
                 <div>
-                  <span className="eyebrow">COURSE SPACES</span>
-                  <h2>我的课程</h2>
+                  <span className="eyebrow">KNOWLEDGE FOLDERS</span>
+                  <h2>我的文件夹</h2>
                 </div>
                 <button className="text-button" onClick={onCreateCourse}>
-                  新建课程
+                  新建文件夹
                 </button>
               </div>
               <div className="knowledge-course-list">

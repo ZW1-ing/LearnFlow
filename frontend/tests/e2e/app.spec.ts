@@ -34,9 +34,17 @@ test("personal knowledge main flow", async ({ page }) => {
   await expect(page.getByRole("status")).toContainText("已入库");
   await page.getByRole("button", { name: "关闭添加知识" }).click();
 
+  await page
+    .getByRole("button", { name: "知识文件夹", exact: true })
+    .click();
+  await page.getByRole("button", { name: "打开文件夹" }).first().click();
+  await expect(page.getByText("文件夹知识点")).toBeVisible();
+  await expect(page.getByText("监督学习课堂笔记").first()).toBeVisible();
+  await page.getByRole("button", { name: "返回知识文件夹" }).click();
+
   await page.getByRole("button", { name: "知识库", exact: true }).click();
   await page
-    .getByPlaceholder("搜索课程、资料、标签或正文")
+    .getByPlaceholder("搜索文件夹、资料、标签或正文")
     .fill("带标签数据");
   await page.getByRole("button", { name: "搜索" }).click();
   await expect(

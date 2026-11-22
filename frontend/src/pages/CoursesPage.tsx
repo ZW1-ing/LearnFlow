@@ -4,6 +4,7 @@ import {
   BookOpen,
   FolderPlus,
   LoaderCircle,
+  Pencil,
   RefreshCw,
   Trash2,
 } from "lucide-react";
@@ -20,6 +21,7 @@ interface Props {
   onRefresh: () => void;
   onDelete: (courseId: string) => Promise<void>;
   startCreating?: boolean;
+  onUpdate?: (courseId: string, input: CourseInput) => Promise<unknown>;
 }
 
 function formatDate(value: string): string {
@@ -38,6 +40,7 @@ export default function CoursesPage({
   onRefresh,
   onDelete,
   startCreating = false,
+  onUpdate,
 }: Props) {
   const [creating, setCreating] = useState(startCreating);
   const [title, setTitle] = useState("");
@@ -45,6 +48,10 @@ export default function CoursesPage({
   const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [updating, setUpdating] = useState(false);
 
   useEffect(() => {
     if (startCreating) setCreating(true);
@@ -61,13 +68,13 @@ export default function CoursesPage({
         title: title.trim(),
         description: description.trim(),
       });
-      setNotice(`课程《${title.trim()}》已创建`);
+      setNotice(`知识文件夹《${title.trim()}》已创建`);
       setTitle("");
       setDescription("");
       setCreating(false);
     } catch (caught) {
       setActionError(
-        caught instanceof Error ? caught.message : "课程创建失败",
+        caught instanceof Error ? caught.message : "知识文件夹创建失败",
       );
     } finally {
       setSaving(false);
@@ -86,11 +93,40 @@ export default function CoursesPage({
     setNotice(null);
     try {
       await onDelete(course.id);
-      setNotice(`课程《${course.title}》已删除`);
+      setNotice(`知识文件夹《${course.title}》已删除`);
     } catch (caught) {
       setActionError(
-        caught instanceof Error ? caught.message : "课程删除失败",
+        caught instanceof Error ? caught.message : "知识文件夹删除失败",
       );
+    }
+  };
+
+  const beginRename = (course: Course) => {
+    setEditingId(course.id);
+    setEditTitle(course.title);
+    setEditDescription(course.description);
+    setActionError(null);
+    setNotice(null);
+  };
+
+  const rename = async (event: FormEvent, course: Course) => {
+    event.preventDefault();
+    if (!onUpdate || !editTitle.trim() || updating) return;
+    setUpdating(true);
+    setActionError(null);
+    try {
+      await onUpdate(course.id, {
+        title: editTitle.trim(),
+        description: editDescription.trim(),
+      });
+      setNotice(`文件夹已重命名为《${editTitle.trim()}》`);
+      setEditingId(null);
+    } catch (caught) {
+      setActionError(
+        caught instanceof Error ? caught.message : "文件夹重命名失败",
+      );
+    } finally {
+      setUpdating(false);
     }
   };
 
@@ -99,8 +135,8 @@ export default function CoursesPage({
       <section className="knowledge-section-heading">
         <div>
           <span className="eyebrow">COURSE SPACES</span>
-          <h2>把资料放回它们所属的课程</h2>
-          <p>每门课程拥有独立的资料、笔记、知识点和学习进度。</p>
+          <h2>建立自己的知识文件夹</h2>
+          <p>每个文件夹独立存放资料、照片、笔记和提取出的知识点。</p>
         </div>
         <button
           className="primary-button"
@@ -110,7 +146,7 @@ export default function CoursesPage({
           }}
         >
           <FolderPlus size={17} />
-          创建课程
+          创建文件夹
         </button>
       </section>
 
@@ -131,26 +167,26 @@ export default function CoursesPage({
         <form className="course-create-form" onSubmit={create}>
           <div className="section-heading compact-heading">
             <div>
-              <span className="eyebrow">NEW COURSE</span>
-              <h2>创建课程空间</h2>
+              <span className="eyebrow">NEW KNOWLEDGE FOLDER</span>
+              <h2>创建知识文件夹</h2>
             </div>
           </div>
           <label>
-            课程名称
+            文件夹名称
             <input
               value={title}
               onChange={(event) => setTitle(event.target.value)}
-              placeholder="例如：数据结构、机器学习、思政实践"
+              placeholder="例如：数据结构、考研英语、课堂重点"
               maxLength={80}
               autoFocus
             />
           </label>
           <label>
-            课程说明
+            文件夹说明
             <textarea
               value={description}
               onChange={(event) => setDescription(event.target.value)}
-              placeholder="这门课当前在学什么？"
+              placeholder="这个文件夹用来整理什么？"
               rows={3}
               maxLength={500}
             />
@@ -169,7 +205,7 @@ export default function CoursesPage({
               type="submit"
             >
               {saving ? <LoaderCircle className="spin" size={17} /> : null}
-              {saving ? "正在创建" : "保存课程"}
+              {saving ? "正在创建" : "保存文件夹"}
             </button>
           </div>
         </form>
@@ -178,7 +214,7 @@ export default function CoursesPage({
       {loading ? (
         <div className="loading-panel">
           <LoaderCircle className="spin" size={20} />
-          正在读取课程空间
+          正在读取知识文件夹
         </div>
       ) : null}
 
@@ -198,10 +234,10 @@ export default function CoursesPage({
           <span className="knowledge-empty-icon">
             <BookOpen size={28} />
           </span>
-          <h2>还没有课程空间</h2>
-          <p>先创建一门课程，再把资料、照片和笔记放进去。</p>
+          <h2>还没有知识文件夹</h2>
+          <p>先创建一个文件夹，再把资料、照片、笔记和知识点放进去。</p>
           <button className="primary-button" onClick={() => setCreating(true)}>
-            创建第一门课程
+            创建第一个文件夹
           </button>
         </div>
       ) : null}
@@ -220,34 +256,89 @@ export default function CoursesPage({
                 </span>
                 <span>{formatDate(course.updatedAt)}</span>
               </div>
-              <h3>{course.title}</h3>
-              <p>{course.description || "暂未填写课程说明"}</p>
-              <dl className="course-stat-row">
-                <div>
-                  <dt>资料</dt>
-                  <dd>{course.assetCount}</dd>
-                </div>
-                <div>
-                  <dt>知识点</dt>
-                  <dd>{course.knowledgeCount}</dd>
-                </div>
-              </dl>
-              <div className="course-card-actions">
-                <button
-                  className="secondary-button"
-                  onClick={() => onOpen(course.id)}
+              {editingId === course.id ? (
+                <form
+                  className="course-inline-edit"
+                  onSubmit={(event) => void rename(event, course)}
                 >
-                  打开课程
-                  <ArrowRight size={15} />
-                </button>
-                <button
-                  className="course-delete"
-                  aria-label={`删除 ${course.title}`}
-                  onClick={() => void remove(course)}
-                >
-                  <Trash2 size={16} />
-                </button>
-              </div>
+                  <label>
+                    文件夹名称
+                    <input
+                      value={editTitle}
+                      onChange={(event) => setEditTitle(event.target.value)}
+                      maxLength={80}
+                      autoFocus
+                    />
+                  </label>
+                  <label>
+                    文件夹说明
+                    <textarea
+                      value={editDescription}
+                      onChange={(event) =>
+                        setEditDescription(event.target.value)
+                      }
+                      rows={2}
+                      maxLength={500}
+                    />
+                  </label>
+                  <div className="course-form-actions">
+                    <button
+                      className="text-button"
+                      type="button"
+                      onClick={() => setEditingId(null)}
+                    >
+                      取消
+                    </button>
+                    <button
+                      className="primary-button"
+                      type="submit"
+                      disabled={updating || !editTitle.trim()}
+                    >
+                      {updating ? "正在保存" : "保存重命名"}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <h3>{course.title}</h3>
+                  <p>{course.description || "暂未填写文件夹说明"}</p>
+                  <dl className="course-stat-row">
+                    <div>
+                      <dt>资料</dt>
+                      <dd>{course.assetCount}</dd>
+                    </div>
+                    <div>
+                      <dt>知识点</dt>
+                      <dd>{course.knowledgeCount}</dd>
+                    </div>
+                  </dl>
+                  <div className="course-card-actions">
+                    <button
+                      className="secondary-button"
+                      onClick={() => onOpen(course.id)}
+                    >
+                      打开文件夹
+                      <ArrowRight size={15} />
+                    </button>
+                    {onUpdate ? (
+                      <button
+                        className="course-delete course-rename"
+                        aria-label={`重命名 ${course.title}`}
+                        onClick={() => beginRename(course)}
+                      >
+                        <Pencil size={16} />
+                      </button>
+                    ) : null}
+                    <button
+                      className="course-delete"
+                      aria-label={`删除 ${course.title}`}
+                      onClick={() => void remove(course)}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                </>
+              )}
             </article>
           ))}
         </section>

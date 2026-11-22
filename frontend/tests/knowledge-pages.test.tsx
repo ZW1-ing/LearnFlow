@@ -79,7 +79,7 @@ test("empty dashboard asks the user to create a first course", () => {
     />,
   );
 
-  expect(screen.getByText("创建你的第一门课程")).toBeInTheDocument();
+  expect(screen.getByText("创建你的第一个知识文件夹")).toBeInTheDocument();
 });
 
 test("dashboard shows personal knowledge totals and recent captures", () => {
@@ -113,7 +113,7 @@ test("knowledge search keeps course and asset source with each hit", async () =>
   render(<KnowledgePage tags={["图论"]} onOpenAsset={vi.fn()} />);
 
   fireEvent.change(
-    screen.getByPlaceholderText("搜索课程、资料、标签或正文"),
+    screen.getByPlaceholderText("搜索文件夹、资料、标签或正文"),
     { target: { value: "队列" } },
   );
   fireEvent.click(screen.getByRole("button", { name: "搜索" }));
@@ -137,7 +137,7 @@ test("knowledge search explains when nothing matches", async () => {
   render(<KnowledgePage tags={[]} onOpenAsset={vi.fn()} />);
 
   fireEvent.change(
-    screen.getByPlaceholderText("搜索课程、资料、标签或正文"),
+    screen.getByPlaceholderText("搜索文件夹、资料、标签或正文"),
     { target: { value: "不存在" } },
   );
   fireEvent.click(screen.getByRole("button", { name: "搜索" }));

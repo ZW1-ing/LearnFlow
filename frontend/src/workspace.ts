@@ -91,8 +91,8 @@ export function deriveNextAction(
   if (!learner) {
     return {
       target: "home",
-      label: "选择演示学生",
-      reason: "先建立当前学习者会话",
+      label: "建立学习画像",
+      reason: "先记录你的学习目标、基础和偏好",
     };
   }
 

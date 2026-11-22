@@ -237,7 +237,7 @@ export default function StudioPage({
             个个人知识片段生成并标注来源
           </span>
         ) : (
-          <span>请先在课程空间创建课程并添加资料</span>
+          <span>请先在知识文件夹创建文件夹并添加资料</span>
         )}
       </div>
 
