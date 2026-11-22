@@ -7,14 +7,14 @@
 
 | 检查 | 命令 | 结果 |
 |---|---|---|
-| 后端测试 | `cd backend && uv run pytest -v` | 56 passed |
+| 后端测试 | `cd backend && uv run pytest -v` | 55 passed |
 | 前端组件测试 | `cd frontend && npm test -- --run` | 55 passed |
 | TypeScript + 生产构建 | `cd frontend && npm run build` | 通过 |
 | npm 依赖审计 | `cd frontend && npm audit` | 0 vulnerabilities |
 | Python 依赖审计 | `uvx pip-audit --path backend/.venv` | 未发现已知漏洞 |
 | Python 静态分析 | `uvx ruff check backend/app backend/tests` | 通过 |
 | 浏览器主流程 | `cd frontend && npm run test:e2e` | 3 passed |
-| 公网安全冒烟 | 匿名 API、邀请码、readiness、备份完整性 | 通过 |
+| 公网安全冒烟 | 匿名 API、readiness、备份完整性 | 通过 |
 
 ## 覆盖范围
 
@@ -68,7 +68,7 @@
 - Playwright 自动化在桌面 Chrome 执行；另使用 390 × 844 视口完成个人知识首页和采集面板截图检查，尚未做真实手机验收。
 - 图片 OCR 的实际识别质量依赖服务器安装 Tesseract 与中文语言包；未安装时系统明确降级为仅保存图片。
 - 当前为 SQLite 单节点版本。PostgreSQL、邮箱验证、密码重置和独立任务队列属于下一阶段。
-- 公网当前等待所有者使用邀请码完成首个账号注册；注册前不开放个人知识数据。
+- 公网注册开放；第一个注册用户会成为迁移前默认工作空间的所有者。
 
 ## 复现
 

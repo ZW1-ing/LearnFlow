@@ -60,7 +60,6 @@ class RegisterRequest(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=10, max_length=128)
-    invite_code: str | None = Field(default=None, max_length=256, alias="inviteCode")
 
     @field_validator("name", "email", mode="before")
     @classmethod

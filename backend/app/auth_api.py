@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import hmac
-
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from .auth import (
@@ -45,7 +43,6 @@ def build_auth_router(
     knowledge_store: KnowledgeStore,
     *,
     session_max_age: int,
-    registration_invite: str | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -56,14 +53,6 @@ def build_auth_router(
         response: Response,
     ) -> AuthIdentity:
         enforce_same_origin(request)
-        if registration_invite and not hmac.compare_digest(
-            payload.invite_code or "",
-            registration_invite,
-        ):
-            raise HTTPException(
-                status_code=403,
-                detail="registration_invite_required",
-            )
         ip = _client_ip(request)
         manager.register_limiter.check(ip)
         try:

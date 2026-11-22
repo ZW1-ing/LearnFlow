@@ -26,13 +26,6 @@ function authErrorMessage(caught: unknown): string {
   if (caught instanceof ApiError && caught.status === 409) {
     return "该邮箱已经注册，请直接登录";
   }
-  if (
-    caught instanceof ApiError &&
-    caught.status === 403 &&
-    caught.message === "registration_invite_required"
-  ) {
-    return "邀请码不正确或未填写";
-  }
   return caught instanceof Error
     ? caught.message
     : "暂时无法连接账号服务，请稍后重试";
@@ -47,7 +40,6 @@ export default function AuthPage({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [inviteCode, setInviteCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -80,12 +72,7 @@ export default function AuthPage({
       const context =
         mode === "login"
           ? await authApi.login(email.trim(), password)
-          : await authApi.register(
-              name.trim(),
-              email.trim(),
-              password,
-              inviteCode,
-            );
+          : await authApi.register(name.trim(), email.trim(), password);
       onAuthenticated(context);
     } catch (caught) {
       setError(authErrorMessage(caught));
@@ -192,15 +179,6 @@ export default function AuthPage({
                   required
                   minLength={10}
                   maxLength={128}
-                />
-              </label>
-              <label>
-                邀请码（如已启用）
-                <input
-                  value={inviteCode}
-                  onChange={(event) => setInviteCode(event.target.value)}
-                  autoComplete="one-time-code"
-                  maxLength={256}
                 />
               </label>
             </>

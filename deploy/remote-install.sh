@@ -54,7 +54,6 @@ if [[ ! -f "$env_dir/learnflow.env" ]]; then
     printf '# LEARNFLOW_MODEL_API_KEY=\n'
     printf '# LEARNFLOW_MODEL_BASE_URL=\n'
     printf '# LEARNFLOW_MODEL_NAME=\n'
-    printf '# LEARNFLOW_REGISTRATION_INVITE=\n'
     printf '# LEARNFLOW_ALLOWED_ORIGINS=\n'
   } > "$env_dir/learnflow.env"
 fi

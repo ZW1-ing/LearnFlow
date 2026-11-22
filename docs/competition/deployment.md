@@ -40,7 +40,7 @@ LEARNFLOW_API_PORT=8100 LEARNFLOW_WEB_PORT=5200 ./scripts/dev.sh
 
 ## 4. 演示路径
 
-1. 使用邀请码注册并登录独立账号。
+1. 注册并登录独立账号。
 2. 创建自己的知识文件夹。
 3. 上传资料、课堂照片或写入快速笔记。
 4. 在知识库搜索内容并打开来源。
@@ -97,7 +97,6 @@ sudo systemctl start learnflow
 
 ## 8. 生产安全
 
-- 首次公网部署设置 `LEARNFLOW_REGISTRATION_INVITE`。
 - 正式账号服务必须启用 HTTPS，使会话 Cookie 获得 `Secure` 标记。
 - 每日备份位于 `/var/backups/learnflow/`，默认保留 14 天。
 - `/healthz` 和 `/api/health/ready` 检查数据库、上传目录和磁盘空间。

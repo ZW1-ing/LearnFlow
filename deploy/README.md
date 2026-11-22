@@ -62,6 +62,5 @@ http://124.223.49.44/
 - SQLite 数据不随 release 更新。
 - systemd 环境文件：`/etc/learnflow/learnflow.env`。
 - 模型密钥只写入服务器环境文件，不进入发布包。
-- 首次公网部署建议设置 `LEARNFLOW_REGISTRATION_INVITE`，防止陌生访问者抢先成为第一个用户并接管既有数据。
 - `learnflow-backup.timer` 每日执行 SQLite 在线备份并检查完整性。
 - HTTPS 启用前，会话 Cookie 不会带 `Secure`；正式账号服务必须配置域名和 TLS。

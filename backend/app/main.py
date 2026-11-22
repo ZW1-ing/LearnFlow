@@ -81,7 +81,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             auth_manager,
             knowledge_store,
             session_max_age=int(auth_manager.session_ttl.total_seconds()),
-            registration_invite=settings.registration_invite,
         )
     )
     app.include_router(build_knowledge_router(knowledge_store, auth_manager))

@@ -120,7 +120,6 @@ export const authApi = {
     name: string,
     email: string,
     password: string,
-    inviteCode?: string,
   ): Promise<AuthContext> {
     return request("/auth/register", {
       method: "POST",
@@ -128,7 +127,6 @@ export const authApi = {
         name,
         email,
         password,
-        ...(inviteCode?.trim() ? { inviteCode: inviteCode.trim() } : {}),
       }),
     });
   },
