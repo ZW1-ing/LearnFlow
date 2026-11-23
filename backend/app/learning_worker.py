@@ -19,7 +19,7 @@ from .ingestion import (
     inspect_uploaded_file,
 )
 from .learning_domain import ImportJob, ImportJobItem
-from .learning_service import LearningService
+from .learning_service import PREVIEW_TTL, LearningService
 from .zip_import import safe_zip_member
 
 logger = logging.getLogger("learnflow.learning_worker")
@@ -53,6 +53,7 @@ class LearningWorker:
         if self._thread and self._thread.is_alive():
             return
         self.service.learning_store.recover_interrupted_jobs()
+        self.cleanup_expired_archives()
         self._stop.clear()
         self._thread = threading.Thread(
             target=self._loop,
@@ -71,6 +72,28 @@ class LearningWorker:
     def wake(self) -> None:
         self._wake.set()
 
+    def cleanup_expired_archives(self) -> int:
+        removed = 0
+        for row in self.service.learning_store.list_expired_zip_archives():
+            self._cleanup_archive(
+                knowledge_store=self.service.knowledge_store,
+                archive_relpath=row["archive_relpath"],
+            )
+            removed += 1
+        zip_root = self.service.knowledge_store.upload_dir / "tmp" / "zip"
+        if zip_root.is_dir():
+            boundary = (
+                datetime.now(UTC).timestamp() - PREVIEW_TTL.total_seconds()
+            )
+            for path in zip_root.rglob("*.zip"):
+                try:
+                    if path.is_file() and path.stat().st_mtime < boundary:
+                        path.unlink(missing_ok=True)
+                        removed += 1
+                except OSError:
+                    continue
+        return removed
+
     def _loop(self) -> None:
         while not self._stop.is_set():
             self._wake.wait(timeout=5)
@@ -78,6 +101,10 @@ class LearningWorker:
             if self._stop.is_set():
                 break
             try:
+                sweep = getattr(self.service.adapter, "sweep_expired", None)
+                if sweep:
+                    sweep()
+                self.cleanup_expired_archives()
                 self.run_once()
             except Exception:
                 logger.exception("learning_worker_tick_failed")
@@ -106,25 +133,19 @@ class LearningWorker:
         job = store.get_job(workspace_id, user_id, job_id)
         if job is None or job.status != "queued":
             return job
-        cursor = store.update_job(
-            workspace_id=workspace_id,
-            user_id=user_id,
-            job_id=job_id,
-            status="reading",
-            started_at=datetime.now(UTC).isoformat(),
-            error_code=None,
-            error_message=None,
-        )
+        cursor = store.claim_job(workspace_id, user_id, job_id)
         if cursor is None:
-            return None
+            return store.get_job(workspace_id, user_id, job_id)
         preview = store.get_preview(workspace_id, user_id, job.preview_id)
         if preview is None:
             self._cleanup_job_temp(workspace_id, job_id)
             self._cleanup_archive(
                 knowledge_store=self.service.knowledge_store,
-                workspace_id=workspace_id,
-                user_id=user_id,
-                preview_id=job.preview_id,
+                archive_relpath=store.get_preview_archive_relpath(
+                    workspace_id,
+                    user_id,
+                    job.preview_id,
+                ),
             )
             return store.update_job(
                 workspace_id=workspace_id,
@@ -157,23 +178,46 @@ class LearningWorker:
             current = store.get_job(workspace_id, user_id, job_id)
             if current is None:
                 return None
-            if current.status == "cancelled" or current.cancel_requested:
-                self._cleanup_archive(
-                    knowledge_store=self.service.knowledge_store,
-                    workspace_id=workspace_id,
-                    user_id=user_id,
-                    preview_id=current.preview_id,
+            if current.status in {"cancelled", "session_expired"}:
+                archive_relpath = store.get_preview_archive_relpath(
+                    workspace_id,
+                    user_id,
+                    current.preview_id,
                 )
+                if current.status == "cancelled":
+                    self._cleanup_archive(
+                        knowledge_store=self.service.knowledge_store,
+                        archive_relpath=archive_relpath,
+                    )
                 return current
             if item.status != "queued":
                 continue
             try:
                 if item.kind in {"file", "zip_file"}:
+                    item_cookies = cookies
+                    if item.kind == "file" and not preview.archive_relpath:
+                        refreshed_connection = store.load_connection(
+                            workspace_id,
+                            user_id,
+                        )
+                        if (
+                            refreshed_connection is None
+                            or refreshed_connection.status != "connected"
+                            or not refreshed_connection.cookies
+                        ):
+                            return self._finish_job(
+                                workspace_id,
+                                user_id,
+                                job_id,
+                                forced_status="session_expired",
+                                error_code="session_expired",
+                            )
+                        item_cookies = refreshed_connection.cookies
                     archive_relpath = preview.archive_relpath
                     self._import_file(
                         workspace_id,
                         user_id,
-                        cookies,
+                        item_cookies,
                         job_id,
                         item,
                         archive_path=(
@@ -184,6 +228,12 @@ class LearningWorker:
                         ),
                     )
                 else:
+                    store.update_job(
+                        workspace_id=workspace_id,
+                        user_id=user_id,
+                        job_id=job_id,
+                        status="parsing",
+                    )
                     course = preview_courses.get(item.external_course_id)
                     if course is None:
                         raise ChaoxingAdapterError("upstream_changed")
@@ -287,6 +337,12 @@ class LearningWorker:
         )
         final: Path | None = None
         try:
+            store.update_job(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                job_id=job_id,
+                status="downloading",
+            )
             if item.kind == "zip_file":
                 checksum = self._extract_zip_member(
                     archive_path,
@@ -303,6 +359,12 @@ class LearningWorker:
             size = temporary.stat().st_size
             if size > MAX_IMPORT_FILE_BYTES:
                 raise ChaoxingAdapterError("file_too_large")
+            store.update_job(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                job_id=job_id,
+                status="parsing",
+            )
             try:
                 mime_type = inspect_uploaded_file(temporary, suffix)
             except ValueError as exc:
@@ -444,9 +506,11 @@ class LearningWorker:
         if final is not None and final.status in {"completed", "cancelled"}:
             self._cleanup_archive(
                 knowledge_store=self.service.knowledge_store,
-                workspace_id=workspace_id,
-                user_id=user_id,
-                preview_id=final.preview_id,
+                archive_relpath=store.get_preview_archive_relpath(
+                    workspace_id,
+                    user_id,
+                    final.preview_id,
+                ),
             )
         return final
 
@@ -454,16 +518,16 @@ class LearningWorker:
     def _cleanup_archive(
         *,
         knowledge_store,
-        workspace_id: str,
-        user_id: str,
-        preview_id: str,
+        archive_relpath: str | None,
     ) -> None:
-        store = knowledge_store
+        if not archive_relpath:
+            return
         # The temporary ZIP is removed only after a terminal outcome. Partial
         # failures retain it so the failed members can be retried.
-        preview_path = (
-            store.upload_dir / "tmp" / "zip" / workspace_id / f"{preview_id}.zip"
-        )
+        root = knowledge_store.upload_dir.resolve()
+        preview_path = (knowledge_store.upload_dir / archive_relpath).resolve()
+        if root not in preview_path.parents:
+            return
         preview_path.unlink(missing_ok=True)
 
     @staticmethod
@@ -475,6 +539,9 @@ class LearningWorker:
             "invalid_file_content": "文件内容校验失败。",
             "upstream_unavailable": "学习通暂时不可用，请稍后重试。",
             "upstream_changed": "学习通页面结构发生变化，请稍后重试。",
+            "upstream_response_too_large": "学习通返回内容过大，已停止读取。",
+            "upstream_timeout": "读取学习通目录超时，请稍后重试。",
+            "catalog_budget_exceeded": "课程目录过大，已停止继续抓取。",
         }.get(code or "", "资料导入失败，请稍后重试。")
 
     def _cleanup_job_temp(self, workspace_id: str, job_id: str) -> None:

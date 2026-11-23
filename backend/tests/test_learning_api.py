@@ -262,3 +262,74 @@ async def test_zip_preview_accepts_safe_archive_and_rejects_traversal(
     assert safe.json()["courses"][0]["title"] == "数据结构"
     assert unsafe.status_code == 422
     assert unsafe.json()["detail"] == "invalid_zip_member"
+
+
+@pytest.mark.asyncio
+async def test_zip_import_remains_available_when_connector_is_disabled(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.delenv("LEARNFLOW_CHAOXING_ENABLED", raising=False)
+    app = create_app(tmp_path, learning_adapter=FakeLearningAdapter())
+    buffer = io.BytesIO()
+    with ZipFile(buffer, "w") as archive:
+        archive.writestr("离散数学/集合.md", "# 集合\n\n确定对象的整体。")
+
+    async with await _client_for(app) as client:
+        await _register(client)
+        preview = await client.post(
+            "/api/learning/imports/zip/previews",
+            files={
+                "file": (
+                    "资料.zip",
+                    buffer.getvalue(),
+                    "application/zip",
+                )
+            },
+        )
+        assert preview.status_code == 201
+        created = await client.post(
+            "/api/learning/imports",
+            json={
+                "previewId": preview.json()["id"],
+                "mappings": [
+                    {
+                        "previewCourseId": preview.json()["courses"][0]["id"],
+                        "mode": "new",
+                    }
+                ],
+            },
+        )
+        assert created.status_code == 201
+        job_id = created.json()["id"]
+        identity = (await client.get("/api/auth/me")).json()
+        workspace_id = identity["workspace"]["id"]
+        user_id = identity["user"]["id"]
+        items = app.state.learning_store.list_job_items(
+            workspace_id,
+            user_id,
+            job_id,
+        )
+        app.state.learning_store.update_job_item(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            job_id=job_id,
+            item_id=items[0].id,
+            status="failed",
+            error_code="upstream_unavailable",
+        )
+        app.state.learning_store.update_job(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            job_id=job_id,
+            status="partial_failed",
+            failed_items=1,
+        )
+        retried = await client.post(f"/api/learning/imports/{job_id}/retry")
+        assert retried.status_code == 200
+        assert retried.json()["status"] == "queued"
+        app.state.learning_worker.run_once(job_id=job_id)
+        detail = await client.get(f"/api/learning/imports/{job_id}")
+
+    assert detail.status_code == 200
+    assert detail.json()["job"]["status"] == "completed"

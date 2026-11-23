@@ -674,6 +674,82 @@ class LearningStore:
             )
         return result.rowcount
 
+    def claim_job(
+        self,
+        workspace_id: str,
+        user_id: str,
+        job_id: str,
+    ) -> ImportJob | None:
+        now = utc_now()
+        with self._lock, self.connection:
+            result = self.connection.execute(
+                """
+                UPDATE learning_import_jobs
+                SET status = 'reading',
+                    started_at = ?,
+                    error_code = NULL,
+                    error_message = NULL
+                WHERE id = ?
+                  AND workspace_id = ?
+                  AND user_id = ?
+                  AND status = 'queued'
+                """,
+                (now, job_id, workspace_id, user_id),
+            )
+        if result.rowcount == 0:
+            return None
+        return self.get_job(workspace_id, user_id, job_id)
+
+    def expire_online_jobs(self, workspace_id: str, user_id: str) -> int:
+        with self._lock, self.connection:
+            result = self.connection.execute(
+                """
+                UPDATE learning_import_jobs
+                SET status = 'session_expired',
+                    error_code = 'session_expired',
+                    error_message = '学习通连接已断开，请重新扫码后重试。',
+                    finished_at = ?
+                WHERE workspace_id = ?
+                  AND user_id = ?
+                  AND status IN ('queued', 'reading', 'downloading', 'parsing')
+                  AND preview_id IN (
+                      SELECT id FROM learning_previews
+                      WHERE archive_relpath IS NULL
+                  )
+                """,
+                (utc_now(), workspace_id, user_id),
+            )
+        return result.rowcount
+
+    def list_expired_zip_archives(self) -> list[sqlite3.Row]:
+        with self._lock:
+            return self.connection.execute(
+                """
+                SELECT id, workspace_id, user_id, archive_relpath
+                FROM learning_previews
+                WHERE archive_relpath IS NOT NULL
+                  AND expires_at <= ?
+                """,
+                (utc_now(),),
+            ).fetchall()
+
+    def get_preview_archive_relpath(
+        self,
+        workspace_id: str,
+        user_id: str,
+        preview_id: str,
+    ) -> str | None:
+        with self._lock:
+            row = self.connection.execute(
+                """
+                SELECT archive_relpath
+                FROM learning_previews
+                WHERE id = ? AND workspace_id = ? AND user_id = ?
+                """,
+                (preview_id, workspace_id, user_id),
+            ).fetchone()
+        return row["archive_relpath"] if row else None
+
     def update_job(
         self,
         *,

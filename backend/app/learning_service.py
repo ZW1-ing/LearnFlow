@@ -35,7 +35,7 @@ class LearningService:
         self.adapter = adapter
         self.knowledge_store = knowledge_store
         self._login_lock = RLock()
-        self._login_owners: dict[str, tuple[str, str]] = {}
+        self._login_owners: dict[str, tuple[str, str, str]] = {}
 
     def status(self, workspace_id: str, user_id: str) -> LearningStatus:
         loaded = self.learning_store.load_connection(workspace_id, user_id)
@@ -52,9 +52,23 @@ class LearningService:
         )
 
     def begin_login(self, workspace_id: str, user_id: str) -> QrLoginTicket:
+        self._sweep_login_owners()
+        with self._login_lock:
+            previous_ids = [
+                login_id
+                for login_id, owner in self._login_owners.items()
+                if owner[:2] == (workspace_id, user_id)
+            ]
+        for login_id in previous_ids:
+            self.adapter.cancel_login(login_id)
+            self._forget_login(login_id)
         ticket = self.adapter.start_login()
         with self._login_lock:
-            self._login_owners[ticket.id] = (workspace_id, user_id)
+            self._login_owners[ticket.id] = (
+                workspace_id,
+                user_id,
+                ticket.expires_at,
+            )
         return ticket
 
     def qr_image(
@@ -266,6 +280,36 @@ class LearningService:
             items=items,
         )
 
+    def is_zip_preview(
+        self,
+        workspace_id: str,
+        user_id: str,
+        preview_id: str,
+    ) -> bool:
+        return bool(
+            self.learning_store.get_preview_archive_relpath(
+                workspace_id,
+                user_id,
+                preview_id,
+            )
+        )
+
+    def is_zip_job(
+        self,
+        workspace_id: str,
+        user_id: str,
+        job_id: str,
+    ) -> bool:
+        job = self.learning_store.get_job(workspace_id, user_id, job_id)
+        return bool(
+            job
+            and self.learning_store.get_preview_archive_relpath(
+                workspace_id,
+                user_id,
+                job.preview_id,
+            )
+        )
+
     def get_job_detail(
         self,
         workspace_id: str,
@@ -350,6 +394,7 @@ class LearningService:
         )
 
     def disconnect(self, workspace_id: str, user_id: str) -> None:
+        self.learning_store.expire_online_jobs(workspace_id, user_id)
         self.learning_store.revoke_connection(workspace_id, user_id)
 
     def _authorize_login(
@@ -358,11 +403,26 @@ class LearningService:
         workspace_id: str,
         user_id: str,
     ) -> None:
+        self._sweep_login_owners()
         with self._login_lock:
             owner = self._login_owners.get(login_id)
-        if owner != (workspace_id, user_id):
+        if owner is None or owner[:2] != (workspace_id, user_id):
             raise ValueError("login_not_found")
 
     def _forget_login(self, login_id: str) -> None:
         with self._login_lock:
             self._login_owners.pop(login_id, None)
+
+    def _sweep_login_owners(self) -> None:
+        now = datetime.now(UTC)
+        with self._login_lock:
+            expired = [
+                login_id
+                for login_id, (_workspace, _user, expires_at) in (
+                    self._login_owners.items()
+                )
+                if datetime.fromisoformat(expires_at) <= now
+            ]
+        for login_id in expired:
+            self.adapter.cancel_login(login_id)
+            self._forget_login(login_id)

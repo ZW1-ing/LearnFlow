@@ -3,6 +3,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+import app.chaoxing_adapter as adapter_module
 from app.chaoxing_adapter import ChaoxingAdapter, validate_chaoxing_url
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"0" * 64
@@ -98,6 +99,28 @@ def test_login_expiry_and_refresh():
     assert revisions["qr"] == 2
 
 
+def test_expired_login_sessions_are_swept(monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/login":
+            return httpx.Response(
+                200,
+                text=(
+                    '<input id="uuid" value="uuid-1">'
+                    '<input id="enc" value="enc-1">'
+                    '<img id="quickCode" src="/createqr?uuid=uuid-1">'
+                ),
+            )
+        return httpx.Response(200, content=PNG_BYTES)
+
+    monkeypatch.setattr(adapter_module, "LOGIN_TTL", adapter_module.timedelta(seconds=-1))
+    adapter = _adapter(handler)
+    ticket = adapter.start_login()
+
+    assert adapter.sweep_expired() == 1
+    with pytest.raises(ValueError, match="login_not_found"):
+        adapter.login_status(ticket.id)
+
+
 def test_catalog_normalizes_courses_and_document_links():
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.host == "mooc1-api.chaoxing.test":
@@ -180,6 +203,78 @@ def test_catalog_maps_unsupported_files_with_reason():
 
     assert files[0].supported is False
     assert files[0].excluded_reason == "unsupported_file_type"
+
+
+def test_catalog_response_size_is_bounded(monkeypatch):
+    monkeypatch.setattr(adapter_module, "MAX_CATALOG_RESPONSE_BYTES", 32)
+    adapter = _adapter(
+        lambda request: httpx.Response(
+            200,
+            content=b'{"channelList": [], "padding": "' + b"x" * 80 + b'"}',
+        )
+    )
+
+    with pytest.raises(ValueError, match="upstream_response_too_large"):
+        adapter.catalog({"auth": "session-token"})
+
+
+def test_catalog_has_global_page_budget(monkeypatch):
+    cards = [
+        {
+            "name": f"课程{i}",
+            "courseid": f"course-{i}",
+            "clazzid": f"class-{i}",
+            "url": f"https://mooc1.chaoxing.test/course/{i}",
+        }
+        for i in range(2)
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "mooc1-api.chaoxing.test":
+            return httpx.Response(
+                200,
+                json={"channelList": [{"content": {"course": {"data": cards}}}]},
+            )
+        return httpx.Response(200, text="<html></html>")
+
+    monkeypatch.setattr(adapter_module, "MAX_CATALOG_TOTAL_PAGES", 1)
+    adapter = _adapter(handler)
+
+    with pytest.raises(ValueError, match="catalog_budget_exceeded"):
+        adapter.catalog({"auth": "session-token"})
+
+
+def test_catalog_deadline_fails_closed(monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "mooc1-api.chaoxing.test":
+            return httpx.Response(
+                200,
+                json={
+                    "channelList": [
+                        {
+                            "content": {
+                                "course": {
+                                    "data": [
+                                        {
+                                            "name": "课程",
+                                            "courseid": "course",
+                                            "clazzid": "class",
+                                            "url": "https://mooc1.chaoxing.test/course/1",
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(200, text="<html></html>")
+
+    monkeypatch.setattr(adapter_module, "CATALOG_DEADLINE_SECONDS", 0)
+    adapter = _adapter(handler)
+
+    with pytest.raises(ValueError, match="upstream_timeout"):
+        adapter.catalog({"auth": "session-token"})
 
 
 @pytest.mark.parametrize(

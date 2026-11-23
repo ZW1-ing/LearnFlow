@@ -237,3 +237,41 @@ def test_disconnect_revokes_only_current_user(tmp_path):
 
     assert learning.load_connection("w1", "u1") is None
     assert learning.load_connection("w1", "u2") is not None
+
+
+class LoginAdapter:
+    enabled = True
+
+    def __init__(self):
+        self.cancelled = []
+        self.counter = 0
+
+    def start_login(self):
+        from app.learning_domain import QrLoginTicket
+
+        self.counter += 1
+        return QrLoginTicket(
+            id=f"login-{self.counter}",
+            qr_png=b"\x89PNG",
+            expires_at=(datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
+        )
+
+    def cancel_login(self, login_id):
+        self.cancelled.append(login_id)
+
+
+def test_one_active_qr_login_per_user(tmp_path):
+    knowledge = KnowledgeStore(tmp_path / "db.sqlite3", tmp_path / "uploads")
+    knowledge.initialize()
+    learning = LearningStore(tmp_path / "db.sqlite3", b"k" * 32)
+    learning.initialize()
+    adapter = LoginAdapter()
+    service = LearningService(learning, adapter, knowledge)
+
+    first = service.begin_login("w1", "u1")
+    second = service.begin_login("w1", "u1")
+
+    assert first.id != second.id
+    assert adapter.cancelled == [first.id]
+    with pytest.raises(ValueError, match="login_not_found"):
+        service.qr_image(first.id, "w1", "u1")

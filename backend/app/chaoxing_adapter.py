@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import json
 import os
 import re
 import time
@@ -32,6 +33,9 @@ DEFAULT_FOLDER_URL = (
 )
 MAX_IMPORT_FILE_BYTES = 100 * 1024 * 1024
 MAX_QR_BYTES = 1024 * 1024
+MAX_CATALOG_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_CATALOG_TOTAL_PAGES = 40
+CATALOG_DEADLINE_SECONDS = 45
 MAX_CATALOG_PAGES_PER_COURSE = 8
 LOGIN_TTL = timedelta(minutes=5)
 ALLOWED_HOST_SUFFIXES = (".chaoxing.com", ".cldisk.com")
@@ -213,6 +217,55 @@ def _course_cards(payload: dict) -> list[dict]:
     return cards
 
 
+def _bounded_get(
+    client: httpx.Client,
+    url: str,
+    *,
+    allowed_hosts: set[str] | None,
+    max_bytes: int,
+    headers: dict[str, str] | None = None,
+) -> tuple[str, str]:
+    current = url
+    for _redirect in range(4):
+        safe_url = validate_chaoxing_url(
+            current,
+            allowed_hosts=allowed_hosts,
+        )
+        with client.stream(
+            "GET",
+            safe_url,
+            headers=headers,
+            follow_redirects=False,
+        ) as response:
+            if response.status_code in {301, 302, 303, 307, 308}:
+                location = response.headers.get("location")
+                if not location:
+                    raise ChaoxingAdapterError("invalid_upstream_redirect")
+                current = urljoin(str(safe_url), location)
+                continue
+            response.raise_for_status()
+            content_length = int(
+                response.headers.get("content-length", "0") or 0
+            )
+            if content_length > max_bytes:
+                raise ChaoxingAdapterError("upstream_response_too_large")
+            chunks: list[bytes] = []
+            size = 0
+            for chunk in response.iter_bytes(64 * 1024):
+                size += len(chunk)
+                if size > max_bytes:
+                    raise ChaoxingAdapterError("upstream_response_too_large")
+                chunks.append(chunk)
+            payload = b"".join(chunks)
+            encoding = response.charset_encoding or "utf-8"
+            try:
+                text = payload.decode(encoding)
+            except (LookupError, UnicodeDecodeError):
+                text = payload.decode("utf-8", errors="replace")
+            return str(response.url), text
+    raise ChaoxingAdapterError("too_many_upstream_redirects")
+
+
 class ChaoxingAdapter:
     def __init__(
         self,
@@ -252,6 +305,7 @@ class ChaoxingAdapter:
     def start_login(self) -> QrLoginTicket:
         if not self.enabled:
             raise ChaoxingAdapterError("connector_disabled")
+        self.sweep_expired()
         login_id = uuid4().hex
         state = self._create_login_state(login_id=login_id, revision=0)
         self._logins[login_id] = state
@@ -263,6 +317,7 @@ class ChaoxingAdapter:
         )
 
     def refresh_login(self, login_id: str) -> QrLoginTicket:
+        self.sweep_expired()
         previous = self._logins.get(login_id)
         revision = previous.revision + 1 if previous else 0
         if previous and self.client is None:
@@ -309,11 +364,20 @@ class ChaoxingAdapter:
             raise
 
     def qr_image(self, login_id: str) -> bytes:
+        state = self._logins.get(login_id)
+        if state and datetime.now(UTC) >= state.expires_at:
+            self._drop_login(login_id)
+            raise ChaoxingAdapterError("login_expired")
+        self.sweep_expired()
         state = self._require_login(login_id)
         return state.qr_png
 
     def login_status(self, login_id: str) -> FinishLogin:
         state = self._require_login(login_id)
+        if datetime.now(UTC) >= state.expires_at and state.status != "connected":
+            self._drop_login(login_id)
+            return FinishLogin(status="expired", message="login_expired")
+        self.sweep_expired()
         if state.status in {"cancelled", "expired", "verification_required"}:
             return FinishLogin(
                 status=state.status,
@@ -326,10 +390,6 @@ class ChaoxingAdapter:
                 remote_nickname=state.remote_nickname,
                 message=state.message,
             )
-        if datetime.now(UTC) >= state.expires_at:
-            state.status = "expired"
-            state.message = "login_expired"
-            return FinishLogin(status="expired", message="login_expired")
         try:
             response = state.client.post(
                 self.status_url,
@@ -389,6 +449,17 @@ class ChaoxingAdapter:
     def cancel_login(self, login_id: str) -> None:
         self._drop_login(login_id)
 
+    def sweep_expired(self) -> int:
+        now = datetime.now(UTC)
+        expired = [
+            login_id
+            for login_id, state in self._logins.items()
+            if now >= state.expires_at and state.status != "connected"
+        ]
+        for login_id in expired:
+            self._drop_login(login_id)
+        return len(expired)
+
     def _require_login(self, login_id: str) -> _LoginState:
         state = self._logins.get(login_id)
         if state is None:
@@ -409,11 +480,15 @@ class ChaoxingAdapter:
         client = self._client_with_cookies(cookies)
         owned = self.client is None
         try:
-            response = client.get(self.course_api_url)
-            response.raise_for_status()
+            _, response_text = _bounded_get(
+                client,
+                self.course_api_url,
+                allowed_hosts=self.allowed_hosts,
+                max_bytes=MAX_CATALOG_RESPONSE_BYTES,
+            )
             try:
-                payload = response.json()
-            except ValueError:
+                payload = json.loads(response_text)
+            except (TypeError, ValueError):
                 payload = {}
             if isinstance(payload, dict) and payload.get("status") is False:
                 message = str(payload.get("msg") or payload.get("errorMsg") or "")
@@ -421,8 +496,16 @@ class ChaoxingAdapter:
                     raise ChaoxingAdapterError("session_expired")
                 raise ChaoxingAdapterError("upstream_changed")
             cards = _course_cards(payload if isinstance(payload, dict) else {})
+            deadline = time.monotonic() + CATALOG_DEADLINE_SECONDS
+            budget = {"pages": 0}
             return [
-                self._course_from_card(client, card, cookies)
+                self._course_from_card(
+                    client,
+                    card,
+                    cookies,
+                    deadline=deadline,
+                    budget=budget,
+                )
                 for card in cards
             ]
         finally:
@@ -434,6 +517,9 @@ class ChaoxingAdapter:
         client: httpx.Client,
         card: dict,
         cookies: dict[str, str],
+        *,
+        deadline: float,
+        budget: dict[str, int],
     ) -> PreviewCourse:
         course_id = _first_string(card, ("courseid", "courseId", "id"))
         class_id = _first_string(card, ("clazzid", "classId", "clazzId"))
@@ -460,6 +546,10 @@ class ChaoxingAdapter:
         visited: set[str] = set()
         pages = 0
         while queue and pages < MAX_CATALOG_PAGES_PER_COURSE:
+            if time.monotonic() >= deadline:
+                raise ChaoxingAdapterError("upstream_timeout")
+            if budget["pages"] >= MAX_CATALOG_TOTAL_PAGES:
+                raise ChaoxingAdapterError("catalog_budget_exceeded")
             candidate, depth = queue.pop(0)
             try:
                 safe_page = validate_chaoxing_url(
@@ -473,23 +563,28 @@ class ChaoxingAdapter:
                 continue
             visited.add(normalized_page)
             pages += 1
+            budget["pages"] += 1
             try:
-                response = client.get(
+                response_url, response_text = _bounded_get(
+                    client,
                     normalized_page,
+                    allowed_hosts=self.allowed_hosts,
+                    max_bytes=MAX_CATALOG_RESPONSE_BYTES,
                     headers={"Referer": self.course_api_url},
                 )
-                response.raise_for_status()
+            except ChaoxingAdapterError:
+                raise
             except httpx.HTTPError:
                 continue
-            if "登录" in response.text and "二维码" in response.text:
+            if "登录" in response_text and "二维码" in response_text:
                 raise ChaoxingAdapterError("session_expired")
             parser = _LinkParser()
             try:
-                parser.feed(response.text)
+                parser.feed(response_text)
             except Exception:
                 continue
             for anchor in parser.links:
-                link = urljoin(str(response.url), anchor.href)
+                link = urljoin(response_url, anchor.href)
                 extension = _file_extension(link)
                 if extension in VIDEO_EXTENSIONS:
                     try:
@@ -528,7 +623,9 @@ class ChaoxingAdapter:
                         )
                     except ChaoxingAdapterError:
                         continue
-                    file_id = hashlib.sha256(safe_file.encode()).hexdigest()[:24]
+                    file_id = hashlib.sha256(
+                        f"{course_id}:{safe_file}".encode()
+                    ).hexdigest()[:24]
                     if file_id in seen_documents:
                         continue
                     seen_documents.add(file_id)

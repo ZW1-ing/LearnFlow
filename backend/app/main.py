@@ -72,8 +72,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        if connector_enabled:
-            learning_worker.start()
+        learning_worker.start()
         try:
             yield
         finally:

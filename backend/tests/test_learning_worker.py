@@ -1,4 +1,5 @@
 import hashlib
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zipfile import ZipFile
@@ -17,6 +18,7 @@ class WorkerAdapter:
 
     def __init__(self):
         self.fail_urls: set[str] = set()
+        self.on_download = None
         self.courses = [
             PreviewCourse(
                 id="remote-course",
@@ -47,6 +49,8 @@ class WorkerAdapter:
         return self.courses
 
     def download(self, cookies, source_url, destination: Path, *, expected_size=0):
+        if self.on_download:
+            self.on_download()
         if source_url in self.fail_urls:
             raise ChaoxingAdapterError("upstream_unavailable")
         content = f"# 学习通资料\n\n来源：{source_url}\n".encode()
@@ -147,6 +151,51 @@ def test_worker_marks_job_session_expired(tmp_path):
     assert result.error_code == "session_expired"
 
 
+def test_disconnect_prevents_remaining_online_downloads(tmp_path):
+    _knowledge, learning, adapter, service, job, worker = _worker(tmp_path)
+    adapter.on_download = lambda: service.disconnect("w1", "u1")
+
+    worker.run_once(job_id=job.id)
+
+    result = learning.get_job("w1", "u1", job.id)
+    items = learning.list_job_items("w1", "u1", job.id)
+    assert result is not None
+    assert result.status == "session_expired"
+    assert items[0].status == "completed"
+    assert items[1].status == "queued"
+    assert items[2].status == "queued"
+
+
+def test_worker_exposes_downloading_and_parsing_states(tmp_path, monkeypatch):
+    knowledge, learning, adapter, _service, job, worker = _worker(tmp_path)
+    observed: list[str] = []
+
+    def record_download():
+        row = learning.connection.execute(
+            "SELECT status FROM learning_import_jobs WHERE id = ?",
+            (job.id,),
+        ).fetchone()
+        observed.append(row["status"])
+
+    original_upsert = knowledge.upsert_external_asset
+
+    def record_upsert(*args, **kwargs):
+        row = learning.connection.execute(
+            "SELECT status FROM learning_import_jobs WHERE id = ?",
+            (job.id,),
+        ).fetchone()
+        observed.append(row["status"])
+        return original_upsert(*args, **kwargs)
+
+    adapter.on_download = record_download
+    monkeypatch.setattr(knowledge, "upsert_external_asset", record_upsert)
+
+    worker.run_once(job_id=job.id)
+
+    assert observed[0] == "downloading"
+    assert "parsing" in observed
+
+
 def test_interrupted_jobs_are_recovered_as_queued(tmp_path):
     _knowledge, learning, _adapter, _service, job, _worker_instance = _worker(tmp_path)
     learning.update_job(
@@ -201,3 +250,53 @@ def test_worker_imports_zip_members_and_cleans_archive(tmp_path):
     assert result.status == "completed"
     assert knowledge.search("确定对象的整体", workspace_id="w1").items
     assert not archive_path.exists()
+
+
+def test_worker_cleans_expired_and_orphaned_zip_archives(tmp_path):
+    knowledge = KnowledgeStore(tmp_path / "db.sqlite3", tmp_path / "uploads")
+    knowledge.initialize()
+    learning = LearningStore(tmp_path / "db.sqlite3", b"k" * 32)
+    learning.initialize()
+    service = LearningService(learning, WorkerAdapter(), knowledge)
+    worker = LearningWorker(service, runtime_dir=tmp_path)
+    archive_relpath = Path("tmp/zip/w1/expired.zip")
+    expired_path = knowledge.upload_dir / archive_relpath
+    expired_path.parent.mkdir(parents=True)
+    expired_path.write_bytes(b"PK")
+    from app.learning_domain import PreviewCourse, PreviewFile
+
+    service.create_zip_preview(
+        "w1",
+        "u1",
+        str(archive_relpath),
+        [
+            PreviewCourse(
+                id="course",
+                title="过期课程",
+                documents=[
+                    PreviewFile(
+                        id="file",
+                        name="a.md",
+                        extension=".md",
+                        archive_member="过期课程/a.md",
+                    )
+                ],
+            )
+        ],
+        preview_id="expired",
+    )
+    with learning.connection:
+        learning.connection.execute(
+            "UPDATE learning_previews SET expires_at = ? WHERE id = 'expired'",
+            ((datetime.now(UTC) - timedelta(minutes=1)).isoformat(),),
+        )
+    orphan = knowledge.upload_dir / "tmp" / "zip" / "w1" / "orphan.zip"
+    orphan.write_bytes(b"PK")
+    old_time = (datetime.now(UTC) - timedelta(hours=1)).timestamp()
+    os.utime(orphan, (old_time, old_time))
+
+    removed = worker.cleanup_expired_archives()
+
+    assert removed == 2
+    assert not expired_path.exists()
+    assert not orphan.exists()

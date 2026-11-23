@@ -50,6 +50,9 @@ ERROR_STATUS = {
     "empty_zip": 422,
     "upstream_unavailable": 502,
     "upstream_changed": 502,
+    "upstream_response_too_large": 502,
+    "upstream_timeout": 504,
+    "catalog_budget_exceeded": 502,
 }
 
 
@@ -372,7 +375,12 @@ def build_learning_router(
         request: Request,
         auth: AuthContext = Depends(auth_manager.require_auth),
     ) -> ImportJob:
-        require_enabled()
+        if not enabled and not service.is_zip_preview(
+            auth.workspace_id,
+            auth.user_id,
+            payload.preview_id,
+        ):
+            require_enabled()
         try:
             job = service.create_import(
                 auth.workspace_id,
@@ -448,7 +456,12 @@ def build_learning_router(
         request: Request,
         auth: AuthContext = Depends(auth_manager.require_auth),
     ) -> ImportJob:
-        require_enabled()
+        if not enabled and not service.is_zip_job(
+            auth.workspace_id,
+            auth.user_id,
+            job_id,
+        ):
+            require_enabled()
         try:
             job = service.retry_failed(
                 auth.workspace_id,

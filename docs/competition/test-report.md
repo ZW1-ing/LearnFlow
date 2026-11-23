@@ -7,7 +7,7 @@
 
 | 检查 | 命令 | 结果 |
 |---|---|---|
-| 后端测试 | `cd backend && uv run pytest -v` | 101 passed |
+| 后端测试 | `cd backend && uv run pytest -v` | 110 passed |
 | 前端组件测试 | `cd frontend && npm test -- --run` | 59 passed |
 | TypeScript + 生产构建 | `cd frontend && npm run build` | 通过 |
 | npm 依赖审计 | `cd frontend && npm audit` | 0 vulnerabilities |
@@ -40,6 +40,7 @@
 - 学习通二维码状态、加密会话、切换工作空间隔离、课程预览和文件夹映射。
 - 学习通后台下载、视频链接笔记、部分失败重试、临时文件清理和重启恢复。
 - ZIP 路径穿越、符号链接、加密成员、嵌套压缩包、成员上限和解压体积。
+- 学习通关闭时 ZIP 导入、断线停止在线下载、二维码会话清理和目录请求预算。
 
 前端覆盖：
 
