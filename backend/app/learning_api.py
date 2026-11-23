@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pathlib import Path
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 
 from .auth import AuthContext, AuthManager, LoginRateLimiter
 from .chaoxing_adapter import ChaoxingAdapterError
@@ -15,6 +18,9 @@ from .learning_domain import (
 )
 from .learning_service import LearningService
 from .learning_worker import LearningWorker
+from .zip_import import inspect_zip
+
+MAX_ZIP_UPLOAD_BYTES = 250 * 1024 * 1024
 
 ERROR_STATUS = {
     "connector_disabled": 503,
@@ -35,6 +41,13 @@ ERROR_STATUS = {
     "invalid_job_state": 409,
     "file_too_large": 413,
     "invalid_file_content": 422,
+    "invalid_zip_file": 422,
+    "invalid_zip_member": 422,
+    "nested_archive": 422,
+    "unsupported_zip_type": 422,
+    "too_many_zip_members": 422,
+    "zip_too_large": 413,
+    "empty_zip": 422,
     "upstream_unavailable": 502,
     "upstream_changed": 502,
 }
@@ -53,6 +66,24 @@ def _raise_learning_error(exc: Exception) -> None:
         status_code=ERROR_STATUS.get(code, 422),
         detail=code,
     ) from exc
+
+
+async def _save_zip(upload: UploadFile, destination: Path) -> int:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    size = 0
+    try:
+        with destination.open("wb") as stream:
+            while chunk := await upload.read(64 * 1024):
+                size += len(chunk)
+                if size > MAX_ZIP_UPLOAD_BYTES:
+                    raise ValueError("zip_too_large")
+                stream.write(chunk)
+        if size == 0:
+            raise ValueError("empty_zip")
+        return size
+    except Exception:
+        destination.unlink(missing_ok=True)
+        raise
 
 
 def build_learning_router(
@@ -271,6 +302,57 @@ def build_learning_router(
             auth,
             request,
             "learning.preview.create",
+            "learning_preview",
+            preview.id,
+            {
+                "courseCount": len(preview.courses),
+                "documentCount": preview.total_documents,
+            },
+        )
+        return preview
+
+    @router.post(
+        "/imports/zip/previews",
+        response_model=ImportPreview,
+        status_code=201,
+    )
+    async def create_zip_preview(
+        request: Request,
+        file: UploadFile = File(...),
+        auth: AuthContext = Depends(auth_manager.require_auth),
+    ) -> ImportPreview:
+        preview_limiter.check(auth.user_id)
+        original_name = Path(file.filename or "导入资料.zip").name
+        if Path(original_name).suffix.casefold() != ".zip":
+            raise HTTPException(status_code=422, detail="unsupported_zip_type")
+        preview_id = uuid4().hex
+        archive_relpath = (
+            Path("tmp") / "zip" / auth.workspace_id / f"{preview_id}.zip"
+        )
+        destination = service.knowledge_store.upload_dir / archive_relpath
+        try:
+            await _save_zip(file, destination)
+            courses = inspect_zip(destination)
+            if not courses:
+                raise ValueError("nothing_to_import")
+            preview = service.create_zip_preview(
+                auth.workspace_id,
+                auth.user_id,
+                str(archive_relpath),
+                courses,
+                preview_id=preview_id,
+            )
+        except ValueError as exc:
+            destination.unlink(missing_ok=True)
+            code = str(exc)
+            raise HTTPException(
+                status_code=ERROR_STATUS.get(code, 422),
+                detail=code,
+            ) from exc
+        audit(
+            auth,
+            request,
+            "learning.zip.preview",
             "learning_preview",
             preview.id,
             {

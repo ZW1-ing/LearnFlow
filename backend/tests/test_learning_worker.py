@@ -1,6 +1,7 @@
 import hashlib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zipfile import ZipFile
 
 from app.chaoxing_adapter import ChaoxingAdapterError
 from app.knowledge_store import KnowledgeStore
@@ -8,6 +9,7 @@ from app.learning_domain import FolderMapping, PreviewCourse, PreviewFile
 from app.learning_service import LearningService
 from app.learning_store import LearningStore
 from app.learning_worker import LearningWorker
+from app.zip_import import inspect_zip
 
 
 class WorkerAdapter:
@@ -162,3 +164,40 @@ def test_interrupted_jobs_are_recovered_as_queued(tmp_path):
     assert result is not None
     assert result.status == "queued"
     assert result.started_at is None
+
+
+def test_worker_imports_zip_members_and_cleans_archive(tmp_path):
+    db = tmp_path / "learnflow.sqlite3"
+    knowledge = KnowledgeStore(db, tmp_path / "uploads")
+    knowledge.initialize()
+    learning = LearningStore(db, b"k" * 32)
+    learning.initialize()
+    adapter = WorkerAdapter()
+    service = LearningService(learning, adapter, knowledge)
+    archive_relpath = Path("tmp/zip/w1/zip-preview.zip")
+    archive_path = knowledge.upload_dir / archive_relpath
+    archive_path.parent.mkdir(parents=True)
+    with ZipFile(archive_path, "w") as zf:
+        zf.writestr("离散数学/集合.md", "# 集合\n\n集合是确定对象的整体。")
+    preview = service.create_zip_preview(
+        "w1",
+        "u1",
+        str(archive_relpath),
+        inspect_zip(archive_path),
+        preview_id="zip-preview",
+    )
+    job = service.create_import(
+        "w1",
+        "u1",
+        preview.id,
+        [FolderMapping(preview_course_id=preview.courses[0].id)],
+    )
+    worker = LearningWorker(service, runtime_dir=tmp_path)
+
+    worker.run_once(job_id=job.id)
+
+    result = learning.get_job("w1", "u1", job.id)
+    assert result is not None
+    assert result.status == "completed"
+    assert knowledge.search("确定对象的整体", workspace_id="w1").items
+    assert not archive_path.exists()

@@ -388,6 +388,12 @@ export const learningConnectorApi = {
     return request("/learning/chaoxing/previews", { method: "POST" });
   },
 
+  previewZip(file: File): Promise<LearningImportPreview> {
+    const body = new FormData();
+    body.append("file", file);
+    return formRequest("/learning/imports/zip/previews", body);
+  },
+
   createImport(
     previewId: string,
     mappings: LearningFolderMapping[],

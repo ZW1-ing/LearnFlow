@@ -301,7 +301,7 @@ export type LearningJobStatus =
 export interface LearningImportItem {
   id: string;
   jobId: string;
-  kind: "file" | "video_links";
+  kind: "file" | "video_links" | "zip_file";
   title: string;
   externalCourseId: string;
   externalFileId: string | null;

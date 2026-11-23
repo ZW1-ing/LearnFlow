@@ -136,6 +136,23 @@ class LearningService:
         self.learning_store.touch_connection(workspace_id, user_id)
         return preview
 
+    def create_zip_preview(
+        self,
+        workspace_id: str,
+        user_id: str,
+        archive_relpath: str,
+        courses,
+        preview_id: str | None = None,
+    ) -> ImportPreview:
+        return self.learning_store.create_preview(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            courses=courses,
+            expires_at=(datetime.now(UTC) + PREVIEW_TTL).isoformat(),
+            archive_relpath=archive_relpath,
+            preview_id=preview_id,
+        )
+
     def create_import(
         self,
         workspace_id: str,
@@ -216,12 +233,13 @@ class LearningService:
                     ImportJobItem(
                         id=uuid4().hex,
                         job_id="",
-                        kind="file",
+                        kind="zip_file" if file.archive_member else "file",
                         title=file.name,
                         external_course_id=course.id,
                         external_file_id=file.id,
                         target_course_id=target_course_id,
                         source_url=file.remote_url,
+                        archive_member=file.archive_member,
                         size_bytes=file.size_bytes,
                     )
                 )

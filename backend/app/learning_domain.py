@@ -34,7 +34,7 @@ JobItemStatus = Literal[
     "skipped",
     "failed",
 ]
-JobItemKind = Literal["file", "video_links"]
+JobItemKind = Literal["file", "video_links", "zip_file"]
 
 
 class LearningConnection(CamelModel):
@@ -61,6 +61,7 @@ class PreviewFile(CamelModel):
     supported: bool = True
     excluded_reason: str | None = None
     remote_url: str | None = Field(default=None, exclude=True)
+    archive_member: str | None = Field(default=None, exclude=True)
 
 
 class PreviewCourse(CamelModel):
@@ -79,6 +80,7 @@ class ImportPreview(CamelModel):
     total_bytes: int = 0
     generated_at: str = Field(default_factory=utc_now)
     expires_at: str
+    archive_relpath: str | None = Field(default=None, exclude=True)
 
 
 class ImportJobItem(CamelModel):
@@ -96,6 +98,7 @@ class ImportJobItem(CamelModel):
     error_code: str | None = None
     error_message: str | None = None
     source_url: str | None = Field(default=None, exclude=True)
+    archive_member: str | None = Field(default=None, exclude=True)
     size_bytes: int = 0
     created_at: str = Field(default_factory=utc_now)
     updated_at: str = Field(default_factory=utc_now)

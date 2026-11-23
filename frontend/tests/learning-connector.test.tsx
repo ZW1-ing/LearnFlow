@@ -245,4 +245,69 @@ test("disabled connector explains why the action is unavailable", async () => {
   expect(
     screen.queryByRole("button", { name: "生成学习通二维码" }),
   ).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "改用 ZIP 资料包导入" }),
+  ).toBeInTheDocument();
+});
+
+test("ZIP fallback opens a preview even when the connector is disabled", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/learning/chaoxing/status")) {
+        return json({ enabled: false, connection: null });
+      }
+      if (url.endsWith("/learning/imports/zip/previews")) {
+        return json(
+          {
+            id: "zip-preview",
+            courses: [
+              {
+                id: "zip-course",
+                title: "离散数学",
+                teacher: "",
+                documents: [
+                  {
+                    id: "zip-file",
+                    name: "集合.md",
+                    extension: ".md",
+                    sizeBytes: 20,
+                    supported: true,
+                    excludedReason: null,
+                  },
+                ],
+                videoLinks: [],
+              },
+            ],
+            totalDocuments: 1,
+            totalVideoLinks: 0,
+            totalBytes: 20,
+            generatedAt: "2026-11-22T10:00:00Z",
+            expiresAt: "2026-11-22T10:30:00Z",
+          },
+          201,
+        );
+      }
+      return json({ detail: "not_found" }, 404);
+    }),
+  );
+  render(
+    <LearningConnectorDialog
+      open
+      courses={[]}
+      onClose={vi.fn()}
+      onImported={vi.fn()}
+    />,
+  );
+  await screen.findByText("学习通连接尚未启用");
+  const input = screen.getByLabelText("选择 ZIP 资料包");
+  fireEvent.change(input, {
+    target: {
+      files: [new File(["PK"], "资料.zip", { type: "application/zip" })],
+    },
+  });
+
+  expect(await screen.findByText("选择要导入的课程")).toBeInTheDocument();
+  expect(screen.getByText("离散数学")).toBeInTheDocument();
 });

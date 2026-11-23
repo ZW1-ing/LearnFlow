@@ -83,6 +83,7 @@ class LearningStore:
                     id TEXT PRIMARY KEY,
                     workspace_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
+                    archive_relpath TEXT,
                     expires_at TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
@@ -112,6 +113,7 @@ class LearningStore:
                     extension TEXT NOT NULL,
                     size_bytes INTEGER NOT NULL DEFAULT 0,
                     remote_url TEXT,
+                    archive_member TEXT,
                     supported INTEGER NOT NULL DEFAULT 1,
                     excluded_reason TEXT,
                     position INTEGER NOT NULL,
@@ -149,6 +151,7 @@ class LearningStore:
                     external_file_id TEXT,
                     target_course_id TEXT NOT NULL,
                     source_url TEXT,
+                    archive_member TEXT,
                     size_bytes INTEGER NOT NULL DEFAULT 0,
                     status TEXT NOT NULL,
                     attempts INTEGER NOT NULL DEFAULT 0,
@@ -166,6 +169,21 @@ class LearningStore:
                     ON learning_import_items(job_id, created_at);
                 """
             )
+            self._ensure_column(
+                "learning_previews",
+                "archive_relpath",
+                "TEXT",
+            )
+            self._ensure_column(
+                "learning_preview_files",
+                "archive_member",
+                "TEXT",
+            )
+            self._ensure_column(
+                "learning_import_items",
+                "archive_member",
+                "TEXT",
+            )
 
     @property
     def connection(self) -> sqlite3.Connection:
@@ -177,6 +195,23 @@ class LearningStore:
         if self._connection is not None:
             self._connection.close()
             self._connection = None
+
+    def _ensure_column(
+        self,
+        table: str,
+        column: str,
+        definition: str,
+    ) -> None:
+        columns = {
+            row["name"]
+            for row in self.connection.execute(
+                f"PRAGMA table_info({table})"
+            ).fetchall()
+        }
+        if column not in columns:
+            self.connection.execute(
+                f"ALTER TABLE {table} ADD COLUMN {column} {definition}"
+            )
 
     def save_connection(
         self,
@@ -352,20 +387,30 @@ class LearningStore:
         user_id: str,
         courses: list[PreviewCourse],
         expires_at: str,
+        archive_relpath: str | None = None,
+        preview_id: str | None = None,
     ) -> ImportPreview:
         expiry = _parse_expiry(expires_at)
         if expiry <= datetime.now(UTC):
             raise ValueError("invalid_expiry")
-        preview_id = uuid4().hex
+        preview_id = preview_id or uuid4().hex
         now = utc_now()
         with self._lock, self.connection:
             self.connection.execute(
                 """
                 INSERT INTO learning_previews
-                    (id, workspace_id, user_id, expires_at, created_at)
-                VALUES (?, ?, ?, ?, ?)
+                    (id, workspace_id, user_id, archive_relpath,
+                     expires_at, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (preview_id, workspace_id, user_id, expiry.isoformat(), now),
+                (
+                    preview_id,
+                    workspace_id,
+                    user_id,
+                    archive_relpath,
+                    expiry.isoformat(),
+                    now,
+                ),
             )
             for course_position, course in enumerate(courses):
                 self.connection.execute(
@@ -392,9 +437,10 @@ class LearningStore:
                         """
                         INSERT INTO learning_preview_files
                             (id, preview_id, course_id, workspace_id, user_id,
-                             name, extension, size_bytes, remote_url, supported,
-                             excluded_reason, position)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                             name, extension, size_bytes, remote_url,
+                             archive_member, supported, excluded_reason,
+                             position)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             file.id,
@@ -406,6 +452,7 @@ class LearningStore:
                             file.extension,
                             max(file.size_bytes, 0),
                             file.remote_url,
+                            file.archive_member,
                             int(file.supported),
                             file.excluded_reason,
                             file_position,
@@ -464,6 +511,7 @@ class LearningStore:
                     supported=bool(row["supported"]),
                     excluded_reason=row["excluded_reason"],
                     remote_url=row["remote_url"],
+                    archive_member=row["archive_member"],
                 )
             )
         courses = [
@@ -489,6 +537,7 @@ class LearningStore:
             ),
             generated_at=preview["created_at"],
             expires_at=preview["expires_at"],
+            archive_relpath=preview["archive_relpath"],
         )
 
     def create_job(
@@ -526,10 +575,10 @@ class LearningStore:
                     INSERT INTO learning_import_items
                         (id, job_id, workspace_id, user_id, kind, title,
                          external_course_id, external_file_id,
-                         target_course_id, source_url, size_bytes, status,
-                         attempts, checksum, asset_id, error_code,
-                         error_message, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         target_course_id, source_url, archive_member,
+                         size_bytes, status, attempts, checksum, asset_id,
+                         error_code, error_message, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         item.id,
@@ -542,6 +591,7 @@ class LearningStore:
                         item.external_file_id,
                         item.target_course_id,
                         item.source_url,
+                        item.archive_member,
                         max(item.size_bytes, 0),
                         item.status,
                         item.attempts,
@@ -751,6 +801,7 @@ class LearningStore:
             external_file_id=row["external_file_id"],
             target_course_id=row["target_course_id"],
             source_url=row["source_url"],
+            archive_member=row["archive_member"],
             size_bytes=row["size_bytes"],
             status=row["status"],
             attempts=row["attempts"],

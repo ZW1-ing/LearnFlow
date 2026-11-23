@@ -1,5 +1,7 @@
 import base64
+import io
 from datetime import UTC, datetime, timedelta
+from zipfile import ZipFile
 
 import httpx
 import pytest
@@ -216,3 +218,47 @@ async def test_login_and_job_are_hidden_from_other_users(tmp_path, monkeypatch):
 
     assert foreign_qr.status_code == 404
     assert foreign_status.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_zip_preview_accepts_safe_archive_and_rejects_traversal(
+    tmp_path,
+    monkeypatch,
+):
+    _enable_connector(monkeypatch)
+    app = create_app(tmp_path, learning_adapter=FakeLearningAdapter())
+    safe_buffer = io.BytesIO()
+    with ZipFile(safe_buffer, "w") as archive:
+        archive.writestr("数据结构/链表.md", "# 链表\n\n节点通过指针连接。")
+    unsafe_buffer = io.BytesIO()
+    with ZipFile(unsafe_buffer, "w") as archive:
+        archive.writestr("../escape.md", "unsafe")
+
+    async with await _client_for(app) as client:
+        await _register(client)
+        safe = await client.post(
+            "/api/learning/imports/zip/previews",
+            files={
+                "file": (
+                    "资料.zip",
+                    safe_buffer.getvalue(),
+                    "application/zip",
+                )
+            },
+        )
+        unsafe = await client.post(
+            "/api/learning/imports/zip/previews",
+            files={
+                "file": (
+                    "unsafe.zip",
+                    unsafe_buffer.getvalue(),
+                    "application/zip",
+                )
+            },
+        )
+
+    assert safe.status_code == 201
+    assert safe.json()["totalDocuments"] == 1
+    assert safe.json()["courses"][0]["title"] == "数据结构"
+    assert unsafe.status_code == 422
+    assert unsafe.json()["detail"] == "invalid_zip_member"

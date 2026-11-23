@@ -16,6 +16,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ChangeEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 
@@ -109,6 +110,7 @@ export default function LearningConnectorDialog({
   onImported,
 }: Props) {
   const dialogRef = useRef<HTMLElement>(null);
+  const zipInputRef = useRef<HTMLInputElement>(null);
   const pollingRef = useRef(false);
   const completedNoticeRef = useRef<string | null>(null);
   const [phase, setPhase] = useState<Phase>("loading");
@@ -191,8 +193,19 @@ export default function LearningConnectorDialog({
     setNotice("正在读取课程和资料目录…");
     try {
       const result = await learningConnectorApi.createPreview();
+      openPreview(result);
+    } catch (caught) {
+      setError(errorMessage(caught));
+      setNotice(null);
+      setPhase("connected");
+    } finally {
+      setBusy(null);
+    }
+  }, [courses]);
+
+  const openPreview = useCallback(
+    (result: LearningImportPreview) => {
       setPreview(result);
-      const initialSelections = new Set<string>();
       const initialMappings: Record<string, LearningFolderMapping> = {};
       for (const course of result.courses) {
         const existing = courses.find((item) => item.title === course.title);
@@ -208,22 +221,17 @@ export default function LearningConnectorDialog({
               folderTitle: course.title,
             };
       }
-      setSelectedCourses(initialSelections);
+      setSelectedCourses(new Set());
       setMappings(initialMappings);
       setPhase("preview");
       setNotice(
         result.courses.length
           ? `已读取 ${result.courses.length} 门课程，请选择要导入的内容。`
-          : "学习通账号下暂未读取到课程。",
+          : "没有找到可导入的课程资料。",
       );
-    } catch (caught) {
-      setError(errorMessage(caught));
-      setNotice(null);
-      setPhase("connected");
-    } finally {
-      setBusy(null);
-    }
-  }, [courses]);
+    },
+    [courses],
+  );
 
   const pollLogin = useCallback(async () => {
     if (!login || pollingRef.current) return;
@@ -317,6 +325,24 @@ export default function LearningConnectorDialog({
       setPhase("qr");
       setNow(Date.now());
       setNotice("请使用学习通 App 扫描二维码。");
+    } catch (caught) {
+      setError(errorMessage(caught));
+      setNotice(null);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const uploadZip = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || busy) return;
+    setBusy("zip");
+    setError(null);
+    setNotice(`正在检查 ZIP 资料包《${file.name}》…`);
+    try {
+      const result = await learningConnectorApi.previewZip(file);
+      openPreview(result);
     } catch (caught) {
       setError(errorMessage(caught));
       setNotice(null);
@@ -574,6 +600,14 @@ export default function LearningConnectorDialog({
             <p>{error}</p>
           </div>
         ) : null}
+        <input
+          ref={zipInputRef}
+          className="learning-hidden-file-input"
+          aria-label="选择 ZIP 资料包"
+          type="file"
+          accept=".zip,application/zip"
+          onChange={(event) => void uploadZip(event)}
+        />
 
         {phase === "loading" ? (
           <div className="loading-panel">
@@ -587,6 +621,19 @@ export default function LearningConnectorDialog({
             <Unplug size={30} />
             <h3>学习通连接尚未启用</h3>
             <p>管理员开启连接器并配置服务器加密密钥后即可使用。</p>
+            <button
+              className="secondary-button"
+              onClick={() => zipInputRef.current?.click()}
+              disabled={Boolean(busy)}
+              type="button"
+            >
+              {busy === "zip" ? (
+                <LoaderCircle className="spin" size={17} />
+              ) : (
+                <FolderInput size={17} />
+              )}
+              {busy === "zip" ? "正在检查资料包" : "改用 ZIP 资料包导入"}
+            </button>
           </div>
         ) : null}
 
@@ -599,18 +646,33 @@ export default function LearningConnectorDialog({
             <p>
               点击生成一次性二维码，再使用学习通 App 扫码并确认登录。
             </p>
-            <button
-              className="primary-button"
-              onClick={() => void startLogin()}
-              disabled={Boolean(busy)}
-            >
-              {busy === "login" ? (
-                <LoaderCircle className="spin" size={17} />
-              ) : (
-                <QrCode size={17} />
-              )}
-              {busy === "login" ? "正在生成二维码" : "生成学习通二维码"}
-            </button>
+            <div className="learning-state-actions">
+              <button
+                className="primary-button"
+                onClick={() => void startLogin()}
+                disabled={Boolean(busy)}
+              >
+                {busy === "login" ? (
+                  <LoaderCircle className="spin" size={17} />
+                ) : (
+                  <QrCode size={17} />
+                )}
+                {busy === "login" ? "正在生成二维码" : "生成学习通二维码"}
+              </button>
+              <button
+                className="secondary-button"
+                onClick={() => zipInputRef.current?.click()}
+                disabled={Boolean(busy)}
+                type="button"
+              >
+                {busy === "zip" ? (
+                  <LoaderCircle className="spin" size={17} />
+                ) : (
+                  <FolderInput size={17} />
+                )}
+                {busy === "zip" ? "正在检查资料包" : "导入 ZIP 资料包"}
+              </button>
+            </div>
           </div>
         ) : null}
 
@@ -649,6 +711,19 @@ export default function LearningConnectorDialog({
                   <Unplug size={16} />
                 )}
                 断开学习通
+              </button>
+              <button
+                className="secondary-button"
+                onClick={() => zipInputRef.current?.click()}
+                disabled={Boolean(busy)}
+                type="button"
+              >
+                {busy === "zip" ? (
+                  <LoaderCircle className="spin" size={16} />
+                ) : (
+                  <FolderInput size={16} />
+                )}
+                导入 ZIP 资料包
               </button>
             </div>
           </div>
