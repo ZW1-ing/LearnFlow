@@ -1,0 +1,405 @@
+from __future__ import annotations
+
+import logging
+import shutil
+import threading
+from datetime import UTC, datetime
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+from uuid import uuid4
+
+from .chaoxing_adapter import MAX_IMPORT_FILE_BYTES, ChaoxingAdapterError
+from .ingestion import (
+    IMAGE_FORMATS,
+    SUPPORTED_EXTENSIONS,
+    TextExtraction,
+    extract_text,
+    inspect_uploaded_file,
+)
+from .learning_domain import ImportJob, ImportJobItem
+from .learning_service import LearningService
+
+logger = logging.getLogger("learnflow.learning_worker")
+
+
+def _suffix_for_item(item: ImportJobItem) -> str:
+    candidates = [item.title]
+    if item.source_url:
+        candidates.append(unquote(urlparse(item.source_url).path.rsplit("/", 1)[-1]))
+    for value in candidates:
+        suffix = Path(value).suffix.casefold()
+        if suffix:
+            return suffix
+    raise ValueError("unsupported_file_type")
+
+
+class LearningWorker:
+    def __init__(
+        self,
+        service: LearningService,
+        *,
+        runtime_dir: Path,
+    ):
+        self.service = service
+        self.runtime_dir = runtime_dir
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self.service.learning_store.recover_interrupted_jobs()
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._loop,
+            name="learnflow-learning-worker",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._wake.set()
+        if self._thread:
+            self._thread.join(timeout=5)
+            self._thread = None
+
+    def wake(self) -> None:
+        self._wake.set()
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            self._wake.wait(timeout=5)
+            self._wake.clear()
+            if self._stop.is_set():
+                break
+            try:
+                self.run_once()
+            except Exception:
+                logger.exception("learning_worker_tick_failed")
+
+    def run_once(self, *, job_id: str | None = None) -> list[str]:
+        processed: list[str] = []
+        for scoped in self.service.learning_store.list_runnable_jobs():
+            if job_id is not None and scoped.job.id != job_id:
+                continue
+            result = self.run_job(
+                scoped.workspace_id,
+                scoped.user_id,
+                scoped.job.id,
+            )
+            if result is not None:
+                processed.append(result.id)
+        return processed
+
+    def run_job(
+        self,
+        workspace_id: str,
+        user_id: str,
+        job_id: str,
+    ) -> ImportJob | None:
+        store = self.service.learning_store
+        job = store.get_job(workspace_id, user_id, job_id)
+        if job is None or job.status != "queued":
+            return job
+        cursor = store.update_job(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            job_id=job_id,
+            status="reading",
+            started_at=datetime.now(UTC).isoformat(),
+            error_code=None,
+            error_message=None,
+        )
+        if cursor is None:
+            return None
+        connection = store.load_connection(workspace_id, user_id)
+        if (
+            connection is None
+            or connection.status != "connected"
+            or not connection.cookies
+        ):
+            self._cleanup_job_temp(workspace_id, job_id)
+            return store.update_job(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                job_id=job_id,
+                status="session_expired",
+                finished_at=datetime.now(UTC).isoformat(),
+                error_code="session_expired",
+                error_message="请重新扫码连接学习通后重试。",
+            )
+
+        preview = store.get_preview(workspace_id, user_id, job.preview_id)
+        if preview is None:
+            self._cleanup_job_temp(workspace_id, job_id)
+            return store.update_job(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                job_id=job_id,
+                status="partial_failed",
+                finished_at=datetime.now(UTC).isoformat(),
+                error_code="preview_expired",
+                error_message="导入预览已过期，请重新生成预览。",
+            )
+        preview_courses = {course.id: course for course in preview.courses}
+        cookies = connection.cookies
+        for item in store.list_job_items(workspace_id, user_id, job_id):
+            current = store.get_job(workspace_id, user_id, job_id)
+            if current is None:
+                return None
+            if current.status == "cancelled" or current.cancel_requested:
+                return current
+            if item.status != "queued":
+                continue
+            try:
+                if item.kind == "file":
+                    self._import_file(
+                        workspace_id,
+                        user_id,
+                        cookies,
+                        job_id,
+                        item,
+                    )
+                else:
+                    course = preview_courses.get(item.external_course_id)
+                    if course is None:
+                        raise ChaoxingAdapterError("upstream_changed")
+                    content = "\n".join(
+                        [
+                            f"# {course.title} · 视频资料链接",
+                            "",
+                            "以下视频未下载，仅保留学习通原链接。",
+                            "",
+                            *[f"- [{link}]({link})" for link in course.video_links],
+                        ]
+                    )
+                    _asset, created = self.service.knowledge_store.upsert_external_note(
+                        course_id=item.target_course_id,
+                        workspace_id=workspace_id,
+                        external_source="chaoxing",
+                        external_id=f"video-links:{course.id}",
+                        title=f"{course.title} · 视频资料链接",
+                        content=content,
+                        tags=["学习通", "视频资料"],
+                    )
+                    store.update_job_item(
+                        workspace_id=workspace_id,
+                        user_id=user_id,
+                        job_id=job_id,
+                        item_id=item.id,
+                        status="completed" if created else "skipped",
+                        attempts=item.attempts + 1,
+                    )
+            except ChaoxingAdapterError as exc:
+                store.update_job_item(
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    job_id=job_id,
+                    item_id=item.id,
+                    status="failed",
+                    attempts=item.attempts + 1,
+                    error_code=exc.code,
+                    error_message=self._message_for(exc.code),
+                )
+                if exc.code == "session_expired":
+                    return self._finish_job(
+                        workspace_id,
+                        user_id,
+                        job_id,
+                        forced_status="session_expired",
+                        error_code=exc.code,
+                    )
+            except Exception as exc:
+                logger.exception(
+                    "learning_item_failed job_id=%s item_id=%s",
+                    job_id,
+                    item.id,
+                )
+                store.update_job_item(
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    job_id=job_id,
+                    item_id=item.id,
+                    status="failed",
+                    attempts=item.attempts + 1,
+                    error_code="import_failed",
+                    error_message=str(exc)[:240] or "资料导入失败",
+                )
+            self._refresh_progress(workspace_id, user_id, job_id)
+        return self._finish_job(workspace_id, user_id, job_id)
+
+    def _import_file(
+        self,
+        workspace_id: str,
+        user_id: str,
+        cookies: dict[str, str],
+        job_id: str,
+        item: ImportJobItem,
+    ) -> None:
+        store = self.service.learning_store
+        knowledge_store = self.service.knowledge_store
+        if not item.source_url:
+            raise ChaoxingAdapterError("upstream_changed")
+        suffix = _suffix_for_item(item)
+        if suffix not in SUPPORTED_EXTENSIONS:
+            store.update_job_item(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                job_id=job_id,
+                item_id=item.id,
+                status="skipped",
+                error_code="unsupported_file_type",
+            )
+            return
+        if item.size_bytes > MAX_IMPORT_FILE_BYTES:
+            raise ChaoxingAdapterError("file_too_large")
+        temporary = (
+            knowledge_store.upload_dir
+            / "tmp"
+            / workspace_id
+            / job_id
+            / f"{item.id}{suffix}"
+        )
+        final: Path | None = None
+        try:
+            checksum = self.service.adapter.download(
+                cookies,
+                item.source_url,
+                temporary,
+                expected_size=item.size_bytes,
+            )
+            size = temporary.stat().st_size
+            if size > MAX_IMPORT_FILE_BYTES:
+                raise ChaoxingAdapterError("file_too_large")
+            try:
+                mime_type = inspect_uploaded_file(temporary, suffix)
+            except ValueError as exc:
+                raise ChaoxingAdapterError(str(exc)) from exc
+            try:
+                extraction = extract_text(temporary, mime_type)
+            except Exception as exc:
+                extraction = TextExtraction(
+                    text="",
+                    status="failed",
+                    error=f"extract_failed: {exc}",
+                )
+            relative = (
+                Path(workspace_id)
+                / item.target_course_id
+                / f"{uuid4().hex}{suffix}"
+            )
+            final = knowledge_store.upload_dir / relative
+            final.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(temporary), final)
+            _asset, created = knowledge_store.upsert_external_asset(
+                course_id=item.target_course_id,
+                workspace_id=workspace_id,
+                external_source="chaoxing",
+                external_id=item.external_file_id or item.id,
+                source_url=item.source_url,
+                checksum=checksum,
+                title=Path(item.title).stem or item.title,
+                original_name=Path(item.title).name,
+                mime_type=mime_type,
+                file_relpath=str(relative),
+                extraction=extraction,
+                tags=["学习通", "课程资料"],
+                size_bytes=size,
+                kind="image" if suffix in IMAGE_FORMATS else "file",
+            )
+            store.update_job_item(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                job_id=job_id,
+                item_id=item.id,
+                status="completed" if created else "skipped",
+                attempts=item.attempts + 1,
+                checksum=checksum,
+                asset_id=_asset.id,
+            )
+        except Exception:
+            if final is not None:
+                final.unlink(missing_ok=True)
+            raise
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def _refresh_progress(
+        self,
+        workspace_id: str,
+        user_id: str,
+        job_id: str,
+    ) -> ImportJob | None:
+        store = self.service.learning_store
+        job = store.get_job(workspace_id, user_id, job_id)
+        if job is None:
+            return None
+        items = store.list_job_items(workspace_id, user_id, job_id)
+        completed = sum(item.status == "completed" for item in items)
+        skipped = sum(item.status == "skipped" for item in items)
+        failed = sum(item.status == "failed" for item in items)
+        processed = completed + skipped + failed
+        progress = int(round(processed / len(items) * 100)) if items else 0
+        return store.update_job(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            job_id=job_id,
+            progress=min(progress, 100),
+            completed_items=completed,
+            skipped_items=skipped,
+            failed_items=failed,
+        )
+
+    def _finish_job(
+        self,
+        workspace_id: str,
+        user_id: str,
+        job_id: str,
+        *,
+        forced_status: str | None = None,
+        error_code: str | None = None,
+    ) -> ImportJob | None:
+        store = self.service.learning_store
+        refreshed = self._refresh_progress(workspace_id, user_id, job_id)
+        if refreshed is None:
+            return None
+        self._cleanup_job_temp(workspace_id, job_id)
+        status = forced_status or (
+            "partial_failed" if refreshed.failed_items else "completed"
+        )
+        return store.update_job(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            job_id=job_id,
+            status=status,
+            progress=100,
+            finished_at=datetime.now(UTC).isoformat(),
+            error_code=error_code,
+            error_message=(
+                "部分资料导入失败，可重试失败项。"
+                if status == "partial_failed"
+                else self._message_for(error_code) if error_code else None
+            ),
+        )
+
+    @staticmethod
+    def _message_for(code: str | None) -> str:
+        return {
+            "session_expired": "学习通会话已过期，请重新扫码。",
+            "verification_required": "学习通要求额外验证，请重新扫码。",
+            "file_too_large": "文件超过 100 MB，无法导入。",
+            "invalid_file_content": "文件内容校验失败。",
+            "upstream_unavailable": "学习通暂时不可用，请稍后重试。",
+            "upstream_changed": "学习通页面结构发生变化，请稍后重试。",
+        }.get(code or "", "资料导入失败，请稍后重试。")
+
+    def _cleanup_job_temp(self, workspace_id: str, job_id: str) -> None:
+        path = (
+            self.service.knowledge_store.upload_dir
+            / "tmp"
+            / workspace_id
+            / job_id
+        )
+        shutil.rmtree(path, ignore_errors=True)

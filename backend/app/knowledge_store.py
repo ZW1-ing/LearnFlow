@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -89,6 +90,10 @@ class KnowledgeStore:
                     summary TEXT NOT NULL DEFAULT '',
                     tags_json TEXT NOT NULL,
                     error TEXT,
+                    external_source TEXT,
+                    external_id TEXT,
+                    source_url TEXT,
+                    checksum TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
@@ -123,6 +128,17 @@ class KnowledgeStore:
                 "knowledge_assets",
                 "size_bytes",
                 "INTEGER NOT NULL DEFAULT 0",
+            )
+            self._ensure_column("knowledge_assets", "external_source", "TEXT")
+            self._ensure_column("knowledge_assets", "external_id", "TEXT")
+            self._ensure_column("knowledge_assets", "source_url", "TEXT")
+            self._ensure_column("knowledge_assets", "checksum", "TEXT")
+            self.connection.execute(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_assets_external
+                ON knowledge_assets(workspace_id, external_source, external_id)
+                WHERE external_source IS NOT NULL AND external_id IS NOT NULL
+                """
             )
             count = self.connection.execute(
                 "SELECT COUNT(*) FROM courses WHERE workspace_id = ?",
@@ -406,6 +422,10 @@ class KnowledgeStore:
         extraction: TextExtraction,
         tags: list[str],
         size_bytes: int = 0,
+        external_source: str | None = None,
+        external_id: str | None = None,
+        source_url: str | None = None,
+        checksum: str | None = None,
     ) -> KnowledgeAsset:
         course = self.get_course(course_id, workspace_id)
         if course is None:
@@ -429,28 +449,12 @@ class KnowledgeStore:
             > self.max_workspace_bytes
         ):
             raise ValueError("workspace_quota_exceeded")
-        chunks = build_knowledge(
-            extraction.text,
-            normalized_title,
-            normalized_tags,
+        chunks = self._chunks_for_asset(
+            title=normalized_title,
+            tags=normalized_tags,
+            extraction=extraction,
+            kind=kind,
         )
-        if not chunks:
-            placeholder = (
-                f"图片资料：{normalized_title}"
-                if kind == "image"
-                else f"资料：{normalized_title}"
-            )
-            chunks = [
-                KnowledgeChunkDraft(
-                    title=normalized_title[:80],
-                    excerpt=placeholder,
-                    search_text=(
-                        f"{normalized_title}\n{placeholder}\n"
-                        f"{' '.join(normalized_tags)}"
-                    ),
-                    tags=normalized_tags,
-                )
-            ]
 
         asset_id = uuid4().hex
         now = utc_now()
@@ -461,8 +465,9 @@ class KnowledgeStore:
                 INSERT INTO knowledge_assets
                     (id, workspace_id, course_id, kind, title, original_name,
                      mime_type, file_relpath, status, content, summary, tags_json,
-                     size_bytes, error, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     size_bytes, error, external_source, external_id, source_url,
+                     checksum, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     asset_id,
@@ -479,29 +484,20 @@ class KnowledgeStore:
                     json.dumps(normalized_tags, ensure_ascii=False),
                     max(size_bytes, 0),
                     extraction.error,
+                    external_source,
+                    external_id,
+                    source_url,
+                    checksum,
                     now,
                     now,
                 ),
             )
-            for chunk in chunks:
-                self.connection.execute(
-                    """
-                    INSERT INTO knowledge_chunks
-                        (id, asset_id, course_id, title, excerpt, search_text,
-                         tags_json, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        uuid4().hex,
-                        asset_id,
-                        course_id,
-                        chunk.title,
-                        chunk.excerpt,
-                        chunk.search_text,
-                        json.dumps(chunk.tags, ensure_ascii=False),
-                        now,
-                    ),
-                )
+            self._insert_chunks(
+                asset_id=asset_id,
+                course_id=course_id,
+                chunks=chunks,
+                created_at=now,
+            )
             self.connection.execute(
                 """
                 UPDATE courses SET updated_at = ?
@@ -513,6 +509,203 @@ class KnowledgeStore:
         if asset is None:
             raise RuntimeError("asset_insert_failed")
         return KnowledgeAsset.model_validate(asset.model_dump(exclude={"chunks"}))
+
+    def upsert_external_asset(
+        self,
+        *,
+        course_id: str,
+        workspace_id: str,
+        external_source: str,
+        external_id: str,
+        source_url: str | None,
+        checksum: str | None,
+        title: str,
+        original_name: str | None,
+        mime_type: str | None,
+        file_relpath: str | None,
+        extraction: TextExtraction,
+        tags: list[str],
+        size_bytes: int,
+        kind: str = "file",
+    ) -> tuple[KnowledgeAsset, bool]:
+        course = self.get_course(course_id, workspace_id)
+        if course is None:
+            raise KeyError("course_not_found")
+        with self._lock:
+            existing = self.connection.execute(
+                """
+                SELECT id, file_relpath, checksum, size_bytes
+                FROM knowledge_assets
+                WHERE workspace_id = ?
+                  AND external_source = ?
+                  AND external_id = ?
+                """,
+                (workspace_id, external_source, external_id),
+            ).fetchone()
+            usage = self.connection.execute(
+                """
+                SELECT COUNT(*) AS asset_count,
+                       COALESCE(SUM(size_bytes), 0) AS total_bytes
+                FROM knowledge_assets
+                WHERE workspace_id = ?
+                """,
+                (workspace_id,),
+            ).fetchone()
+        if existing is not None and existing["checksum"] == checksum:
+            if file_relpath and file_relpath != existing["file_relpath"]:
+                self._unlink_relpath(file_relpath)
+            current = self.get_asset(existing["id"], workspace_id)
+            if current is None:
+                raise RuntimeError("asset_lookup_failed")
+            return (
+                KnowledgeAsset.model_validate(current.model_dump(exclude={"chunks"})),
+                False,
+            )
+
+        existing_count = 1 if existing is not None else 0
+        existing_bytes = existing["size_bytes"] if existing is not None else 0
+        if (
+            usage["asset_count"] - existing_count >= self.max_workspace_assets
+            or usage["total_bytes"] - existing_bytes + max(size_bytes, 0)
+            > self.max_workspace_bytes
+        ):
+            raise ValueError("workspace_quota_exceeded")
+
+        normalized_title = title.strip() or original_name or "未命名资料"
+        normalized_tags = normalize_tags(tags)
+        chunks = self._chunks_for_asset(
+            title=normalized_title,
+            tags=normalized_tags,
+            extraction=extraction,
+            kind=kind,
+        )
+        summary = excerpt(extraction.text) if extraction.text else chunks[0].excerpt
+        now = utc_now()
+        old_relpath: str | None = None
+        created = existing is None
+        if existing is None:
+            asset_id = uuid4().hex
+        else:
+            asset_id = existing["id"]
+            old_relpath = existing["file_relpath"]
+        with self._lock, self.connection:
+            if existing is None:
+                self.connection.execute(
+                    """
+                    INSERT INTO knowledge_assets
+                        (id, workspace_id, course_id, kind, title, original_name,
+                         mime_type, file_relpath, status, content, summary,
+                         tags_json, size_bytes, error, external_source,
+                         external_id, source_url, checksum, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        asset_id,
+                        workspace_id,
+                        course_id,
+                        kind,
+                        normalized_title,
+                        original_name,
+                        mime_type,
+                        file_relpath,
+                        extraction.status,
+                        extraction.text,
+                        summary,
+                        json.dumps(normalized_tags, ensure_ascii=False),
+                        max(size_bytes, 0),
+                        extraction.error,
+                        external_source,
+                        external_id,
+                        source_url,
+                        checksum,
+                        now,
+                        now,
+                    ),
+                )
+            else:
+                self.connection.execute(
+                    """
+                    UPDATE knowledge_assets
+                    SET course_id = ?, kind = ?, title = ?, original_name = ?,
+                        mime_type = ?, file_relpath = ?, status = ?, content = ?,
+                        summary = ?, tags_json = ?, size_bytes = ?, error = ?,
+                        source_url = ?, checksum = ?, updated_at = ?
+                    WHERE id = ? AND workspace_id = ?
+                    """,
+                    (
+                        course_id,
+                        kind,
+                        normalized_title,
+                        original_name,
+                        mime_type,
+                        file_relpath,
+                        extraction.status,
+                        extraction.text,
+                        summary,
+                        json.dumps(normalized_tags, ensure_ascii=False),
+                        max(size_bytes, 0),
+                        extraction.error,
+                        source_url,
+                        checksum,
+                        now,
+                        asset_id,
+                        workspace_id,
+                    ),
+                )
+                self.connection.execute(
+                    "DELETE FROM knowledge_chunks WHERE asset_id = ?",
+                    (asset_id,),
+                )
+            self._insert_chunks(
+                asset_id=asset_id,
+                course_id=course_id,
+                chunks=chunks,
+                created_at=now,
+            )
+            self.connection.execute(
+                """
+                UPDATE courses SET updated_at = ?
+                WHERE id = ? AND workspace_id = ?
+                """,
+                (now, course_id, workspace_id),
+            )
+        if old_relpath and old_relpath != file_relpath:
+            self._unlink_relpath(old_relpath)
+        asset = self.get_asset(asset_id, workspace_id)
+        if asset is None:
+            raise RuntimeError("asset_upsert_failed")
+        return (
+            KnowledgeAsset.model_validate(asset.model_dump(exclude={"chunks"})),
+            created,
+        )
+
+    def upsert_external_note(
+        self,
+        *,
+        course_id: str,
+        workspace_id: str,
+        external_source: str,
+        external_id: str,
+        title: str,
+        content: str,
+        tags: list[str],
+    ) -> tuple[KnowledgeAsset, bool]:
+        return self.upsert_external_asset(
+            course_id=course_id,
+            workspace_id=workspace_id,
+            external_source=external_source,
+            external_id=external_id,
+            source_url=None,
+            checksum=hashlib.sha256(content.encode("utf-8")).hexdigest(),
+            title=title,
+            original_name=None,
+            mime_type=None,
+            file_relpath=None,
+            extraction=TextExtraction(text=content, status="ready"),
+            tags=tags,
+            size_bytes=len(content.encode("utf-8")),
+            kind="note",
+        )
 
     def list_assets(
         self,
@@ -709,6 +902,55 @@ class KnowledgeStore:
             courses=courses,
             top_tags=[display_tags[key] for key, _count in tag_counts.most_common(10)],
         )
+
+    @staticmethod
+    def _chunks_for_asset(
+        *,
+        title: str,
+        tags: list[str],
+        extraction: TextExtraction,
+        kind: str,
+    ) -> list[KnowledgeChunkDraft]:
+        chunks = build_knowledge(extraction.text, title, tags)
+        if chunks:
+            return chunks
+        placeholder = f"图片资料：{title}" if kind == "image" else f"资料：{title}"
+        return [
+            KnowledgeChunkDraft(
+                title=title[:80],
+                excerpt=placeholder,
+                search_text=f"{title}\n{placeholder}\n{' '.join(tags)}",
+                tags=tags,
+            )
+        ]
+
+    def _insert_chunks(
+        self,
+        *,
+        asset_id: str,
+        course_id: str,
+        chunks: list[KnowledgeChunkDraft],
+        created_at: str,
+    ) -> None:
+        for chunk in chunks:
+            self.connection.execute(
+                """
+                INSERT INTO knowledge_chunks
+                    (id, asset_id, course_id, title, excerpt, search_text,
+                     tags_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    uuid4().hex,
+                    asset_id,
+                    course_id,
+                    chunk.title,
+                    chunk.excerpt,
+                    chunk.search_text,
+                    json.dumps(chunk.tags, ensure_ascii=False),
+                    created_at,
+                ),
+            )
 
     def _safe_path(self, relpath: str) -> Path:
         root = self.upload_dir.resolve()

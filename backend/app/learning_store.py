@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import RLock
@@ -21,6 +22,13 @@ from .learning_domain import (
     PreviewFile,
     StoredConnection,
 )
+
+
+@dataclass(frozen=True)
+class ScopedImportJob:
+    workspace_id: str
+    user_id: str
+    job: ImportJob
 
 
 def _parse_expiry(value: str) -> datetime:
@@ -584,6 +592,37 @@ class LearningStore:
                 (workspace_id, user_id, max(1, min(limit, 100))),
             ).fetchall()
         return [self._job_from_row(row) for row in rows]
+
+    def list_runnable_jobs(self, *, limit: int = 10) -> list[ScopedImportJob]:
+        with self._lock:
+            rows = self.connection.execute(
+                """
+                SELECT * FROM learning_import_jobs
+                WHERE status = 'queued'
+                ORDER BY created_at
+                LIMIT ?
+                """,
+                (max(1, min(limit, 100)),),
+            ).fetchall()
+        return [
+            ScopedImportJob(
+                workspace_id=row["workspace_id"],
+                user_id=row["user_id"],
+                job=self._job_from_row(row),
+            )
+            for row in rows
+        ]
+
+    def recover_interrupted_jobs(self) -> int:
+        with self._lock, self.connection:
+            result = self.connection.execute(
+                """
+                UPDATE learning_import_jobs
+                SET status = 'queued', started_at = NULL
+                WHERE status IN ('reading', 'downloading', 'parsing')
+                """
+            )
+        return result.rowcount
 
     def update_job(
         self,

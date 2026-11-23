@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from app.ingestion import TextExtraction
 from app.knowledge_domain import CourseCreate, NoteCreate
 from app.knowledge_store import KnowledgeStore
 
@@ -116,3 +117,94 @@ def test_workspace_storage_quota_is_enforced(tmp_path):
         assert str(exc) == "workspace_quota_exceeded"
     else:
         raise AssertionError("quota must be enforced")
+
+
+def test_external_asset_skips_unchanged_and_updates_changed(tmp_path):
+    store = _store(tmp_path)
+    course = store.create_course(CourseCreate(title="学习通课程"))
+    first_path = tmp_path / "uploads" / "w1" / "first.md"
+    first_path.parent.mkdir(parents=True)
+    first_path.write_text("第一版", encoding="utf-8")
+
+    first, created = store.upsert_external_asset(
+        course_id=course.id,
+        workspace_id="default",
+        external_source="chaoxing",
+        external_id="remote-file-1",
+        source_url="https://mooc1.chaoxing.com/file/1",
+        checksum="aaa",
+        title="讲义",
+        original_name="讲义.md",
+        mime_type="text/markdown",
+        file_relpath="w1/first.md",
+        extraction=TextExtraction(text="第一版", status="ready"),
+        tags=["学习通"],
+        size_bytes=10,
+    )
+    same, created_again = store.upsert_external_asset(
+        course_id=course.id,
+        workspace_id="default",
+        external_source="chaoxing",
+        external_id="remote-file-1",
+        source_url="https://mooc1.chaoxing.com/file/1",
+        checksum="aaa",
+        title="讲义",
+        original_name="讲义.md",
+        mime_type="text/markdown",
+        file_relpath="w1/first.md",
+        extraction=TextExtraction(text="第一版", status="ready"),
+        tags=["学习通"],
+        size_bytes=10,
+    )
+    second_path = tmp_path / "uploads" / "w1" / "second.md"
+    second_path.write_text("第二版", encoding="utf-8")
+    changed, created_changed = store.upsert_external_asset(
+        course_id=course.id,
+        workspace_id="default",
+        external_source="chaoxing",
+        external_id="remote-file-1",
+        source_url="https://mooc1.chaoxing.com/file/1",
+        checksum="bbb",
+        title="讲义新版",
+        original_name="讲义.md",
+        mime_type="text/markdown",
+        file_relpath="w1/second.md",
+        extraction=TextExtraction(text="第二版", status="ready"),
+        tags=["学习通", "更新"],
+        size_bytes=10,
+    )
+
+    assert created is True
+    assert created_again is False
+    assert same.id == first.id
+    assert created_changed is False
+    assert changed.id == first.id
+    assert changed.title == "讲义新版"
+    assert store.search("第二版").items[0].asset_id == first.id
+    assert not first_path.exists()
+
+
+def test_external_asset_is_scoped_by_workspace(tmp_path):
+    store = _store(tmp_path)
+    course = store.create_course(CourseCreate(title="私有课程"), "w1")
+
+    try:
+        store.upsert_external_asset(
+            course_id=course.id,
+            workspace_id="w2",
+            external_source="chaoxing",
+            external_id="remote-file-1",
+            source_url="https://mooc1.chaoxing.com/file/1",
+            checksum="aaa",
+            title="讲义",
+            original_name="讲义.md",
+            mime_type="text/markdown",
+            file_relpath=None,
+            extraction=TextExtraction(text="正文", status="ready"),
+            tags=[],
+            size_bytes=2,
+        )
+    except KeyError as exc:
+        assert str(exc) == "'course_not_found'"
+    else:
+        raise AssertionError("foreign course must be rejected")
