@@ -397,6 +397,7 @@ class ChaoxingAdapter:
         return state.qr_png
 
     def login_status(self, login_id: str) -> FinishLogin:
+        self.sweep_expired()
         state = self._require_login(login_id)
         with self._lock:
             expired = (
@@ -409,7 +410,6 @@ class ChaoxingAdapter:
             if self.client is None:
                 state.client.close()
             return FinishLogin(status="expired", message="login_expired")
-        self.sweep_expired()
         if state.status in {"cancelled", "expired", "verification_required"}:
             return FinishLogin(
                 status=state.status,

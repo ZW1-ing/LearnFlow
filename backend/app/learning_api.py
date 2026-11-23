@@ -28,6 +28,7 @@ ERROR_STATUS = {
     "login_expired": 410,
     "login_cancelled": 409,
     "login_not_connected": 409,
+    "login_in_progress": 409,
     "session_expired": 409,
     "verification_required": 409,
     "source_permission_denied": 403,
