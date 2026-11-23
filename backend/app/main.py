@@ -2,6 +2,8 @@ import logging
 import os
 import shutil
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -12,16 +14,25 @@ from fastapi.responses import JSONResponse
 from .api import build_router
 from .auth import AuthManager
 from .auth_api import build_auth_router
+from .chaoxing_adapter import ChaoxingAdapter, decode_connector_key
 from .config import load_settings
 from .knowledge import KnowledgeBase
 from .knowledge_api import build_knowledge_router
 from .knowledge_store import KnowledgeStore
+from .learning_api import build_learning_router
+from .learning_service import LearningService
+from .learning_store import LearningStore
+from .learning_worker import LearningWorker
 from .repository import Repository
 
 logger = logging.getLogger("learnflow.http")
 
 
-def create_app(data_dir: Path | None = None) -> FastAPI:
+def create_app(
+    data_dir: Path | None = None,
+    *,
+    learning_adapter: object | None = None,
+) -> FastAPI:
     backend_root = Path(__file__).resolve().parents[1]
     settings = load_settings()
     runtime_dir = data_dir or (
@@ -39,8 +50,40 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         seed_dir=backend_root / "data" / "knowledge" / "ai_intro",
     )
     knowledge_store.initialize()
+    connector_key = decode_connector_key(settings.connector_key)
+    connector_enabled = bool(
+        settings.chaoxing_enabled and connector_key is not None
+    )
+    learning_store = LearningStore(
+        runtime_dir / "learnflow.sqlite3",
+        connector_key,
+    )
+    learning_store.initialize()
+    adapter = learning_adapter or ChaoxingAdapter(enabled=connector_enabled)
+    learning_service = LearningService(
+        learning_store,
+        adapter,
+        knowledge_store,
+    )
+    learning_worker = LearningWorker(
+        learning_service,
+        runtime_dir=runtime_dir,
+    )
 
-    app = FastAPI(title="LearnFlow API", version="0.2.0")
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        if connector_enabled:
+            learning_worker.start()
+        try:
+            yield
+        finally:
+            learning_worker.stop()
+
+    app = FastAPI(
+        title="LearnFlow API",
+        version="0.3.0",
+        lifespan=lifespan,
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
@@ -51,6 +94,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     app.state.repository = repository
     app.state.knowledge_store = knowledge_store
     app.state.auth_manager = auth_manager
+    app.state.learning_store = learning_store
+    app.state.learning_service = learning_service
+    app.state.learning_worker = learning_worker
+    app.state.learning_connector_enabled = connector_enabled
 
     @app.middleware("http")
     async def request_context(request: Request, call_next):
@@ -85,6 +132,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     )
     app.include_router(build_knowledge_router(knowledge_store, auth_manager))
     app.include_router(
+        build_learning_router(
+            learning_service,
+            learning_worker,
+            auth_manager,
+            enabled=connector_enabled,
+        )
+    )
+    app.include_router(
         build_router(
             repository=repository,
             knowledge_base=KnowledgeBase(
@@ -115,6 +170,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             repository.connection.execute("SELECT 1").fetchone()
             knowledge_store.connection.execute("SELECT 1").fetchone()
             auth_manager.connection.execute("SELECT 1").fetchone()
+            learning_store.connection.execute("SELECT 1").fetchone()
         except Exception:
             checks["database"] = "error"
         uploads_dir = runtime_dir / "uploads"

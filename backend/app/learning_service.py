@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from threading import RLock
 from uuid import uuid4
 
 from .chaoxing_adapter import ChaoxingAdapter, ChaoxingAdapterError
@@ -33,6 +34,8 @@ class LearningService:
         self.learning_store = learning_store
         self.adapter = adapter
         self.knowledge_store = knowledge_store
+        self._login_lock = RLock()
+        self._login_owners: dict[str, tuple[str, str]] = {}
 
     def status(self, workspace_id: str, user_id: str) -> LearningStatus:
         loaded = self.learning_store.load_connection(workspace_id, user_id)
@@ -48,13 +51,28 @@ class LearningService:
             connection=connection,
         )
 
-    def begin_login(self) -> QrLoginTicket:
-        return self.adapter.start_login()
+    def begin_login(self, workspace_id: str, user_id: str) -> QrLoginTicket:
+        ticket = self.adapter.start_login()
+        with self._login_lock:
+            self._login_owners[ticket.id] = (workspace_id, user_id)
+        return ticket
 
-    def qr_image(self, login_id: str) -> bytes:
+    def qr_image(
+        self,
+        login_id: str,
+        workspace_id: str,
+        user_id: str,
+    ) -> bytes:
+        self._authorize_login(login_id, workspace_id, user_id)
         return self.adapter.qr_image(login_id)
 
-    def refresh_login(self, login_id: str) -> QrLoginTicket:
+    def refresh_login(
+        self,
+        login_id: str,
+        workspace_id: str,
+        user_id: str,
+    ) -> QrLoginTicket:
+        self._authorize_login(login_id, workspace_id, user_id)
         return self.adapter.refresh_login(login_id)
 
     def finish_login(
@@ -63,10 +81,12 @@ class LearningService:
         workspace_id: str,
         user_id: str,
     ) -> FinishLogin:
+        self._authorize_login(login_id, workspace_id, user_id)
         result = self.adapter.login_status(login_id)
         if result.status != "connected":
             if result.status in {"cancelled", "expired", "verification_required"}:
                 self.adapter.cancel_login(login_id)
+                self._forget_login(login_id)
             return result
         cookies = self.adapter.take_cookies(login_id)
         self.learning_store.save_connection(
@@ -76,10 +96,18 @@ class LearningService:
             cookies=cookies,
             expires_at=(datetime.now(UTC) + CONNECTION_TTL).isoformat(),
         )
+        self._forget_login(login_id)
         return result
 
-    def cancel_login(self, login_id: str) -> None:
+    def cancel_login(
+        self,
+        login_id: str,
+        workspace_id: str,
+        user_id: str,
+    ) -> None:
+        self._authorize_login(login_id, workspace_id, user_id)
         self.adapter.cancel_login(login_id)
+        self._forget_login(login_id)
 
     def create_preview(
         self,
@@ -305,3 +333,18 @@ class LearningService:
 
     def disconnect(self, workspace_id: str, user_id: str) -> None:
         self.learning_store.revoke_connection(workspace_id, user_id)
+
+    def _authorize_login(
+        self,
+        login_id: str,
+        workspace_id: str,
+        user_id: str,
+    ) -> None:
+        with self._login_lock:
+            owner = self._login_owners.get(login_id)
+        if owner != (workspace_id, user_id):
+            raise ValueError("login_not_found")
+
+    def _forget_login(self, login_id: str) -> None:
+        with self._login_lock:
+            self._login_owners.pop(login_id, None)
