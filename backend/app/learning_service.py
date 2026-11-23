@@ -36,6 +36,7 @@ class LearningService:
         self.knowledge_store = knowledge_store
         self._login_lock = RLock()
         self._login_owners: dict[str, tuple[str, str, str]] = {}
+        self._login_starting: set[tuple[str, str]] = set()
 
     def status(self, workspace_id: str, user_id: str) -> LearningStatus:
         loaded = self.learning_store.load_connection(workspace_id, user_id)
@@ -53,22 +54,31 @@ class LearningService:
 
     def begin_login(self, workspace_id: str, user_id: str) -> QrLoginTicket:
         self._sweep_login_owners()
+        owner_key = (workspace_id, user_id)
         with self._login_lock:
-            previous_ids = [
-                login_id
-                for login_id, owner in self._login_owners.items()
-                if owner[:2] == (workspace_id, user_id)
-            ]
-        for login_id in previous_ids:
-            self.adapter.cancel_login(login_id)
-            self._forget_login(login_id)
-        ticket = self.adapter.start_login()
+            if owner_key in self._login_starting:
+                raise ValueError("login_in_progress")
+            self._login_starting.add(owner_key)
+            previous_ids = []
+            for login_id, owner in list(self._login_owners.items()):
+                if owner[:2] == owner_key:
+                    previous_ids.append(login_id)
+                    self._login_owners.pop(login_id, None)
+        try:
+            for login_id in previous_ids:
+                self.adapter.cancel_login(login_id)
+            ticket = self.adapter.start_login()
+        except Exception:
+            with self._login_lock:
+                self._login_starting.discard(owner_key)
+            raise
         with self._login_lock:
             self._login_owners[ticket.id] = (
                 workspace_id,
                 user_id,
                 ticket.expires_at,
             )
+            self._login_starting.discard(owner_key)
         return ticket
 
     def qr_image(
@@ -122,6 +132,14 @@ class LearningService:
         self._authorize_login(login_id, workspace_id, user_id)
         self.adapter.cancel_login(login_id)
         self._forget_login(login_id)
+
+    def sweep_expired_logins(self) -> int:
+        removed = 0
+        sweep = getattr(self.adapter, "sweep_expired", None)
+        if sweep:
+            removed = sweep()
+        self._sweep_login_owners()
+        return removed
 
     def create_preview(
         self,
@@ -219,66 +237,76 @@ class LearningService:
             merge_targets[course_id] = target.id
 
         target_by_course: dict[str, str] = dict(merge_targets)
-        for course_id, mapping in mapping_by_course.items():
-            if (
-                mapping.mode == "skip"
-                or mapping.mode == "merge"
-                or selected_counts[course_id] == 0
-            ):
-                continue
-            course = courses[course_id]
-            created = self.knowledge_store.create_course(
-                CourseCreate(
-                    title=(mapping.folder_title or course.title).strip()[:80],
-                    description="从学习通导入的课程资料，视频仅保留链接。",
-                    color="#e25d3f",
-                ),
-                workspace_id,
-            )
-            target_by_course[course_id] = created.id
-
-        items: list[ImportJobItem] = []
-        for course_id, target_course_id in target_by_course.items():
-            course = courses[course_id]
-            for file in course.documents:
-                if not file.supported:
+        created_course_ids: list[str] = []
+        try:
+            for course_id, mapping in mapping_by_course.items():
+                if (
+                    mapping.mode == "skip"
+                    or mapping.mode == "merge"
+                    or selected_counts[course_id] == 0
+                ):
                     continue
-                items.append(
-                    ImportJobItem(
-                        id=uuid4().hex,
-                        job_id="",
-                        kind="zip_file" if file.archive_member else "file",
-                        title=file.name,
-                        external_course_id=course.id,
-                        external_file_id=file.id,
-                        target_course_id=target_course_id,
-                        source_url=file.remote_url,
-                        archive_member=file.archive_member,
-                        size_bytes=file.size_bytes,
-                    )
+                course = courses[course_id]
+                created = self.knowledge_store.create_course(
+                    CourseCreate(
+                        title=(mapping.folder_title or course.title).strip()[:80],
+                        description="从学习通导入的课程资料，视频仅保留链接。",
+                        color="#e25d3f",
+                    ),
+                    workspace_id,
                 )
-            if course.video_links:
-                items.append(
-                    ImportJobItem(
-                        id=uuid4().hex,
-                        job_id="",
-                        kind="video_links",
-                        title=f"{course.title} · 视频资料链接",
-                        external_course_id=course.id,
-                        external_file_id=None,
-                        target_course_id=target_course_id,
-                        size_bytes=0,
+                created_course_ids.append(created.id)
+                target_by_course[course_id] = created.id
+
+            items: list[ImportJobItem] = []
+            for course_id, target_course_id in target_by_course.items():
+                course = courses[course_id]
+                for file in course.documents:
+                    if not file.supported:
+                        continue
+                    items.append(
+                        ImportJobItem(
+                            id=uuid4().hex,
+                            job_id="",
+                            kind="zip_file" if file.archive_member else "file",
+                            title=file.name,
+                            external_course_id=course.id,
+                            external_file_id=file.id,
+                            target_course_id=target_course_id,
+                            source_url=file.remote_url,
+                            archive_member=file.archive_member,
+                            size_bytes=file.size_bytes,
+                        )
                     )
-                )
-        if not items:
-            raise ValueError("nothing_to_import")
-        return self.learning_store.create_job(
-            workspace_id=workspace_id,
-            user_id=user_id,
-            preview_id=preview.id,
-            total_items=len(items),
-            items=items,
-        )
+                if course.video_links:
+                    items.append(
+                        ImportJobItem(
+                            id=uuid4().hex,
+                            job_id="",
+                            kind="video_links",
+                            title=f"{course.title} · 视频资料链接",
+                            external_course_id=course.id,
+                            external_file_id=None,
+                            target_course_id=target_course_id,
+                            size_bytes=0,
+                        )
+                    )
+            if not items:
+                raise ValueError("nothing_to_import")
+            return self.learning_store.create_job(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                preview_id=preview.id,
+                total_items=len(items),
+                items=items,
+            )
+        except Exception:
+            for course_id in created_course_ids:
+                try:
+                    self.knowledge_store.delete_course(course_id, workspace_id)
+                except KeyError:
+                    pass
+            raise
 
     def is_zip_preview(
         self,

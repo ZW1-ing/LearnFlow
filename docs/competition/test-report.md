@@ -7,7 +7,7 @@
 
 | 检查 | 命令 | 结果 |
 |---|---|---|
-| 后端测试 | `cd backend && uv run pytest -v` | 110 passed |
+| 后端测试 | `cd backend && uv run pytest -v` | 113 passed |
 | 前端组件测试 | `cd frontend && npm test -- --run` | 59 passed |
 | TypeScript + 生产构建 | `cd frontend && npm run build` | 通过 |
 | npm 依赖审计 | `cd frontend && npm audit` | 0 vulnerabilities |

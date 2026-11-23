@@ -101,9 +101,7 @@ class LearningWorker:
             if self._stop.is_set():
                 break
             try:
-                sweep = getattr(self.service.adapter, "sweep_expired", None)
-                if sweep:
-                    sweep()
+                self.service.sweep_expired_logins()
                 self.cleanup_expired_archives()
                 self.run_once()
             except Exception:

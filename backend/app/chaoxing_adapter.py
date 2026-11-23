@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
+from threading import RLock
 from typing import Any
 from urllib.parse import unquote, urljoin, urlparse
 from uuid import uuid4
@@ -286,6 +287,7 @@ class ChaoxingAdapter:
         self.folder_url_template = folder_url_template
         self.allowed_hosts = allowed_hosts
         self._logins: dict[str, _LoginState] = {}
+        self._lock = RLock()
 
     def _new_client(self) -> httpx.Client:
         if self.client is not None:
@@ -308,7 +310,8 @@ class ChaoxingAdapter:
         self.sweep_expired()
         login_id = uuid4().hex
         state = self._create_login_state(login_id=login_id, revision=0)
-        self._logins[login_id] = state
+        with self._lock:
+            self._logins[login_id] = state
         return QrLoginTicket(
             id=state.id,
             qr_png=state.qr_png,
@@ -318,12 +321,26 @@ class ChaoxingAdapter:
 
     def refresh_login(self, login_id: str) -> QrLoginTicket:
         self.sweep_expired()
-        previous = self._logins.get(login_id)
+        with self._lock:
+            previous = self._logins.get(login_id)
+        if previous is None:
+            raise ChaoxingAdapterError("login_not_found")
         revision = previous.revision + 1 if previous else 0
-        if previous and self.client is None:
-            previous.client.close()
         state = self._create_login_state(login_id=login_id, revision=revision)
-        self._logins[login_id] = state
+        with self._lock:
+            current = self._logins.get(login_id)
+            if current is None:
+                stale = state
+                state = None
+            else:
+                self._logins[login_id] = state
+                stale = current
+        if state is None:
+            if self.client is None:
+                stale.client.close()
+            raise ChaoxingAdapterError("login_not_found")
+        if stale and stale is not state and self.client is None:
+            stale.client.close()
         return QrLoginTicket(
             id=state.id,
             qr_png=state.qr_png,
@@ -364,9 +381,16 @@ class ChaoxingAdapter:
             raise
 
     def qr_image(self, login_id: str) -> bytes:
-        state = self._logins.get(login_id)
-        if state and datetime.now(UTC) >= state.expires_at:
-            self._drop_login(login_id)
+        with self._lock:
+            state = self._logins.get(login_id)
+            expired = bool(
+                state and datetime.now(UTC) >= state.expires_at
+            )
+            if expired:
+                state = self._logins.pop(login_id)
+        if state and expired:
+            if self.client is None:
+                state.client.close()
             raise ChaoxingAdapterError("login_expired")
         self.sweep_expired()
         state = self._require_login(login_id)
@@ -374,8 +398,16 @@ class ChaoxingAdapter:
 
     def login_status(self, login_id: str) -> FinishLogin:
         state = self._require_login(login_id)
-        if datetime.now(UTC) >= state.expires_at and state.status != "connected":
-            self._drop_login(login_id)
+        with self._lock:
+            expired = (
+                datetime.now(UTC) >= state.expires_at
+                and state.status != "connected"
+            )
+            if expired:
+                self._logins.pop(login_id, None)
+        if expired:
+            if self.client is None:
+                state.client.close()
             return FinishLogin(status="expired", message="login_expired")
         self.sweep_expired()
         if state.status in {"cancelled", "expired", "verification_required"}:
@@ -407,43 +439,75 @@ class ChaoxingAdapter:
             state.message = "upstream_unavailable"
             return FinishLogin(status=state.status, message=state.message)
         if bool(payload.get("status")):
-            state.status = "connected"
-            state.remote_nickname = str(payload.get("nickname") or "").strip() or None
-            state.cookies = {
-                cookie.name: cookie.value
-                for cookie in state.client.cookies.jar
-            }
+            with self._lock:
+                if self._logins.get(login_id) is not state:
+                    raise ChaoxingAdapterError("login_not_found")
+                state.status = "connected"
+                state.remote_nickname = (
+                    str(payload.get("nickname") or "").strip() or None
+                )
+                state.cookies = {
+                    cookie.name: cookie.value
+                    for cookie in state.client.cookies.jar
+                }
             return FinishLogin(status="connected", remote_nickname=state.remote_nickname)
         if payload.get("containTwoFactorLogin") or payload.get("doubleFactorLogin"):
-            state.status = "verification_required"
-            state.message = "verification_required"
+            with self._lock:
+                if self._logins.get(login_id) is not state:
+                    raise ChaoxingAdapterError("login_not_found")
+                state.status = "verification_required"
+                state.message = "verification_required"
             return FinishLogin(status="verification_required", message=state.message)
         response_type = payload.get("type")
         if response_type == 4:
-            state.status = "confirming"
-            state.remote_nickname = str(payload.get("nickname") or "").strip() or None
+            with self._lock:
+                if self._logins.get(login_id) is not state:
+                    raise ChaoxingAdapterError("login_not_found")
+                state.status = "confirming"
+                state.remote_nickname = (
+                    str(payload.get("nickname") or "").strip() or None
+                )
             return FinishLogin(status="confirming", remote_nickname=state.remote_nickname)
         if response_type == 6:
-            state.status = "cancelled"
-            state.message = "login_cancelled"
+            with self._lock:
+                if self._logins.get(login_id) is not state:
+                    raise ChaoxingAdapterError("login_not_found")
+                state.status = "cancelled"
+                state.message = "login_cancelled"
             return FinishLogin(status="cancelled", message=state.message)
         if response_type == 2:
-            state.status = "expired"
-            state.message = "login_expired"
+            with self._lock:
+                if self._logins.get(login_id) is not state:
+                    raise ChaoxingAdapterError("login_not_found")
+                state.status = "expired"
+                state.message = "login_expired"
             return FinishLogin(status="expired", message=state.message)
         if response_type == 7:
-            state.status = "verification_required"
-            state.message = str(payload.get("mes") or "verification_required")
+            with self._lock:
+                if self._logins.get(login_id) is not state:
+                    raise ChaoxingAdapterError("login_not_found")
+                state.status = "verification_required"
+                state.message = str(
+                    payload.get("mes") or "verification_required"
+                )
             return FinishLogin(status="verification_required", message=state.message)
-        state.status = "pending"
+        with self._lock:
+            if self._logins.get(login_id) is not state:
+                raise ChaoxingAdapterError("login_not_found")
+            state.status = "pending"
         return FinishLogin(status="pending")
 
     def take_cookies(self, login_id: str) -> dict[str, str]:
-        state = self._require_login(login_id)
-        if state.status != "connected" or not state.cookies:
-            raise ChaoxingAdapterError("login_not_connected")
-        cookies = dict(state.cookies)
-        self._drop_login(login_id)
+        with self._lock:
+            state = self._logins.get(login_id)
+            if state is None:
+                raise ChaoxingAdapterError("login_not_found")
+            if state.status != "connected" or not state.cookies:
+                raise ChaoxingAdapterError("login_not_connected")
+            cookies = dict(state.cookies)
+            self._logins.pop(login_id, None)
+        if self.client is None:
+            state.client.close()
         return cookies
 
     def cancel_login(self, login_id: str) -> None:
@@ -451,23 +515,31 @@ class ChaoxingAdapter:
 
     def sweep_expired(self) -> int:
         now = datetime.now(UTC)
-        expired = [
-            login_id
-            for login_id, state in self._logins.items()
-            if now >= state.expires_at and state.status != "connected"
-        ]
-        for login_id in expired:
-            self._drop_login(login_id)
-        return len(expired)
+        with self._lock:
+            expired_ids = [
+                login_id
+                for login_id, state in self._logins.items()
+                if now >= state.expires_at and state.status != "connected"
+            ]
+            expired_states = [
+                self._logins.pop(login_id)
+                for login_id in expired_ids
+            ]
+        if self.client is None:
+            for state in expired_states:
+                state.client.close()
+        return len(expired_states)
 
     def _require_login(self, login_id: str) -> _LoginState:
-        state = self._logins.get(login_id)
+        with self._lock:
+            state = self._logins.get(login_id)
         if state is None:
             raise ChaoxingAdapterError("login_not_found")
         return state
 
     def _drop_login(self, login_id: str) -> None:
-        state = self._logins.pop(login_id, None)
+        with self._lock:
+            state = self._logins.pop(login_id, None)
         if state and self.client is None:
             state.client.close()
 

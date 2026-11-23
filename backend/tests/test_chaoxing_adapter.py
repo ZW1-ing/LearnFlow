@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -119,6 +121,32 @@ def test_expired_login_sessions_are_swept(monkeypatch):
     assert adapter.sweep_expired() == 1
     with pytest.raises(ValueError, match="login_not_found"):
         adapter.login_status(ticket.id)
+
+
+def test_concurrent_qr_sweep_is_thread_safe():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/login":
+            return httpx.Response(
+                200,
+                text=(
+                    '<input id="uuid" value="uuid-1">'
+                    '<input id="enc" value="enc-1">'
+                    '<img id="quickCode" src="/createqr?uuid=uuid-1">'
+                ),
+            )
+        return httpx.Response(200, content=PNG_BYTES)
+
+    adapter = _adapter(handler)
+    tickets = [adapter.start_login() for _ in range(3)]
+    for ticket in tickets:
+        adapter._logins[ticket.id].expires_at = (
+            datetime.now(UTC) - timedelta(seconds=1)
+        )
+
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        removed = list(executor.map(lambda _: adapter.sweep_expired(), range(6)))
+
+    assert sum(removed) == 3
 
 
 def test_catalog_normalizes_courses_and_document_links():

@@ -1,4 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Event
 
 import pytest
 
@@ -159,6 +161,36 @@ def test_mapping_rejects_foreign_course(tmp_path):
         )
 
 
+def test_failed_job_creation_removes_new_folder(tmp_path):
+    knowledge, learning, _adapter, service = _services(tmp_path)
+    preview = service.create_preview("w1", "u1")
+    original_create_job = learning.create_job
+
+    def fail_create_job(**kwargs):
+        raise RuntimeError("job_store_unavailable")
+
+    learning.create_job = fail_create_job
+    with pytest.raises(RuntimeError, match="job_store_unavailable"):
+        service.create_import(
+            "w1",
+            "u1",
+            preview.id,
+            [
+                FolderMapping(
+                    preview_course_id="remote-course-1",
+                    mode="new",
+                    folder_title="不应残留的文件夹",
+                )
+            ],
+        )
+    learning.create_job = original_create_job
+
+    assert all(
+        course.title != "不应残留的文件夹"
+        for course in knowledge.list_courses("w1")
+    )
+
+
 def test_cancelled_job_cannot_restart(tmp_path):
     _knowledge, _learning, _adapter, service = _services(tmp_path)
     preview = service.create_preview("w1", "u1")
@@ -259,6 +291,9 @@ class LoginAdapter:
     def cancel_login(self, login_id):
         self.cancelled.append(login_id)
 
+    def qr_image(self, login_id):
+        return b"\x89PNG"
+
 
 def test_one_active_qr_login_per_user(tmp_path):
     knowledge = KnowledgeStore(tmp_path / "db.sqlite3", tmp_path / "uploads")
@@ -275,3 +310,33 @@ def test_one_active_qr_login_per_user(tmp_path):
     assert adapter.cancelled == [first.id]
     with pytest.raises(ValueError, match="login_not_found"):
         service.qr_image(first.id, "w1", "u1")
+
+
+def test_concurrent_login_start_is_atomic_per_user(tmp_path):
+    knowledge = KnowledgeStore(tmp_path / "db2.sqlite3", tmp_path / "uploads2")
+    knowledge.initialize()
+    learning = LearningStore(tmp_path / "db2.sqlite3", b"k" * 32)
+    learning.initialize()
+
+    class BlockingLoginAdapter(LoginAdapter):
+        def __init__(self):
+            super().__init__()
+            self.entered = Event()
+            self.release = Event()
+
+        def start_login(self):
+            self.entered.set()
+            self.release.wait(timeout=2)
+            return super().start_login()
+
+    adapter = BlockingLoginAdapter()
+    service = LearningService(learning, adapter, knowledge)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(service.begin_login, "w1", "u1")
+        assert adapter.entered.wait(timeout=1)
+        with pytest.raises(ValueError, match="login_in_progress"):
+            service.begin_login("w1", "u1")
+        adapter.release.set()
+        ticket = first.result(timeout=2)
+
+    assert service.qr_image(ticket.id, "w1", "u1").startswith(b"\x89PNG")
