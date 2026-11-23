@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 
+import LearningConnectorDialog from "../components/LearningConnectorDialog";
 import type { Course, CourseInput } from "../types";
 
 interface Props {
@@ -52,6 +53,7 @@ export default function CoursesPage({
   const [editTitle, setEditTitle] = useState("");
   const [editDescription, setEditDescription] = useState("");
   const [updating, setUpdating] = useState(false);
+  const [connectorOpen, setConnectorOpen] = useState(false);
 
   useEffect(() => {
     if (startCreating) setCreating(true);
@@ -138,16 +140,29 @@ export default function CoursesPage({
           <h2>建立自己的知识文件夹</h2>
           <p>每个文件夹独立存放资料、照片、笔记和提取出的知识点。</p>
         </div>
-        <button
-          className="primary-button"
-          onClick={() => {
-            setCreating((value) => !value);
-            setActionError(null);
-          }}
-        >
-          <FolderPlus size={17} />
-          创建文件夹
-        </button>
+        <div className="knowledge-section-actions">
+          <button
+            className="secondary-button"
+            onClick={() => {
+              setConnectorOpen(true);
+              setActionError(null);
+              setNotice(null);
+            }}
+          >
+            <BookOpen size={17} />
+            连接学习通
+          </button>
+          <button
+            className="primary-button"
+            onClick={() => {
+              setCreating((value) => !value);
+              setActionError(null);
+            }}
+          >
+            <FolderPlus size={17} />
+            创建文件夹
+          </button>
+        </div>
       </section>
 
       {notice ? (
@@ -343,6 +358,13 @@ export default function CoursesPage({
           ))}
         </section>
       ) : null}
+
+      <LearningConnectorDialog
+        open={connectorOpen}
+        courses={courses}
+        onClose={() => setConnectorOpen(false)}
+        onImported={onRefresh}
+      />
     </div>
   );
 }

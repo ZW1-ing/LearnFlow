@@ -12,6 +12,13 @@ import type {
   KnowledgeOverview,
   KnowledgeSearchResult,
   Learner,
+  LearningConnectorStatus,
+  LearningFolderMapping,
+  LearningImportDetail,
+  LearningImportJob,
+  LearningImportPreview,
+  LearningLogin,
+  LearningLoginResult,
   LearningPath,
   Persona,
   ProfileUpdate,
@@ -344,5 +351,72 @@ export const knowledgeApi = {
 
   assetFileUrl(assetId: string): string {
     return `${API_BASE}/assets/${encodeURIComponent(assetId)}/file`;
+  },
+};
+
+export const learningConnectorApi = {
+  status(): Promise<LearningConnectorStatus> {
+    return request("/learning/chaoxing/status");
+  },
+
+  startLogin(): Promise<LearningLogin> {
+    return request("/learning/chaoxing/login", { method: "POST" });
+  },
+
+  pollLogin(loginId: string): Promise<LearningLoginResult> {
+    return request(`/learning/chaoxing/login/${encodeURIComponent(loginId)}`);
+  },
+
+  refreshLogin(loginId: string): Promise<LearningLogin> {
+    return request(
+      `/learning/chaoxing/login/${encodeURIComponent(loginId)}/refresh`,
+      { method: "POST" },
+    );
+  },
+
+  cancelLogin(loginId: string): Promise<void> {
+    return emptyRequest(
+      `/learning/chaoxing/login/${encodeURIComponent(loginId)}`,
+    );
+  },
+
+  qrUrl(loginId: string, revision: number): string {
+    return `${API_BASE}/learning/chaoxing/login/${encodeURIComponent(loginId)}/qr?revision=${revision}`;
+  },
+
+  createPreview(): Promise<LearningImportPreview> {
+    return request("/learning/chaoxing/previews", { method: "POST" });
+  },
+
+  createImport(
+    previewId: string,
+    mappings: LearningFolderMapping[],
+  ): Promise<LearningImportJob> {
+    return request("/learning/imports", {
+      method: "POST",
+      body: JSON.stringify({ previewId, mappings }),
+    });
+  },
+
+  getImport(jobId: string): Promise<LearningImportDetail> {
+    return request(`/learning/imports/${encodeURIComponent(jobId)}`);
+  },
+
+  cancelImport(jobId: string): Promise<LearningImportJob> {
+    return request(
+      `/learning/imports/${encodeURIComponent(jobId)}/cancel`,
+      { method: "POST" },
+    );
+  },
+
+  retryImport(jobId: string): Promise<LearningImportJob> {
+    return request(
+      `/learning/imports/${encodeURIComponent(jobId)}/retry`,
+      { method: "POST" },
+    );
+  },
+
+  disconnect(): Promise<void> {
+    return emptyRequest("/learning/chaoxing/connection");
   },
 };
