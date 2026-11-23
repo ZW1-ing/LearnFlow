@@ -98,6 +98,9 @@ sudo systemctl start learnflow
 ## 8. 生产安全
 
 - 正式账号服务必须启用 HTTPS，使会话 Cookie 获得 `Secure` 标记。
+- 学习通连接器通过 `LEARNFLOW_CHAOXING_ENABLED=true` 开启，并使用独立 `LEARNFLOW_CONNECTOR_KEY` 加密会话。
+- 连接器密钥使用 `openssl rand -base64 32` 生成，不能写入源码、前端或 Git。
+- ZIP 预览接口单独允许 260 MB 请求；普通资料仍限制 25 MB，学习通文档单文件限制 100 MB。
 - 每日备份位于 `/var/backups/learnflow/`，默认保留 14 天。
 - `/healthz` 和 `/api/health/ready` 检查数据库、上传目录和磁盘空间。
 - 完整基线见 [安全与生产基线](security.md)。

@@ -8,6 +8,7 @@
 | Uvicorn | ASGI 服务 | BSD-3-Clause |
 | Pydantic | 数据模型与校验 | MIT |
 | HTTPX | HTTP 客户端与测试 | BSD-3-Clause |
+| cryptography | 学习通会话 AES-GCM 加密 | Apache-2.0 / BSD-3-Clause |
 | pytest / pytest-asyncio | Python 测试 | MIT / Apache-2.0 |
 | React / React DOM | 前端 UI | MIT |
 | Vite | 前端构建 | MIT |

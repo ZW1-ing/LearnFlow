@@ -11,6 +11,7 @@
 - 每日备份：`/var/backups/learnflow/`，默认保留 14 天。
 - 发布目录：`/opt/learnflow/releases/<timestamp>`。
 - 当前版本：`/opt/learnflow/current` 符号链接。
+- 学习通连接器：FastAPI 单进程内的持久化任务执行器，默认关闭。
 
 ## 前置条件
 
@@ -62,5 +63,14 @@ http://124.223.49.44/
 - SQLite 数据不随 release 更新。
 - systemd 环境文件：`/etc/learnflow/learnflow.env`。
 - 模型密钥只写入服务器环境文件，不进入发布包。
+- 启用学习通连接器：
+
+```bash
+sudo sh -c 'printf "LEARNFLOW_CHAOXING_ENABLED=true\nLEARNFLOW_CONNECTOR_KEY=%s\n" "$(openssl rand -base64 32)" >> /etc/learnflow/learnflow.env'
+sudo systemctl restart learnflow
+```
+
+- 连接器密钥必须保留在服务器密钥管理或备份中；修改密钥会使旧的学习通会话失效，但已导入资料不受影响。
+- Nginx 仅对 ZIP 预览接口放宽到 260 MB；普通资料上传仍受 30 MB 请求上限和 25 MB 业务上限约束。
 - `learnflow-backup.timer` 每日执行 SQLite 在线备份并检查完整性。
 - HTTPS 启用前，会话 Cookie 不会带 `Secure`；正式账号服务必须配置域名和 TLS。

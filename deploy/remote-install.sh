@@ -54,8 +54,17 @@ if [[ ! -f "$env_dir/learnflow.env" ]]; then
     printf '# LEARNFLOW_MODEL_API_KEY=\n'
     printf '# LEARNFLOW_MODEL_BASE_URL=\n'
     printf '# LEARNFLOW_MODEL_NAME=\n'
+    printf 'LEARNFLOW_CHAOXING_ENABLED=false\n'
+    printf '# LEARNFLOW_CONNECTOR_KEY=\n'
     printf '# LEARNFLOW_ALLOWED_ORIGINS=\n'
   } > "$env_dir/learnflow.env"
+fi
+
+if ! grep -q '^LEARNFLOW_CHAOXING_ENABLED=' "$env_dir/learnflow.env"; then
+  printf '\nLEARNFLOW_CHAOXING_ENABLED=false\n' >> "$env_dir/learnflow.env"
+fi
+if ! grep -q '^#*[[:space:]]*LEARNFLOW_CONNECTOR_KEY=' "$env_dir/learnflow.env"; then
+  printf '# LEARNFLOW_CONNECTOR_KEY=\n' >> "$env_dir/learnflow.env"
 fi
 
 ln -sfn "$release_dir" "$app_root/current"

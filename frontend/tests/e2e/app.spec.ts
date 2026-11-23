@@ -159,3 +159,179 @@ test("personal learner can complete the learning agent loop", async ({
   await page.getByRole("button", { name: "知识首页", exact: true }).click();
   await expect(page.getByText("个人知识工作台")).toBeVisible();
 });
+
+for (const viewport of [
+  { name: "desktop", width: 1440, height: 900 },
+  { name: "mobile", width: 390, height: 844 },
+]) {
+  test(`learning connector wizard works on ${viewport.name}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await registerAccount(page);
+    let loginPolls = 0;
+    await page.route("**/api/learning/**", async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const path = url.pathname;
+      const fulfill = (body: unknown, status = 200) =>
+        route.fulfill({
+          status,
+          contentType: "application/json",
+          body: JSON.stringify(body),
+        });
+
+      if (path.endsWith("/learning/chaoxing/status")) {
+        return fulfill({ enabled: true, connection: null });
+      }
+      if (path.endsWith("/learning/chaoxing/login") && request.method() === "POST") {
+        return fulfill(
+          {
+            id: "login-e2e",
+            status: "pending",
+            expiresAt: new Date(Date.now() + 300_000).toISOString(),
+            revision: 0,
+          },
+          201,
+        );
+      }
+      if (path.endsWith("/learning/chaoxing/login/login-e2e/qr")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "image/svg+xml",
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240"><rect width="240" height="240" fill="#fff"/></svg>',
+        });
+      }
+      if (path.endsWith("/learning/chaoxing/login/login-e2e")) {
+        loginPolls += 1;
+        if (loginPolls === 1) {
+          return fulfill({
+            status: "pending",
+            remoteNickname: null,
+            message: null,
+          });
+        }
+        return fulfill({
+          status: "connected",
+          remoteNickname: "林同学",
+          message: null,
+        });
+      }
+      if (path.endsWith("/learning/chaoxing/previews") && request.method() === "POST") {
+        return fulfill(
+          {
+            id: "preview-e2e",
+            courses: [
+              {
+                id: "course-e2e",
+                title: "高等数学",
+                teacher: "张老师",
+                documents: [
+                  {
+                    id: "file-e2e",
+                    name: "第一章.pdf",
+                    extension: ".pdf",
+                    sizeBytes: 2048,
+                    supported: true,
+                    excludedReason: null,
+                  },
+                ],
+                videoLinks: ["https://mooc1.chaoxing.com/video/1.mp4"],
+              },
+            ],
+            totalDocuments: 1,
+            totalVideoLinks: 1,
+            totalBytes: 2048,
+            generatedAt: new Date().toISOString(),
+            expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
+          },
+          201,
+        );
+      }
+      if (path.endsWith("/learning/imports") && request.method() === "POST") {
+        return fulfill(
+          {
+            id: "job-e2e",
+            previewId: "preview-e2e",
+            status: "queued",
+            progress: 0,
+            totalItems: 2,
+            completedItems: 0,
+            failedItems: 0,
+            skippedItems: 0,
+            cancelRequested: false,
+            createdAt: new Date().toISOString(),
+            startedAt: null,
+            finishedAt: null,
+            errorCode: null,
+            errorMessage: null,
+          },
+          201,
+        );
+      }
+      if (path.endsWith("/learning/imports/job-e2e")) {
+        return fulfill({
+          job: {
+            id: "job-e2e",
+            previewId: "preview-e2e",
+            status: "completed",
+            progress: 100,
+            totalItems: 2,
+            completedItems: 2,
+            failedItems: 0,
+            skippedItems: 0,
+            cancelRequested: false,
+            createdAt: new Date().toISOString(),
+            startedAt: new Date().toISOString(),
+            finishedAt: new Date().toISOString(),
+            errorCode: null,
+            errorMessage: null,
+          },
+          items: [
+            {
+              id: "job-item-e2e",
+              jobId: "job-e2e",
+              kind: "file",
+              title: "第一章.pdf",
+              externalCourseId: "course-e2e",
+              externalFileId: "file-e2e",
+              targetCourseId: "target-e2e",
+              status: "completed",
+              attempts: 1,
+              checksum: "abc",
+              assetId: "asset-e2e",
+              errorCode: null,
+              errorMessage: null,
+              sizeBytes: 2048,
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            },
+          ],
+        });
+      }
+      return fulfill({ detail: "not_found" }, 404);
+    });
+
+    await page
+      .getByRole("button", { name: "知识文件夹", exact: true })
+      .click();
+    await page.getByRole("button", { name: "连接学习通" }).click();
+    const dialog = page.getByRole("dialog", { name: "从学习通导入课程资料" });
+    await dialog.getByRole("button", { name: "生成学习通二维码" }).click();
+    await expect(dialog.getByAltText("学习通扫码登录二维码")).toBeVisible();
+    await expect(dialog.getByText("选择要导入的课程")).toBeVisible({
+      timeout: 10_000,
+    });
+    await dialog.getByRole("checkbox", { name: /高等数学/ }).check();
+    await dialog.getByRole("button", { name: "下一步：设置文件夹" }).click();
+    await dialog.getByRole("button", { name: "确认导入" }).click();
+    await expect(
+      dialog.getByRole("heading", { name: "导入完成" }),
+    ).toBeVisible({ timeout: 10_000 });
+    await dialog.getByRole("button", { name: "查看导入资料" }).click();
+    await expect(dialog).not.toBeVisible();
+
+    const hasHorizontalOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1,
+    );
+    expect(hasHorizontalOverflow).toBe(false);
+  });
+}

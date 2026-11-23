@@ -1,19 +1,19 @@
 # 测试报告
 
-测试日期：2026-11-22  
+测试日期：2026-11-23
 测试环境：macOS arm64、Python 3.11.15、Node.js 25.8.2、Google Chrome
 
 ## 自动化结果
 
 | 检查 | 命令 | 结果 |
 |---|---|---|
-| 后端测试 | `cd backend && uv run pytest -v` | 55 passed |
-| 前端组件测试 | `cd frontend && npm test -- --run` | 55 passed |
+| 后端测试 | `cd backend && uv run pytest -v` | 101 passed |
+| 前端组件测试 | `cd frontend && npm test -- --run` | 59 passed |
 | TypeScript + 生产构建 | `cd frontend && npm run build` | 通过 |
 | npm 依赖审计 | `cd frontend && npm audit` | 0 vulnerabilities |
 | Python 依赖审计 | `uvx pip-audit --path backend/.venv` | 未发现已知漏洞 |
 | Python 静态分析 | `uvx ruff check backend/app backend/tests` | 通过 |
-| 浏览器主流程 | `cd frontend && npm run test:e2e` | 3 passed |
+| 浏览器主流程 | `cd frontend && npm run test:e2e` | 5 passed |
 | 公网安全冒烟 | 匿名 API、readiness、备份完整性 | 通过 |
 
 ## 覆盖范围
@@ -37,6 +37,9 @@
 - scrypt 密码哈希、会话撤销、用户/工作空间隔离和首用户迁移。
 - 伪装图片上传拒绝、工作空间配额和文件内容 MIME 校验。
 - readiness、请求 ID、审计日志和 SQLite WAL。
+- 学习通二维码状态、加密会话、切换工作空间隔离、课程预览和文件夹映射。
+- 学习通后台下载、视频链接笔记、部分失败重试、临时文件清理和重启恢复。
+- ZIP 路径穿越、符号链接、加密成员、嵌套压缩包、成员上限和解压体积。
 
 前端覆盖：
 
@@ -59,6 +62,7 @@
 - Playwright 个人知识流程：快速笔记 → 入库 → 搜索 → 打开来源。
 - Playwright 学习闭环验证资源生成界面展示个人知识来源。
 - Playwright 注册、Cookie 会话、注销和刷新恢复。
+- Playwright 学习通扫码、课程选择、文件夹映射、同步完成，以及 1440 桌面和 390 手机布局。
 
 ## 已知警告与限制
 
@@ -69,6 +73,7 @@
 - 图片 OCR 的实际识别质量依赖服务器安装 Tesseract 与中文语言包；未安装时系统明确降级为仅保存图片。
 - 当前为 SQLite 单节点版本。PostgreSQL、邮箱验证、密码重置和独立任务队列属于下一阶段。
 - 公网注册开放；第一个注册用户会成为迁移前默认工作空间的所有者。
+- 学习通适配器依赖上游页面结构；真实学习通账号只用于部署后的本人扫码验收，不进入 CI。
 
 ## 复现
 

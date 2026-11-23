@@ -10,6 +10,8 @@
 - 运维基线：WAL、readiness、请求 ID、自动 SQLite 备份、Nginx 限流和安全响应头。
 - 个人知识工作台：用户自建知识文件夹、资料统计、最近添加、常用标签与全局知识搜索。
 - 个人资料入库：PDF、PPTX、DOCX、Markdown、TXT、图片和快速笔记，单文件上限 25 MB。
+- 学习通扫码导入：课程、文件夹和文档资料按课程映射到个人知识库；视频仅保留原链接。
+- ZIP 备用导入：安全校验压缩包后预览并导入课程资料，不依赖在线学习通会话。
 - 文本解析与知识片段：Markdown/TXT/PDF/Office 文本提取、图片 OCR 降级、摘要、标签和知识片段切分。
 - 课程知识空间：上传资料、查看知识片段、预览图片、读取原始文件，并支持确认后删除。
 - 对话式八维画像：先修知识、学习目标、认知风格、薄弱点、资源偏好、学习节奏、编程基础、兴趣方向。
@@ -84,6 +86,15 @@ export LEARNFLOW_MODEL_NAME='4.0Ultra'
 
 也可参考 [.env.example](.env.example) 配置。密钥只由后端读取，不得写入前端或提交到仓库。
 
+学习通连接器默认关闭。启用前生成 32 字节密钥并同时配置：
+
+```bash
+export LEARNFLOW_CHAOXING_ENABLED=true
+export LEARNFLOW_CONNECTOR_KEY="$(openssl rand -base64 32)"
+```
+
+学习通采用 App 扫码授权，不保存账号密码。二维码 5 分钟有效，连接会话最多保留 24 小时；用户可随时断开。
+
 > 当前提交环境没有真实模型密钥，因此真实模型的回答质量、费用和延迟尚未进行线上验收。完整演示以 Mock 模式为准。
 
 ## 架构
@@ -98,6 +109,10 @@ FastAPI
    │  ├─ Courses / Assets / Notes
    │  ├─ Text and OCR Ingestion
    │  └─ Knowledge Chunks / Search
+   ├─ Learning Connector
+   │  ├─ Chaoxing QR session / encrypted cookie vault
+   │  ├─ Preview / folder mapping / persistent import jobs
+   │  └─ Document-only import / video links / safe ZIP fallback
    ├─ LearningGraph
    │  ├─ Profile / Curriculum / Resource Planner
    │  ├─ Document / MindMap / Quiz / CodeLab / Slides / Animation

@@ -44,6 +44,14 @@ server {
         include /opt/learnflow/current/deploy/nginx-proxy.conf;
     }
 
+    location = /api/learning/imports/zip/previews {
+        client_max_body_size 260m;
+        limit_req zone=learnflow_api burst=5 nodelay;
+        limit_conn learnflow_conn 3;
+        proxy_pass http://127.0.0.1:8000;
+        include /opt/learnflow/current/deploy/nginx-proxy.conf;
+    }
+
     location /api/ {
         limit_req zone=learnflow_api burst=40 nodelay;
         limit_conn learnflow_conn 30;
