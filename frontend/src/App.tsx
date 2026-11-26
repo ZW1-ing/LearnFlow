@@ -649,7 +649,8 @@ function App() {
           <AssetDetailPage assetId={activeAssetId} onBack={closeAsset} />
         ) : null}
 
-        {!activeAssetId && active === "home" ? (
+        <div hidden={Boolean(activeAssetId)}>
+        {active === "home" ? (
           <KnowledgeDashboardPage
             overview={overview}
             loading={knowledgeLoading}
@@ -665,7 +666,7 @@ function App() {
           />
         ) : null}
 
-        {!activeAssetId && active === "courses" ? (
+        {active === "courses" ? (
           activeCourse ? (
             <CourseDetailPage
               key={`${activeCourse.id}-${courseRevision}`}
@@ -693,7 +694,7 @@ function App() {
           )
         ) : null}
 
-        {!activeAssetId && active === "knowledge" ? (
+        {active === "knowledge" ? (
           <KnowledgePage
             key={`${knowledgeSearch.query}:${knowledgeSearch.tag ?? ""}`}
             tags={overview?.topTags ?? []}
@@ -702,6 +703,7 @@ function App() {
             initialTag={knowledgeSearch.tag}
           />
         ) : null}
+        </div>
 
         {!activeAssetId && active === "profile" && learningReady ? (
           <ProfilePage

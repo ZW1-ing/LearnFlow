@@ -331,6 +331,37 @@ test("a dashboard tag opens an actual filtered knowledge search", async () => {
   expect(screen.getByRole("button", { name: "图论" })).toHaveAttribute("aria-pressed", "true");
 });
 
+test("returning from a source keeps the user's search and matching results", async () => {
+  installApi();
+  const fetchMock = vi.mocked(fetch);
+  const original = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url.includes("/knowledge/search")) {
+      return response({ items: [{ id: "queue-hit", assetId: asset.id, assetTitle: asset.title,
+        courseId: course.id, courseTitle: course.title, title: "队列知识点",
+        excerpt: "广度优先搜索使用队列。", tags: ["图论"] }] });
+    }
+    if (url.endsWith(`/assets/${asset.id}`)) {
+      return response({ ...asset, chunks: [], fileAvailable: false });
+    }
+    return original(input, init);
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "知识库" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "搜索知识库" }), {
+    target: { value: "队列" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "搜索" }));
+  await screen.findByText("队列知识点");
+  fireEvent.click(screen.getByRole("button", { name: "打开来源" }));
+  await screen.findByRole("heading", { name: asset.title });
+  fireEvent.click(screen.getByRole("button", { name: /返回/ }));
+
+  expect(screen.getByRole("textbox", { name: "搜索知识库" })).toHaveValue("队列");
+  expect(screen.getByText("队列知识点")).toBeVisible();
+});
+
 test.each([
   { latestRun: null, runStatus: "idle" as const },
   { latestRun: {

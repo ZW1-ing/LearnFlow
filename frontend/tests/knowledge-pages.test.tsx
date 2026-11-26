@@ -157,7 +157,7 @@ test("asset detail fetches and shows original content plus extracted chunks", as
   vi.stubGlobal("fetch", fetchMock);
   render(<AssetDetailPage assetId={asset.id} onBack={vi.fn()} />);
 
-  expect(await screen.findByText("BFS 课堂笔记")).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "BFS 课堂笔记" })).toBeInTheDocument();
   expect(
     screen.getAllByText("广度优先搜索使用队列，逐层访问节点。").length,
   ).toBeGreaterThan(0);
@@ -190,8 +190,95 @@ test("asset detail exposes a retry when loading fails", async () => {
   fireEvent.click(screen.getByRole("button", { name: "重新加载" }));
 
   await waitFor(() =>
-    expect(screen.getByText("BFS 课堂笔记")).toBeInTheDocument(),
+    expect(screen.getByRole("heading", { name: "BFS 课堂笔记" })).toBeInTheDocument(),
   );
+});
+
+test("asset can be left while its content is still loading", () => {
+  vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+  const onBack = vi.fn();
+  render(<AssetDetailPage assetId={asset.id} onBack={onBack} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "返回上一页" }));
+
+  expect(onBack).toHaveBeenCalledOnce();
+});
+
+test("asset can be left after its content fails to load", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ detail: "暂时无法读取资料" }), {
+        status: 503,
+        headers: { "Content-Type": "application/json" },
+      }),
+    ),
+  );
+  const onBack = vi.fn();
+  render(<AssetDetailPage assetId={asset.id} onBack={onBack} />);
+  await screen.findByRole("alert");
+
+  fireEvent.click(screen.getByRole("button", { name: "返回上一页" }));
+
+  expect(onBack).toHaveBeenCalledOnce();
+});
+
+test("photos open inside a viewer with return, Escape and focus restoration", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          ...asset,
+          kind: "image",
+          originalName: "classroom.png",
+          mimeType: "image/png",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    ),
+  );
+  const onBack = vi.fn();
+  render(<AssetDetailPage assetId={asset.id} onBack={onBack} />);
+  const openPhoto = await screen.findByRole("button", { name: "查看原图" });
+  openPhoto.focus();
+  fireEvent.click(openPhoto);
+
+  let viewer = screen.getByRole("dialog", { name: "照片预览" });
+  expect(viewer).toHaveTextContent(asset.title);
+  expect(document.body.style.overflow).toBe("hidden");
+  expect(screen.getByRole("button", { name: "下载图片" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "返回资料" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(document.body.style.overflow).toBe("");
+  expect(openPhoto).toHaveFocus();
+  expect(onBack).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "放大查看照片" }));
+  viewer = screen.getByRole("dialog", { name: "照片预览" });
+  fireEvent(viewer, new Event("cancel", { cancelable: true }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "返回上一页" }));
+  expect(onBack).toHaveBeenCalledOnce();
+});
+
+test("a photo download failure keeps the viewer and its return button usable", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        ...asset, kind: "image", originalName: "classroom.png", mimeType: "image/png",
+      }), { status: 200, headers: { "Content-Type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(null, { status: 401 })),
+  );
+  render(<AssetDetailPage assetId={asset.id} onBack={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "查看原图" }));
+  fireEvent.click(screen.getByRole("button", { name: "下载图片" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("图片下载失败");
+  expect(screen.getByRole("dialog", { name: "照片预览" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "返回资料" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 
 test("note asset does not show a missing original-file link", async () => {
@@ -215,7 +302,7 @@ test("note asset does not show a missing original-file link", async () => {
 
   render(<AssetDetailPage assetId={asset.id} onBack={vi.fn()} />);
 
-  expect(await screen.findByText("BFS 课堂笔记")).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "BFS 课堂笔记" })).toBeInTheDocument();
   expect(
     screen.queryByRole("link", { name: "打开原始文件" }),
   ).not.toBeInTheDocument();

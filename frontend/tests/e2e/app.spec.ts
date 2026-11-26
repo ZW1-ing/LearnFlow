@@ -254,7 +254,7 @@ test("mobile folders, uploads, tag search, deletion and learning menu work", asy
   await expect(page.getByRole("button", { name: "网络复习", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "打开来源" }).first().click();
   await expect(page.getByRole("heading", { name: "TCP 可靠传输", exact: true }).first()).toBeVisible();
-  await page.getByRole("button", { name: "返回个人知识库" }).click();
+  await page.getByRole("button", { name: "返回上一页" }).click();
   await navigate(page, "知识文件夹");
   await page.locator(".course-card").filter({ has: page.getByRole("heading", { name: renamed, exact: true }) })
     .getByRole("button", { name: "打开文件夹" }).click();
@@ -279,6 +279,101 @@ for (const viewport of [
   { name: "desktop", width: 1440, height: 900 },
   { name: "mobile", width: 390, height: 844 },
 ]) {
+  test(`photo preview and long content keep a return control on ${viewport.name}`, async ({ page, context }) => {
+    await page.setViewportSize(viewport);
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await registerAccount(page);
+    const folder = "照片和长正文返回验证";
+    await createFolder(page, folder);
+    await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.dataset.photoFixture = "true";
+      canvas.width = 420;
+      canvas.height = 2400;
+      const drawing = canvas.getContext("2d")!;
+      drawing.fillStyle = "#edf5f2";
+      drawing.fillRect(0, 0, 420, 2400);
+      drawing.fillStyle = "#14796b";
+      drawing.font = "24px sans-serif";
+      for (let index = 0; index < 30; index += 1) {
+        drawing.fillText(`Study note ${index + 1}`, 20, 70 + index * 75);
+      }
+      document.body.append(canvas);
+    });
+    const photoFixture = page.locator("canvas[data-photo-fixture]");
+    const image = await photoFixture.screenshot();
+    await photoFixture.evaluate((node) => node.remove());
+    await page.getByRole("button", { name: "打开添加知识" }).click();
+    const capture = page.getByRole("dialog", { name: "添加知识" });
+    await capture.getByRole("tab", { name: "拍照/图片" }).click();
+    await capture.getByRole("combobox").selectOption({ label: folder });
+    await capture.getByLabel("拍照或选择图片").setInputFiles({
+      name: "long-study-photo.png",
+      mimeType: "image/png",
+      buffer: image,
+    });
+    await capture.getByLabel("资料标题", { exact: true }).fill("完整课堂长照片");
+    const uploadResponse = page.waitForResponse((response) =>
+      response.request().method() === "POST" && /\/courses\/[^/]+\/assets$/.test(response.url()),
+    );
+    await capture.getByRole("button", { name: "保存图片" }).click();
+    expect((await uploadResponse).status()).toBe(201);
+    await expect(capture.getByRole("status")).toBeVisible();
+    await capture.getByRole("button", { name: "关闭添加知识" }).click();
+    await page.locator(".course-card").filter({
+      has: page.getByRole("heading", { name: folder, exact: true }),
+    }).getByRole("button", { name: "打开文件夹" }).click();
+    await page.getByRole("button", { name: "打开资料" }).click();
+    await page.getByRole("button", { name: "查看原图" }).click();
+    const viewer = page.getByRole("dialog", { name: "照片预览" });
+    await expect(viewer).toBeVisible();
+    await expect(viewer.getByRole("img", { name: "完整课堂长照片", exact: true })).toBeVisible();
+    await expect(viewer.getByRole("img", { name: "完整课堂长照片", exact: true })).toHaveJSProperty("naturalWidth", 420);
+    expect(context.pages()).toHaveLength(1);
+    const appUrl = page.url();
+    const downloadPromise = page.waitForEvent("download");
+    await viewer.getByRole("button", { name: "下载图片" }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe("long-study-photo.png");
+    expect(await download.failure()).toBeNull();
+    await expect(viewer).toBeVisible();
+    expect(page.url()).toBe(appUrl);
+    // Scrolling the actual long image leaves its return toolbar in place.
+    await viewer.locator(".asset-image-body").evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+    });
+    const returnPhoto = viewer.getByRole("button", { name: "返回资料" });
+    const photoBox = await returnPhoto.boundingBox();
+    expect(photoBox!.y).toBeGreaterThanOrEqual(0);
+    expect(photoBox!.y + photoBox!.height).toBeLessThan(viewport.height);
+    await returnPhoto.click();
+    await expect(viewer).not.toBeVisible();
+    await expect(page.getByRole("button", { name: "查看原图" })).toBeFocused();
+    await page.getByRole("button", { name: "放大查看照片" }).click();
+    await page.keyboard.press("Escape");
+    await expect(viewer).not.toBeVisible();
+    await page.getByRole("button", { name: "返回上一页" }).click();
+    await expect(page.getByRole("heading", { name: folder, exact: true })).toBeVisible();
+
+    const longText = Array.from({ length: 90 }, (_, index) =>
+      `知识段落 ${index + 1}：广度优先搜索使用队列逐层访问节点。`,
+    ).join("\n\n");
+    await addNote(page, folder, "长正文返回验证", longText);
+    await page.locator(".asset-card").filter({
+      has: page.getByRole("heading", { name: "长正文返回验证", exact: true }),
+    }).getByRole("button", { name: "打开资料" }).click();
+    await page.getByRole("heading", { name: "长正文返回验证", exact: true }).waitFor();
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const back = page.getByRole("button", { name: "返回上一页" });
+    const backBox = await back.boundingBox();
+    expect(backBox!.y).toBeGreaterThanOrEqual(0);
+    expect(backBox!.y + backBox!.height).toBeLessThan(viewport.height);
+    await back.click();
+    await expect(page.getByRole("heading", { name: folder, exact: true })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
   test(`learning connector wizard works on ${viewport.name}`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await registerAccount(page);

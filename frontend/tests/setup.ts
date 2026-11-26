@@ -37,3 +37,16 @@ Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
   value: storage,
 });
+
+// The browser tests exercise real dialog focus/inert behavior. jsdom only
+// needs the missing methods to expose the component's open/closed state.
+Object.defineProperties(HTMLDialogElement.prototype, {
+  showModal: {
+    configurable: true,
+    value(this: HTMLDialogElement) { this.setAttribute("open", ""); },
+  },
+  close: {
+    configurable: true,
+    value(this: HTMLDialogElement) { this.removeAttribute("open"); },
+  },
+});
