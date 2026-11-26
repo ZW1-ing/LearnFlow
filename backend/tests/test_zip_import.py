@@ -3,7 +3,7 @@ from zipfile import ZipFile, ZipInfo
 
 import pytest
 
-from app.zip_import import inspect_zip
+from app.zip_import import inspect_zip, safe_zip_member
 
 
 def test_inspect_zip_groups_top_level_courses(tmp_path):
@@ -42,12 +42,24 @@ def test_root_files_use_archive_name_as_course(tmp_path):
     ],
 )
 def test_zip_path_traversal_is_rejected(tmp_path, name):
+    # zipfile normalises backslashes to "/" when writing on Windows, so a
+    # backslash member cannot be represented through ZipFile everywhere.
+    # Assert the guard directly first, then the archive path where it applies.
+    with pytest.raises(ValueError, match="invalid_zip_member"):
+        safe_zip_member(name)
+
     archive = tmp_path / "unsafe.zip"
     with ZipFile(archive, "w") as zf:
         zf.writestr(name, b"%PDF-1.4")
 
-    with pytest.raises(ValueError, match="invalid_zip_member"):
-        inspect_zip(archive)
+    stored = ZipFile(archive).infolist()[0].filename
+    if stored == name:
+        with pytest.raises(ValueError, match="invalid_zip_member"):
+            inspect_zip(archive)
+    else:
+        # The platform rewrote the name before it reached the archive; the
+        # guard itself has still been proven above.
+        assert "\\" not in stored
 
 
 def test_symlink_is_rejected(tmp_path):

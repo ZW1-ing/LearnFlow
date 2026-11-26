@@ -13,6 +13,7 @@ import remarkGfm from "remark-gfm";
 import { api } from "../api";
 import type { LearningResource } from "../types";
 import MindMap from "./MindMap";
+import { AnimationView, CodelabView, QuizView, SlidesView } from "./ResourceViews";
 
 interface Props {
   resources: LearningResource[];
@@ -45,7 +46,7 @@ interface ResourceSource {
   excerpt: string;
 }
 
-function QuizView({ resource }: { resource: LearningResource }) {
+function QuizPanel({ resource }: { resource: LearningResource }) {
   const questions = (resource.content.questions ?? []) as Array<{
     id: string;
     stem: string;
@@ -53,64 +54,16 @@ function QuizView({ resource }: { resource: LearningResource }) {
     answer: number;
     explanation: string;
   }>;
-  const [selected, setSelected] = useState<Record<string, number>>({});
-  return (
-    <div className="quiz-list">
-      {questions.map((question, index) => (
-        <article className="quiz-card" key={question.id}>
-          <span className="resource-kicker">QUESTION {String(index + 1).padStart(2, "0")}</span>
-          <h4>{question.stem}</h4>
-          <div className="quiz-options">
-            {question.options.map((option, optionIndex) => {
-              const chosen = selected[question.id] === optionIndex;
-              const revealed = selected[question.id] !== undefined;
-              const correct = optionIndex === question.answer;
-              return (
-                <button
-                  key={option}
-                  className={`${chosen ? "chosen" : ""} ${revealed && correct ? "correct" : ""}`}
-                  onClick={() =>
-                    setSelected((current) => ({ ...current, [question.id]: optionIndex }))
-                  }
-                >
-                  <span>{String.fromCharCode(65 + optionIndex)}</span>
-                  {option}
-                </button>
-              );
-            })}
-          </div>
-          {selected[question.id] !== undefined ? (
-            <p className="quiz-explanation">
-              {selected[question.id] === question.answer ? <Check size={16} /> : null}
-              {question.explanation}
-            </p>
-          ) : null}
-        </article>
-      ))}
-    </div>
-  );
+  return <QuizView questions={questions} />;
 }
 
-function SlidesView({ resource }: { resource: LearningResource }) {
+function SlidesPanel({ resource }: { resource: LearningResource }) {
   const slides = (resource.content.slides ?? []) as Array<{
     title: string;
     kicker: string;
     body: string;
   }>;
-  return (
-    <div className="slide-deck">
-      {slides.map((slide, index) => (
-        <article className="lesson-slide" key={`${slide.title}-${index}`}>
-          <span>{slide.kicker}</span>
-          <h4>{slide.title}</h4>
-          <p>{slide.body}</p>
-          <small>
-            {index + 1} / {slides.length}
-          </small>
-        </article>
-      ))}
-    </div>
-  );
+  return <SlidesView slides={slides} />;
 }
 
 export default function ResourcePanel({ resources }: Props) {
@@ -135,7 +88,9 @@ export default function ResourcePanel({ resources }: Props) {
     if (!item.id || downloadState.kind === "loading") return;
     setDownloadState({ kind: "loading", message: "正在准备下载…" });
     try {
-      const response = await fetch(api.resourceDownloadUrl(item.id));
+      const response = await fetch(api.resourceDownloadUrl(item.id), {
+        credentials: "include",
+      });
       if (!response.ok) throw new Error(`download_failed_${response.status}`);
       const blob = await response.blob();
       const objectUrl = URL.createObjectURL(blob);
@@ -260,35 +215,25 @@ export default function ResourcePanel({ resources }: Props) {
             />
           ) : null}
 
-          {resource.type === "quiz" ? <QuizView resource={resource} /> : null}
+          {resource.type === "quiz" ? <QuizPanel resource={resource} /> : null}
 
           {resource.type === "codelab" ? (
-            <div className="codelab">
-              <p>{String(resource.content.task ?? "")}</p>
-              <div className="code-grid">
-                <div>
-                  <span className="code-label">STARTER</span>
-                  <pre>{String(resource.content.starter ?? "")}</pre>
-                </div>
-                <div>
-                  <span className="code-label">REFERENCE</span>
-                  <pre>{String(resource.content.solution ?? "")}</pre>
-                </div>
-              </div>
-              <p className="code-output">
-                预期输出 <code>{String(resource.content.expected_output ?? "")}</code>
-              </p>
-            </div>
+            <CodelabView
+              task={String(resource.content.task ?? "")}
+              starter={String(resource.content.starter ?? "")}
+              solution={String(resource.content.solution ?? "")}
+              expectedOutput={String(resource.content.expected_output ?? "")}
+              explanation={String(resource.content.explanation ?? "")}
+              language={String(resource.content.language ?? "python")}
+            />
           ) : null}
 
-          {resource.type === "slides" ? <SlidesView resource={resource} /> : null}
+          {resource.type === "slides" ? <SlidesPanel resource={resource} /> : null}
 
           {resource.type === "animation" ? (
-            <iframe
-              className="animation-frame"
+            <AnimationView
+              html={String(resource.content.html ?? "")}
               title={resource.title}
-              sandbox="allow-scripts"
-              srcDoc={String(resource.content.html ?? "")}
             />
           ) : null}
         </article>

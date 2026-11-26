@@ -188,7 +188,9 @@ export const api = {
     runId: string,
     onEvent: (event: AgentEvent) => void,
   ): Promise<void> {
-    const response = await fetch(`${API_BASE}/runs/${runId}/stream`);
+    const response = await fetch(`${API_BASE}/runs/${runId}/stream`, {
+      credentials: "include",
+    });
     if (!response.ok || !response.body) {
       throw new Error("无法连接生成进度流");
     }
@@ -223,6 +225,17 @@ export const api = {
 
   createPath(learnerId: string): Promise<LearningPath> {
     return request(`/learners/${learnerId}/paths`, { method: "POST" });
+  },
+
+  markPathNode(
+    learnerId: string,
+    nodeId: string,
+    completed: boolean,
+  ): Promise<LearningPath> {
+    return request(`/learners/${learnerId}/paths/${encodeURIComponent(nodeId)}`, {
+      method: "POST",
+      body: JSON.stringify({ completed }),
+    });
   },
 
   askTutor(learnerId: string, question: string): Promise<TutorAnswer> {
@@ -386,6 +399,17 @@ export const learningConnectorApi = {
 
   createPreview(): Promise<LearningImportPreview> {
     return request("/learning/chaoxing/previews", { method: "POST" });
+  },
+
+  loadCourseDocuments(
+    previewId: string,
+    courseId: string,
+  ): Promise<LearningImportPreview> {
+    return request(
+      `/learning/chaoxing/previews/${encodeURIComponent(previewId)}` +
+        `/courses/${encodeURIComponent(courseId)}/documents`,
+      { method: "POST" },
+    );
   },
 
   previewZip(file: File): Promise<LearningImportPreview> {

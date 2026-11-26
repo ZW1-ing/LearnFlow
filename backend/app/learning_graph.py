@@ -59,7 +59,7 @@ class LearningGraph:
         )
         yield event("resource_planner", "plan", "completed", "已确定六类资源组合")
 
-        resources = self.bundle.generate(
+        resources = await self.bundle.generate(
             profile,
             topic,
             self.provider,

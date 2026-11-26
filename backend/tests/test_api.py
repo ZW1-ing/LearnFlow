@@ -123,6 +123,37 @@ async def test_path_tutor_and_assessment_complete_the_learning_loop(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_path_completion_stays_with_topic_after_profile_reorders_nodes(tmp_path):
+    async with await _client_for(tmp_path) as client:
+        learner = (
+            await client.post("/api/learners", json={"name": "我的学习空间"})
+        ).json()
+        learner_id = learner["id"]
+        profile_url = f"/api/learners/{learner_id}/profile/chat"
+        path_url = f"/api/learners/{learner_id}/paths"
+        response = await client.post(profile_url, json={"message": "机器学习比较弱"})
+        assert response.status_code == 200
+        path = (await client.post(path_url)).json()
+        machine_learning = next(
+            node for node in path["nodes"] if node["topic"] == "机器学习"
+        )
+        node_url = f"{path_url}/{machine_learning['id']}"
+        completed = await client.post(node_url, json={"completed": True})
+        assert completed.status_code == 200
+
+        response = await client.post(profile_url, json={"message": "神经网络比较弱"})
+        assert response.status_code == 200
+        reordered = (await client.post(path_url)).json()
+        by_topic = {node["topic"]: node for node in reordered["nodes"]}
+        assert by_topic["机器学习"]["status"] == "completed"
+        assert by_topic["神经网络"]["status"] != "completed"
+        assert by_topic["机器学习"]["id"] == machine_learning["id"]
+
+        reopened = (await client.post(node_url, json={"completed": False})).json()
+        assert all(node["status"] != "completed" for node in reopened["nodes"])
+
+
+@pytest.mark.asyncio
 async def test_unknown_learner_returns_404(tmp_path):
     async with await _client_for(tmp_path) as client:
         response = await client.get("/api/learners/missing/profile")

@@ -128,6 +128,15 @@ test("personal learner can complete the learning agent loop", async ({
     page.getByText(/神经网络个人笔记/).first(),
   ).toBeVisible();
 
+  const downloadResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/resources/") &&
+      response.url().endsWith("/download"),
+  );
+  await page.getByRole("button", { name: "下载", exact: true }).click();
+  expect((await downloadResponse).status()).toBe(200);
+  await expect(page.getByRole("status")).toContainText("已开始下载");
+
   await page.reload({ waitUntil: "networkidle" });
   await page.getByRole("button", { name: "智能生成", exact: true }).click();
   await expect(page.getByRole("tab", { name: "动画微课" })).toBeVisible();
@@ -140,6 +149,11 @@ test("personal learner can complete the learning agent loop", async ({
   await page.getByRole("button", { name: "学习计划", exact: true }).click();
   await expect(page.getByText("建立人工智能的基本坐标系")).toBeVisible();
   await expect(page.getByText("当前节点")).toBeVisible();
+  await page.getByRole("button", { name: "标记为完成", exact: true }).first().click();
+  await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "20");
+  await page.reload({ waitUntil: "networkidle" });
+  await page.getByRole("button", { name: "学习计划", exact: true }).click();
+  await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "20");
 
   await page.getByRole("button", { name: "进入学习评估" }).click();
   await expect(

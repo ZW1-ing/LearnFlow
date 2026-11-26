@@ -24,3 +24,7 @@ test-results/
 # Submission artifacts
 submission/
 presentation/
+
+# Local scratch
+.msg.txt
+.git-commit-msg.txt

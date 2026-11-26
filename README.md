@@ -69,7 +69,8 @@
 - 使用学习通 App 扫码授权，不要求用户向知序提供账号密码。
 - 二维码 5 分钟失效，登录会话最多保留 24 小时。
 - 学习通 Cookie 使用 AES-256-GCM 加密，不进入前端、日志或审计内容。
-- 先预览课程和文件，再由用户选择课程及目标知识文件夹。
+- 先快速加载课程列表，按课程点击“读取资料”后再读取章节、附件和资料目录。
+- 已读取的课程资料会保留在预览中，再由用户选择课程及目标知识文件夹。
 - 文档导入后自动生成知识片段并进入个人知识库。
 - 视频不下载，只写入课程级“视频资料链接”笔记。
 - 支持后台同步、进度轮询、取消、部分失败重试和断开连接。
@@ -91,7 +92,7 @@
 7. 编程基础
 8. 兴趣方向
 
-每个维度保存当前值、对话证据、置信度和更新时间。画像会随着学习对话、资源使用和评估结果动态更新。
+每个维度保存当前值、对话证据、置信度和更新时间。画像会随着学习对话、资源使用和评估结果动态更新。配置模型服务后优先使用结构化模型提取，并校验对话证据；模型不可用时使用规则回退。
 
 ### 4. 多智能体学习资源
 
@@ -112,7 +113,7 @@
 
 ### 5. 个性化学习支持
 
-- **学习路径**：根据目标、基础和薄弱点重排学习节点。
+- **学习路径**：根据目标、基础和薄弱点重排学习节点；支持标记完成、撤销完成和持久化进度。完成状态绑定主题，调整画像后不会转移到其他节点。
 - **智能辅导**：从个人课程知识片段检索证据，展示来源，无足够证据时拒答。
 - **效果评估**：提交后测后计算掌握度并回写学习画像。
 - **可重放进度**：智能体事件持久化到 SQLite，并通过 SSE 重放和实时推送。
@@ -219,7 +220,8 @@
   → 生成一次性学习通二维码
   → 学习通 App 扫码确认
   → AES-GCM 加密短期 Cookie 会话
-  → 预览课程和文件
+  → 快速预览课程列表
+  → 按需读取所选课程的章节和附件
   → 选择课程并设置文件夹映射
   → 持久化后台同步任务
   → 下载、校验、提取、去重和入库
@@ -335,7 +337,7 @@ cd ..
 也可以使用环境变量修改本地端口：
 
 ```bash
-LEARNFLOW_API_PORT=8100 LEARNFLOW_WEB_PORT=5200 ./scripts/dev.sh
+LEARNFLOW_API_PORT=8100 LEARNFLOW_WEB_PORT=5200 VITE_API_BASE_URL=/api ./scripts/dev.sh
 ```
 
 ## 环境变量
@@ -353,7 +355,7 @@ LEARNFLOW_API_PORT=8100 LEARNFLOW_WEB_PORT=5200 ./scripts/dev.sh
 | `LEARNFLOW_ALLOWED_ORIGINS` | 空 | 额外允许的跨域前端 Origin |
 | `LEARNFLOW_API_PORT` | `8000` | 本地 API 端口 |
 | `LEARNFLOW_WEB_PORT` | `5173` | 本地前端端口 |
-| `VITE_API_BASE_URL` | 同源 `/api` | 前端显式 API 地址，通常无需设置 |
+| `VITE_API_BASE_URL` | 开发环境 `http://127.0.0.1:8000/api`，生产环境同源 `/api` | 前端显式 API 地址；开发服务器也将 `/api` 代理到 `LEARNFLOW_API_PORT` 指定的后端端口 |
 
 ### 启用兼容模型
 
@@ -396,7 +398,7 @@ export LEARNFLOW_CONNECTOR_KEY="$(openssl rand -base64 32)"
 1. 登录知序账号并进入“知识文件夹”。
 2. 点击“连接学习通”。
 3. 使用学习通 App 扫描二维码并确认。
-4. 选择要读取的课程资料。
+4. 点击课程的“读取资料”，加载章节和附件后选择需要的资料。
 5. 为课程选择“新建文件夹”“合并到已有文件夹”或“暂不导入”。
 6. 确认后在后台同步，完成后可在知识库搜索。
 
@@ -406,7 +408,8 @@ export LEARNFLOW_CONNECTOR_KEY="$(openssl rand -base64 32)"
 2. 进入“智能生成”，选择个人课程和主题。
 3. 等待资源规划、六类资源生成和质检。
 4. 查看资源来源并下载所需资源。
-5. 继续使用“学习计划”“智能辅导”和“效果评估”形成学习闭环。
+5. 在“学习计划”中逐项标记完成；可撤销完成状态，进度会自动保存。
+6. 继续使用“智能辅导”和“效果评估”形成学习闭环。
 
 ## 测试与质量门禁
 
@@ -433,13 +436,13 @@ npm audit
 npm run test:e2e
 ```
 
-当前结果：
+2026 年 11 月 26 日本地验证结果（离线 Mock 模式；学习通向导使用模拟上游响应）：
 
 | 检查 | 结果 |
 |---|---|
-| 后端 pytest | 113 passed |
+| 后端 pytest | 150 passed |
 | 后端 Ruff | 通过 |
-| 前端 Vitest | 59 passed |
+| 前端 Vitest | 70 passed |
 | TypeScript + Vite 构建 | 通过 |
 | Playwright 桌面/手机流程 | 5 passed |
 | Python 依赖审计 | 未发现已知漏洞 |
@@ -450,6 +453,9 @@ npm run test:e2e
 - 认证、Cookie、跨租户隔离、跨站写入拒绝和限流。
 - 知识文件夹、资料上传、知识提取、搜索和来源详情。
 - 八维画像、六类资源、路径、辅导和评估闭环。
+- 学习路径完成进度在刷新、画像调整后的保留，以及撤销完成。
+- 三类已有离线主题的讲解、代码和预期输出兼容性。
+- 分端口开发环境中的登录态传递、进度流和真实资源下载。
 - 学习通二维码状态、加密会话、并发扫码竞态和会话清理。
 - 学习通课程预览、映射、后台下载、失败重试、断连停止和重启恢复。
 - ZIP 路径穿越、符号链接、加密成员、嵌套压缩包和容量限制。
@@ -494,6 +500,7 @@ POST   /api/learning/chaoxing/login/{login_id}/refresh
 DELETE /api/learning/chaoxing/login/{login_id}
 DELETE /api/learning/chaoxing/connection
 POST   /api/learning/chaoxing/previews
+POST   /api/learning/chaoxing/previews/{preview_id}/courses/{course_id}/documents
 POST   /api/learning/imports/zip/previews
 POST   /api/learning/imports
 GET    /api/learning/imports/{job_id}
@@ -512,6 +519,7 @@ POST /api/learners/{learner_id}/runs
 GET  /api/runs/{run_id}
 GET  /api/runs/{run_id}/stream
 POST /api/learners/{learner_id}/paths
+POST /api/learners/{learner_id}/paths/{node_id}
 POST /api/learners/{learner_id}/tutor
 GET  /api/assessments/questions
 POST /api/learners/{learner_id}/assessments
@@ -624,6 +632,12 @@ DEPLOY_SSH_KEY="$HOME/.ssh/id_ed25519" \
 AI 工具不替代对课程事实、资料版权、账号权限和生产安全边界的人工确认。
 
 ## 仓库
+
+GitHub 代码来源：
+
+**<https://github.com/sdffz/learnflow>**
+
+2026 年 11 月 26 日同步至源仓库 `main` 的 `1f35ff3`，保留 AtomGit 原有提交历史、CI 配置和脚本执行权限，并修正集成检查发现的路径进度、离线主题、画像提取和开发环境登录态兼容性问题。
 
 AtomGit：
 

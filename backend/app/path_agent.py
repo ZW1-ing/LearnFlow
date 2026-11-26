@@ -26,22 +26,27 @@ class LearningPath(BaseModel):
 
 TOPICS = {
     "人工智能概述": {
+        "id": "node-overview",
         "title": "建立人工智能的基本坐标系",
         "dependency": None,
     },
     "搜索与问题求解": {
+        "id": "node-search",
         "title": "理解状态、动作与启发式搜索",
         "dependency": "人工智能概述",
     },
     "机器学习": {
+        "id": "node-machine-learning",
         "title": "从数据中学习可泛化的规律",
         "dependency": "人工智能概述",
     },
     "神经网络": {
+        "id": "node-neural-networks",
         "title": "理解前向传播、损失与反向传播",
         "dependency": "机器学习",
     },
     "人工智能伦理": {
+        "id": "node-ethics",
         "title": "把公平、隐私和问责纳入设计",
         "dependency": "神经网络",
     },
@@ -49,7 +54,11 @@ TOPICS = {
 
 
 class PathAgent:
-    def build(self, learner: Learner) -> LearningPath:
+    def build(
+        self,
+        learner: Learner,
+        completed: set[str] | None = None,
+    ) -> LearningPath:
         profile = learner.profile
         weak_dimension = profile.dimensions.get("当前薄弱点")
         weak_point = weak_dimension.value if weak_dimension else "机器学习"
@@ -73,14 +82,14 @@ class PathAgent:
 
         nodes = []
         previous_topic = None
-        for index, topic in enumerate(topics):
+        for topic in topics:
             node = TOPICS[topic]
             nodes.append(
                 PathNode(
-                    id=f"node-{index + 1}",
+                    id=node["id"],
                     title=node["title"],
                     topic=topic,
-                    status="current" if index == 0 else "planned",
+                    status=self._status(node["id"], completed),
                     dependency=previous_topic,
                     recommendation=(
                         f"因为你的目标是“{goal}”，且当前需要加强“{weak_point}”，"
@@ -91,6 +100,13 @@ class PathAgent:
             )
             previous_topic = topic
 
+        # The first unfinished node is the one to work on next.
+        first_open = next(
+            (node for node in nodes if node.status != "completed"), None
+        )
+        for node in nodes:
+            if node is first_open:
+                node.status = "current"
         return LearningPath(
             learner_id=learner.id,
             title=f"{learner.name}的《人工智能导论》学习路径",
@@ -100,3 +116,9 @@ class PathAgent:
                 "完成练习后系统会再次调整。"
             ),
         )
+
+    @staticmethod
+    def _status(node_id: str, completed: set[str] | None) -> str:
+        if completed and node_id in completed:
+            return "completed"
+        return "planned"

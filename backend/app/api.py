@@ -26,7 +26,7 @@ from .knowledge_store import KnowledgeStore
 from .learning_graph import LearningGraph
 from .model_gateway import create_provider
 from .path_agent import LearningPath, PathAgent
-from .profile_agent import extract_profile
+from .profile_agent import extract_profile_with_model
 from .repository import Repository
 from .resource_agents import LearningResource, ResourceBundle
 from .safety import SafetyService
@@ -51,6 +51,10 @@ class CreateRunRequest(BaseModel):
 
 class TutorRequest(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
+
+
+class PathNodeRequest(BaseModel):
+    completed: bool = True
 
 
 class AssessmentRequest(BaseModel):
@@ -250,7 +254,7 @@ def build_router(
         }
 
     @router.post("/learners/{learner_id}/profile/chat")
-    def chat_profile(
+    async def chat_profile(
         learner_id: str,
         request: ProfileChatRequest,
         http_request: Request,
@@ -260,7 +264,11 @@ def build_router(
         result = safety.check(request.message)
         if not result.allowed:
             raise HTTPException(status_code=422, detail=result.reason)
-        update = extract_profile(learner.profile, request.message)
+        update, source = await extract_profile_with_model(
+            learner.profile,
+            request.message,
+            provider,
+        )
         repository.update_profile(
             learner_id,
             update.profile,
@@ -272,6 +280,7 @@ def build_router(
             action="profile.update",
             resource_type="learner",
             resource_id=learner_id,
+            metadata={"extractor": source},
             ip_address=http_request.client.host if http_request.client else None,
         )
         return update
@@ -414,7 +423,36 @@ def build_router(
         auth: AuthContext = Depends(auth_manager.require_auth),
     ) -> LearningPath:
         learner = _require_learner(repository, learner_id, auth.workspace_id)
-        return path_agent.build(learner)
+        completed = repository.completed_path_nodes(learner_id, auth.workspace_id)
+        return path_agent.build(learner, completed)
+
+    @router.post("/learners/{learner_id}/paths/{node_id}")
+    def mark_path_node(
+        learner_id: str,
+        node_id: str,
+        request: PathNodeRequest,
+        http_request: Request,
+        auth: AuthContext = Depends(auth_manager.require_auth),
+    ) -> LearningPath:
+        """Tick or untick one node and return the rebuilt path."""
+        learner = _require_learner(repository, learner_id, auth.workspace_id)
+        repository.mark_path_node(
+            learner_id,
+            node_id,
+            request.completed,
+            auth.workspace_id,
+        )
+        auth_manager.audit(
+            workspace_id=auth.workspace_id,
+            user_id=auth.user_id,
+            action="path.node",
+            resource_type="learner",
+            resource_id=learner_id,
+            metadata={"nodeId": node_id, "completed": request.completed},
+            ip_address=http_request.client.host if http_request.client else None,
+        )
+        completed = repository.completed_path_nodes(learner_id, auth.workspace_id)
+        return path_agent.build(learner, completed)
 
     @router.post("/learners/{learner_id}/tutor")
     def tutor(

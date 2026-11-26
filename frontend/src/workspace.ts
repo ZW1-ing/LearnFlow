@@ -46,7 +46,9 @@ const RUN_STATUSES: RunStatus[] = [
 export function createDefaultWorkspace(): WorkspaceState {
   return {
     courseId: "ai-intro",
-    activeTopic: "神经网络",
+    // Empty means "let the profile decide". A hardcoded topic silently
+    // ignored whatever the learner said in the interview.
+    activeTopic: "",
     latestRunId: null,
     latestRunStatus: "idle",
     resourceCount: 0,

@@ -150,7 +150,7 @@ test("failed resource generation turns the primary action into a retry", async (
     <StudioPage
       learner={learner}
       onNeedLearner={() => undefined}
-      workspace={createDefaultWorkspace()}
+      workspace={{ ...createDefaultWorkspace(), activeTopic: "机器学习" }}
       onWorkspaceChange={() => undefined}
       onNavigate={() => undefined}
       courses={[course]}

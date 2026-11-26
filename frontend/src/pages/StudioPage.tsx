@@ -29,6 +29,37 @@ const topics = [
   "人工智能概述",
 ];
 
+/**
+ * Pick the study topic from the learner's own profile.
+ *
+ * The studio used to default to "神经网络" regardless of the interview, so a
+ * learner who said 数据结构薄弱 still received 神经网络 material. The weak
+ * point wins because that is what the resources most need to address, then the
+ * stated interest, then the goal.
+ */
+export function topicFromProfile(learner: Learner | null): string {
+  if (!learner) return "";
+  const pick = (name: string) => learner.profile.dimensions[name]?.value?.trim();
+  for (const name of ["当前薄弱点", "兴趣方向", "学习目标"]) {
+    const value = pick(name);
+    if (!value) continue;
+    // "数据结构比较薄弱" -> "数据结构"; keep the noun, drop the qualifier.
+    const cleaned = value
+      .replace(
+        /(比较|有点|非常|很|特别|较|不太)?(薄弱|较弱|弱|差|不熟悉|不熟|不懂|没掌握|没学过|不太行|不会).*$/,
+        "",
+      )
+      .replace(/^(对|关于)/, "")
+      // "操作系统和计算机网络都" -> "操作系统和计算机网络": the qualifier
+      // removal can leave a trailing particle behind.
+      .replace(/[都也还就才又很太]+$/, "")
+      .replace(/[，,、；;。\s]+$/, "")
+      .trim();
+    if (cleaned) return cleaned;
+  }
+  return "";
+}
+
 export default function StudioPage({
   learner,
   onNeedLearner,
@@ -49,10 +80,38 @@ export default function StudioPage({
     setTopic(workspace.activeTopic);
   }, [workspace.activeTopic, learner?.id]);
 
+  // With no explicit topic yet, follow the profile instead of a fixed default.
   useEffect(() => {
-    if (courses.some((course) => course.id === courseId)) return;
-    setCourseId(courses[0]?.id ?? "");
-  }, [courseId, courses]);
+    if (workspace.activeTopic) return;
+    if (!learner) return;
+    const derived = topicFromProfile(learner);
+    if (derived) {
+      setTopic(derived);
+      onWorkspaceChange({ activeTopic: derived });
+    }
+  }, [learner, onWorkspaceChange, workspace.activeTopic]);
+
+  // Keep a usable course selected. Test imports left several empty folders
+  // behind, and picking one silently produces resources with no sources.
+  useEffect(() => {
+    const current = courses.find((course) => course.id === courseId);
+    if (current && (current.knowledgeCount ?? 0) > 0) return;
+    const usable = courses.filter((course) => (course.knowledgeCount ?? 0) > 0);
+    if (!usable.length) {
+      // Nothing has material yet; fall back to the first course so the screen
+      // still explains itself instead of pointing at a missing id.
+      if (current) return;
+      setCourseId(courses[0]?.id ?? "");
+      return;
+    }
+    // Prefer a folder whose name overlaps the topic ("Python基础" for Python).
+    const probe = topic.slice(0, 2);
+    const matching =
+      probe.length > 0
+        ? usable.find((course) => course.title.includes(probe))
+        : undefined;
+    setCourseId((matching ?? usable[0]).id);
+  }, [courseId, courses, topic]);
 
   useEffect(() => {
     if (
@@ -231,11 +290,18 @@ export default function StudioPage({
       <div className="studio-knowledge-context">
         <Sparkles size={16} />
         {selectedCourse ? (
-          <span>
-            将使用《{selectedCourse.title}》中的{" "}
-            <strong>{selectedCourse.knowledgeCount}</strong>{" "}
-            个个人知识片段生成并标注来源
-          </span>
+          (selectedCourse.knowledgeCount ?? 0) > 0 ? (
+            <span>
+              将使用《{selectedCourse.title}》中的{" "}
+              <strong>{selectedCourse.knowledgeCount}</strong>{" "}
+              个个人知识片段生成并标注来源
+            </span>
+          ) : (
+            <span>
+              《{selectedCourse.title}》还没有资料，无法生成。
+              请换一个已有资料的文件夹，或先往这个文件夹里添加资料。
+            </span>
+          )
         ) : (
           <span>请先在知识文件夹创建文件夹并添加资料</span>
         )}

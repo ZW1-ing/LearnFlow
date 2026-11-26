@@ -34,6 +34,9 @@ test("workspace bar shows current topic and next action", () => {
   const navigate = vi.fn();
   const state = {
     ...createDefaultWorkspace(),
+    // The topic now comes from the profile rather than a fixed default, so a
+    // checked run states it explicitly.
+    activeTopic: "神经网络",
     latestRunId: "run-1",
     latestRunStatus: "completed" as const,
     resourceCount: 6,
