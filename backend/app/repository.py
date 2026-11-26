@@ -99,6 +99,7 @@ class Repository:
                 "workspace_id",
                 "TEXT NOT NULL DEFAULT 'default'",
             )
+            self._ensure_column("runs", "source_course_id", "TEXT")
             self.connection.executescript(
                 """
                 CREATE INDEX IF NOT EXISTS idx_learners_workspace
@@ -209,6 +210,37 @@ class Repository:
         if result.rowcount == 0:
             raise KeyError(learner_id)
 
+    def current_learner(
+        self,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> Learner | None:
+        with self._lock:
+            row = self.connection.execute(
+                """
+                SELECT id FROM learners
+                WHERE workspace_id = ? AND persona_id IS NULL
+                ORDER BY updated_at DESC, rowid DESC LIMIT 1
+                """,
+                (workspace_id,),
+            ).fetchone()
+        return self.get_learner(row["id"], workspace_id) if row else None
+
+    def latest_run(
+        self,
+        learner_id: str,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> GenerationRun | None:
+        with self._lock:
+            row = self.connection.execute(
+                """
+                SELECT * FROM runs
+                WHERE learner_id = ? AND workspace_id = ?
+                ORDER BY created_at DESC, rowid DESC LIMIT 1
+                """,
+                (learner_id, workspace_id),
+            ).fetchone()
+        return self._run_from_row(row) if row else None
+
     def completed_path_nodes(
         self,
         learner_id: str,
@@ -261,15 +293,16 @@ class Repository:
             self.connection.execute(
                 """
                 INSERT INTO runs
-                    (id, workspace_id, learner_id, topic, status, progress,
+                    (id, workspace_id, learner_id, topic, source_course_id, status, progress,
                      error, created_at, completed_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     run.id,
                     workspace_id,
                     run.learner_id,
                     run.topic,
+                    run.source_course_id,
                     run.status,
                     run.progress,
                     run.error,
@@ -321,6 +354,44 @@ class Repository:
             )
         if result.rowcount == 0:
             raise KeyError(run_id)
+
+    def recover_interrupted_runs(self) -> int:
+        message = "服务重启中断了资源生成，已保存的资源仍可查看，请重新生成资源包。"
+        recovered = 0
+        now = utc_now()
+        with self._lock, self.connection:
+            rows = self.connection.execute(
+                "SELECT id FROM runs WHERE status IN ('queued', 'running')"
+            ).fetchall()
+            for row in rows:
+                result = self.connection.execute(
+                    """
+                    UPDATE runs SET status = 'failed', error = ?, completed_at = ?
+                    WHERE id = ? AND status IN ('queued', 'running')
+                    """,
+                    (message, now, row["id"]),
+                )
+                if result.rowcount == 0:
+                    continue
+                self.connection.execute(
+                    """
+                    INSERT INTO agent_events
+                        (run_id, sequence, agent, phase, status, summary,
+                         data_json, created_at)
+                    SELECT ?, COALESCE(MAX(sequence), 0) + 1,
+                           'orchestrator', 'run', 'failed', ?, ?, ?
+                    FROM agent_events WHERE run_id = ?
+                    """,
+                    (
+                        row["id"],
+                        message,
+                        json.dumps({"error": "generation_interrupted"}),
+                        now,
+                        row["id"],
+                    ),
+                )
+                recovered += 1
+        return recovered
 
     def append_event(self, event: AgentEvent) -> None:
         with self._lock, self.connection:
@@ -430,6 +501,7 @@ class Repository:
             id=row["id"],
             learner_id=row["learner_id"],
             topic=row["topic"],
+            source_course_id=row["source_course_id"],
             status=row["status"],
             progress=row["progress"],
             error=row["error"],

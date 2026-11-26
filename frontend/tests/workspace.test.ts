@@ -121,3 +121,17 @@ test("clearWorkspace removes persisted state", () => {
 
   expect(window.localStorage.getItem("learnflow_workspace")).toBeNull();
 });
+
+test("stored personal source survives reload while malformed source values are cleared", () => {
+  window.localStorage.setItem("learnflow_workspace", JSON.stringify({
+    ...createDefaultWorkspace(),
+    sourceCourseId: "my-personal-folder",
+  }));
+  expect(loadWorkspace().sourceCourseId).toBe("my-personal-folder");
+
+  window.localStorage.setItem("learnflow_workspace", JSON.stringify({
+    ...createDefaultWorkspace(),
+    sourceCourseId: 42,
+  }));
+  expect(loadWorkspace().sourceCourseId).toBeNull();
+});

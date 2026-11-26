@@ -42,6 +42,7 @@ export interface AgentEvent {
   data: {
     resource?: LearningResource;
     error?: string;
+    message?: string;
   };
   created_at: string;
 }
@@ -56,14 +57,31 @@ export interface LearningResource {
   status: string;
 }
 
-export interface RunSnapshot {
+export interface GenerationRun {
   id: string;
   learner_id: string;
+  source_course_id?: string | null;
   topic: string;
   status: string;
   progress: number;
+  error?: string | null;
+  created_at?: string;
+  completed_at?: string | null;
+}
+
+export interface RunSnapshot extends GenerationRun {
   events: AgentEvent[];
   resources: LearningResource[];
+}
+
+export interface CurrentLearner {
+  learner: Learner | null;
+  latestRun: GenerationRun | null;
+}
+
+export interface LearningContext {
+  courseId?: string;
+  topic?: string;
 }
 
 export interface TutorSource {
@@ -85,7 +103,7 @@ export interface AssessmentQuestion {
   stem: string;
   options: string[];
   knowledge_point: string;
-  explanation: string;
+  explanation?: string;
 }
 
 export interface AssessmentResult {

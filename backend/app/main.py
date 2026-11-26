@@ -72,6 +72,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        repository.recover_interrupted_runs()
         learning_worker.start()
         try:
             yield

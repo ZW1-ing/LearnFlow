@@ -1,14 +1,16 @@
 import { AlertCircle, ArrowRight, Clock3, LoaderCircle, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { api } from "../api";
+import { ApiError, api } from "../api";
 import AgentTimeline from "../components/AgentTimeline";
 import ResourcePanel from "../components/ResourcePanel";
 import type {
   AgentEvent,
   Course,
+  GenerationRun,
   Learner,
   LearningResource,
+  RunSnapshot,
 } from "../types";
 import type { WorkspaceState, WorkspaceTarget } from "../workspace";
 
@@ -28,6 +30,15 @@ const topics = [
   "人工智能伦理",
   "人工智能概述",
 ];
+
+interface PendingCreation {
+  topic: string;
+  courseId: string;
+  promise: Promise<GenerationRun>;
+}
+
+// Navigation must not discard the ID of a task the server already accepted.
+const pendingCreations = new Map<string, PendingCreation>();
 
 /**
  * Pick the study topic from the learner's own profile.
@@ -69,12 +80,20 @@ export default function StudioPage({
   courses,
 }: Props) {
   const [topic, setTopic] = useState(workspace.activeTopic);
-  const [courseId, setCourseId] = useState(courses[0]?.id ?? "");
+  const [courseId, setCourseId] = useState(workspace.sourceCourseId ?? "");
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [resources, setResources] = useState<LearningResource[]>([]);
-  const [generating, setGenerating] = useState(false);
-  const generatingRef = useRef(false);
+  const [generating, setGenerating] = useState(
+    () => Boolean(learner && pendingCreations.has(learner.id)),
+  );
+  const creation = useRef<PendingCreation | null>(
+    learner ? pendingCreations.get(learner.id) ?? null : null,
+  );
+  const [creationAttempt, setCreationAttempt] = useState(0);
+  const [recoveryAttempt, setRecoveryAttempt] = useState(0);
+  const [recoverable, setRecoverable] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const viewingLegacyRun = Boolean(workspace.latestRunId && !workspace.sourceCourseId);
 
   useEffect(() => {
     setTopic(workspace.activeTopic);
@@ -91,72 +110,183 @@ export default function StudioPage({
     }
   }, [learner, onWorkspaceChange, workspace.activeTopic]);
 
-  // Keep a usable course selected. Test imports left several empty folders
-  // behind, and picking one silently produces resources with no sources.
   useEffect(() => {
-    const current = courses.find((course) => course.id === courseId);
-    if (current && (current.knowledgeCount ?? 0) > 0) return;
-    const usable = courses.filter((course) => (course.knowledgeCount ?? 0) > 0);
-    if (!usable.length) {
-      // Nothing has material yet; fall back to the first course so the screen
-      // still explains itself instead of pointing at a missing id.
-      if (current) return;
-      setCourseId(courses[0]?.id ?? "");
+    if (viewingLegacyRun) {
+      setCourseId("");
       return;
     }
-    // Prefer a folder whose name overlaps the topic ("Python基础" for Python).
+    const stored = courses.find((course) => course.id === workspace.sourceCourseId);
+    const current = courses.find((course) => course.id === courseId);
+    const usable = courses.filter((course) => (course.knowledgeCount ?? 0) > 0);
     const probe = topic.slice(0, 2);
     const matching =
       probe.length > 0
         ? usable.find((course) => course.title.includes(probe))
         : undefined;
-    setCourseId((matching ?? usable[0]).id);
-  }, [courseId, courses, topic]);
+    const next = stored
+      ?? (current && current.knowledgeCount > 0 ? current : undefined)
+      ?? matching ?? usable[0] ?? current ?? courses[0];
+    const nextId = next?.id ?? "";
+    setCourseId(nextId);
+    if (nextId && nextId !== workspace.sourceCourseId) {
+      onWorkspaceChange({
+        sourceCourseId: nextId,
+        ...(workspace.sourceCourseId ? {
+          latestRunId: null,
+          latestRunStatus: "idle" as const,
+          resourceCount: 0,
+          pathGenerated: false,
+          lastAssessmentScore: null,
+          lastAssessmentAt: null,
+        } : {}),
+      });
+    }
+  }, [courseId, courses, onWorkspaceChange, topic, viewingLegacyRun, workspace.sourceCourseId]);
 
   useEffect(() => {
-    if (
-      !learner ||
-      !workspace.latestRunId ||
-      resources.length > 0 ||
-      generatingRef.current
-    ) {
+    const learnerId = learner?.id;
+    const pending = learnerId ? pendingCreations.get(learnerId) : undefined;
+    creation.current = pending ?? null;
+    if (!pending || !learnerId) return;
+    if (workspace.latestRunId) {
+      pendingCreations.delete(learnerId);
+      creation.current = null;
       return;
     }
     let active = true;
-    generatingRef.current = true;
+    const sameContext = pending.topic === workspace.activeTopic.trim()
+      && pending.courseId === (workspace.sourceCourseId ?? courseId);
     setGenerating(true);
     setError(null);
-    api
-      .getRun(workspace.latestRunId)
-      .then((snapshot) => {
-        if (!active) return;
-        setEvents(snapshot.events);
-        setResources(snapshot.resources);
-        onWorkspaceChange({
-          latestRunStatus: snapshot.status as WorkspaceState["latestRunStatus"],
-          resourceCount: snapshot.resources.length,
-        });
+    void pending.promise
+      .then((run) => {
+        if (!active || pendingCreations.get(learnerId) !== pending) return;
+        pendingCreations.delete(learnerId);
+        if (sameContext) {
+          onWorkspaceChange({
+            latestRunId: run.id,
+            latestRunStatus: "queued",
+          });
+        } else {
+          setGenerating(false);
+        }
       })
-      .catch(() => {
-        if (!active) return;
+      .catch((caught) => {
+        if (!active || pendingCreations.get(learnerId) !== pending) return;
+        pendingCreations.delete(learnerId);
+        if (sameContext) {
+          setError(caught instanceof Error ? caught.message : "资源生成失败");
+          onWorkspaceChange({ latestRunStatus: "failed" });
+        }
+        setGenerating(false);
+      })
+      .finally(() => {
+        if (active && creation.current === pending) creation.current = null;
+      });
+    return () => {
+      active = false;
+      if (creation.current === pending) creation.current = null;
+    };
+  }, [courseId, creationAttempt, learner?.id, onWorkspaceChange, workspace.activeTopic, workspace.latestRunId, workspace.sourceCourseId]);
+
+  useEffect(() => {
+    const learnerId = learner?.id;
+    const runId = workspace.latestRunId;
+    if (!learnerId || !runId) {
+      setResources([]);
+      setEvents([]);
+      if (!creation.current) setGenerating(false);
+      return;
+    }
+    const controller = new AbortController();
+    let active = true;
+    const isCurrent = () => active && !controller.signal.aborted;
+    const isRunning = (status: string) => status === "queued" || status === "running";
+    setGenerating(true);
+    setError(null);
+    setRecoverable(false);
+    const applySnapshot = (snapshot: RunSnapshot) => {
+      if (!isCurrent()) return false;
+      if (
+        snapshot.learner_id !== learnerId ||
+        snapshot.topic.trim() !== workspace.activeTopic.trim() ||
+        (snapshot.source_course_id ?? null) !== (workspace.sourceCourseId ?? null)
+      ) {
+        setResources([]);
+        setEvents([]);
         onWorkspaceChange({
           latestRunId: null,
           latestRunStatus: "idle",
           resourceCount: 0,
         });
-        setError("上次资源运行已失效，请重新生成。");
-      })
-      .finally(() => {
-        if (active) {
-          generatingRef.current = false;
-          setGenerating(false);
-        }
+        setError("上次生成内容与当前主题或知识来源不一致，请重新生成。");
+        return false;
+      }
+      setEvents(snapshot.events);
+      setResources(snapshot.resources);
+      setError(snapshot.status === "failed"
+        ? snapshot.error || "资源生成失败，请查看协作时间线后重试。"
+        : null);
+      onWorkspaceChange({
+        latestRunStatus: snapshot.status as WorkspaceState["latestRunStatus"],
+        resourceCount: snapshot.resources.filter((resource) => resource.status === "verified").length,
       });
+      return true;
+    };
+    const restore = async () => {
+      try {
+        let snapshot = await api.getRun(runId, controller.signal);
+        if (!applySnapshot(snapshot)) return;
+        while (isCurrent() && isRunning(snapshot.status)) {
+          await api.streamRun(runId, (event) => {
+            if (!isCurrent() || event.run_id !== runId) return;
+            setEvents((current) => current.some((item) => item.sequence === event.sequence)
+              ? current : [...current, event]);
+            const resource = event.data.resource;
+            if (resource) {
+              setResources((current) => [
+                ...current.filter((item) => resource.id ? item.id !== resource.id : item.type !== resource.type),
+                resource,
+              ]);
+            }
+            if (event.phase === "run" && isRunning(event.status)) {
+              onWorkspaceChange({ latestRunStatus: event.status as WorkspaceState["latestRunStatus"] });
+            }
+          }, controller.signal);
+          if (!isCurrent()) return;
+          snapshot = await api.getRun(runId, controller.signal);
+          if (!applySnapshot(snapshot)) return;
+          if (isRunning(snapshot.status)) {
+            await new Promise<void>((resolve) => {
+              const finish = () => {
+                window.clearTimeout(timer);
+                controller.signal.removeEventListener("abort", finish);
+                resolve();
+              };
+              const timer = window.setTimeout(finish, 1000);
+              controller.signal.addEventListener("abort", finish, { once: true });
+            });
+          }
+        }
+      } catch (caught) {
+        if (!isCurrent()) return;
+        if (caught instanceof ApiError && caught.status === 404) {
+          onWorkspaceChange({ latestRunId: null, latestRunStatus: "idle", resourceCount: 0 });
+          setError("上次资源运行已失效，请重新生成。");
+        } else {
+          setRecoverable(true);
+          setError("生成进度暂时无法连接，请恢复进度后继续查看。");
+        }
+      } finally {
+        if (isCurrent()) setGenerating(false);
+      }
+    };
+    void restore();
     return () => {
       active = false;
-      generatingRef.current = false;
+      controller.abort();
     };
-  }, [learner, onWorkspaceChange, resources.length, workspace.latestRunId]);
+  }, [learner?.id, onWorkspaceChange, recoveryAttempt, workspace.activeTopic, workspace.latestRunId, workspace.sourceCourseId]);
 
   if (!learner) {
     return (
@@ -171,14 +301,24 @@ export default function StudioPage({
     );
   }
 
-  const generate = async () => {
+  const generate = () => {
+    if (creation.current || generating) return;
+    if (recoverable && workspace.latestRunId) {
+      setRecoveryAttempt((value) => value + 1);
+      return;
+    }
+    if (!topic.trim() || !courseId) return;
+    if (pendingCreations.has(learner.id)) {
+      setCreationAttempt((value) => value + 1);
+      return;
+    }
     setGenerating(true);
-    generatingRef.current = true;
     setError(null);
     setEvents([]);
     setResources([]);
     onWorkspaceChange({
-      activeTopic: topic,
+      activeTopic: topic.trim(),
+      sourceCourseId: courseId,
       latestRunId: null,
       latestRunStatus: "queued",
       resourceCount: 0,
@@ -186,43 +326,36 @@ export default function StudioPage({
       lastAssessmentScore: null,
       lastAssessmentAt: null,
     });
-    try {
-      const run = await api.createRun(learner.id, topic, courseId || undefined);
-      onWorkspaceChange({
-        latestRunId: run.id,
-        latestRunStatus: "queued",
-      });
-      await api.streamRun(run.id, (event) => {
-        setEvents((current) =>
-          current.some((item) => item.sequence === event.sequence)
-            ? current
-            : [...current, event],
-        );
-        if (event.data.resource?.id) {
-          setResources((current) => [...current, event.data.resource!]);
-        }
-        if (event.phase === "run" && event.status === "running") {
-          onWorkspaceChange({ latestRunStatus: "running" });
-        }
-      });
-      const snapshot = await api.getRun(run.id);
-      setEvents(snapshot.events);
-      setResources(snapshot.resources);
-      onWorkspaceChange({
-        latestRunStatus: snapshot.status as WorkspaceState["latestRunStatus"],
-        resourceCount: snapshot.resources.length,
-      });
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "资源生成失败");
-      onWorkspaceChange({ latestRunStatus: "failed" });
-    } finally {
-      generatingRef.current = false;
-      setGenerating(false);
-    }
+    const pending: PendingCreation = {
+      topic: topic.trim(),
+      courseId,
+      promise: api.createRun(learner.id, topic.trim(), courseId),
+    };
+    void pending.promise.catch(() => undefined);
+    pendingCreations.set(learner.id, pending);
+    creation.current = pending;
+    setCreationAttempt((value) => value + 1);
+  };
+
+  const changeContext = (patch: Partial<WorkspaceState>) => {
+    if (generating || creation.current) return;
+    setResources([]);
+    setEvents([]);
+    setError(null);
+    setRecoverable(false);
+    onWorkspaceChange({
+      ...patch,
+      latestRunId: null,
+      latestRunStatus: "idle",
+      resourceCount: 0,
+      pathGenerated: false,
+      lastAssessmentScore: null,
+      lastAssessmentAt: null,
+    });
   };
 
   const completed = resources.filter((resource) => resource.status === "verified").length;
-  const progress = generating ? Math.max(8, Math.round((events.length / 10) * 100)) : completed ? 100 : 0;
+  const progress = generating ? Math.min(95, Math.max(8, Math.round((events.length / 10) * 100))) : Math.round(completed / 6 * 100);
   const failed =
     workspace.latestRunStatus === "failed" || Boolean(error);
   const selectedCourse =
@@ -245,8 +378,14 @@ export default function StudioPage({
             知识来源
             <select
               value={courseId}
-              onChange={(event) => setCourseId(event.target.value)}
+              disabled={generating}
+              onChange={(event) => {
+                const value = event.target.value;
+                setCourseId(value);
+                changeContext({ sourceCourseId: value });
+              }}
             >
+              {viewingLegacyRun ? <option value="">历史资源（未绑定文件夹）</option> : null}
               {courses.map((course) => (
                 <option value={course.id} key={course.id}>
                   {course.title}
@@ -259,10 +398,11 @@ export default function StudioPage({
             <input
               list="learning-topic-options"
               value={topic}
+              disabled={generating}
               onChange={(event) => {
                 const nextTopic = event.target.value;
                 setTopic(nextTopic);
-                onWorkspaceChange({ activeTopic: nextTopic });
+                changeContext({ activeTopic: nextTopic });
               }}
               placeholder="输入课程知识点"
             />
@@ -274,13 +414,15 @@ export default function StudioPage({
           </label>
           <button
             className="primary-button"
-            disabled={generating || !canGenerate}
+            disabled={generating || (!recoverable && !canGenerate)}
             onClick={generate}
           >
             {generating ? <LoaderCircle className="spin" size={17} /> : <Sparkles size={17} />}
             {generating
               ? "智能体协作中"
-              : failed
+              : recoverable
+                ? "恢复生成进度"
+                : failed
                 ? "重试生成六类资源"
                 : "生成六类资源"}
           </button>
@@ -289,7 +431,9 @@ export default function StudioPage({
 
       <div className="studio-knowledge-context">
         <Sparkles size={16} />
-        {selectedCourse ? (
+        {viewingLegacyRun ? (
+          <span>正在查看历史资源。选择知识文件夹后，可用该文件夹生成新的学习内容。</span>
+        ) : selectedCourse ? (
           (selectedCourse.knowledgeCount ?? 0) > 0 ? (
             <span>
               将使用《{selectedCourse.title}》中的{" "}
@@ -340,7 +484,7 @@ export default function StudioPage({
           <AgentTimeline events={events} />
         </aside>
         <section className="resource-workspace">
-          <ResourcePanel resources={resources} />
+          <ResourcePanel resources={resources} incomplete={workspace.latestRunStatus === "partial"} />
         </section>
       </div>
 

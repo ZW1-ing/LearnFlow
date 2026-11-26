@@ -116,6 +116,29 @@ test("failed resource download shows an error instead of silently stopping", asy
   });
 });
 
+test("offline resources disclose their origin and the limited verification", () => {
+  render(<ResourcePanel resources={[{
+    ...documentResource,
+    metadata: { generated_by: "offline" },
+  }]} />);
+
+  expect(screen.getByText("离线示例")).toBeInTheDocument();
+  expect(screen.getByText("格式与引用已检查")).toBeInTheDocument();
+  expect(screen.queryByText("已通过质检")).not.toBeInTheDocument();
+});
+
+test("a failed resource shows its reason and offers no download or empty renderer", () => {
+  render(<ResourcePanel resources={[{
+    ...documentResource,
+    type: "mindmap",
+    status: "failed",
+    content: { message: "资料不足，请补充资料后重试。" },
+  }]} />);
+
+  expect(screen.getByRole("alert")).toHaveTextContent("资料不足");
+  expect(screen.queryByRole("button", { name: "下载" })).not.toBeInTheDocument();
+});
+
 test("changing the studio topic writes it to shared workspace state", () => {
   const onWorkspaceChange = vi.fn();
   render(
@@ -133,7 +156,11 @@ test("changing the studio topic writes it to shared workspace state", () => {
     target: { value: "机器学习" },
   });
 
-  expect(onWorkspaceChange).toHaveBeenCalledWith({ activeTopic: "机器学习" });
+  expect(onWorkspaceChange).toHaveBeenCalledWith(expect.objectContaining({
+    activeTopic: "机器学习",
+    latestRunId: null,
+    resourceCount: 0,
+  }));
 });
 
 test("failed resource generation turns the primary action into a retry", async () => {

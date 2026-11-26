@@ -4,6 +4,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from .knowledge_domain import KnowledgeChunk
+
 
 class Source(BaseModel):
     title: str
@@ -77,8 +79,33 @@ def _phrase_signal(term: str, text: str) -> float:
 
 
 class KnowledgeBase:
-    def __init__(self, root: Path):
-        self._chunks = self._load(root)
+    def __init__(
+        self,
+        root: Path | None = None,
+        *,
+        sources: list[KnowledgeChunk] | None = None,
+        course_title: str = "人工智能导论",
+    ):
+        self._course_title = course_title
+        self._minimum_score = 0.3 if sources is not None else 0.12
+        self._chunks = (
+            [
+                _Chunk(
+                    text=source.excerpt,
+                    source=Source(
+                        title=source.asset_title,
+                        module=source.course_title,
+                        knowledge_point=source.title,
+                        path=source.asset_id,
+                    ),
+                    ngrams=_ngrams(f"{source.title} {source.excerpt}"),
+                )
+                for source in sources
+                if source.excerpt.strip()
+            ]
+            if sources is not None
+            else self._load(root) if root is not None else []
+        )
 
     def _load(self, root: Path) -> list[_Chunk]:
         chunks: list[_Chunk] = []
@@ -120,7 +147,7 @@ class KnowledgeBase:
             phrase_signal = _phrase_signal(term, chunk.text)
             length_penalty = 0.03 * max(0, len(_normalize(chunk.text)) - 120) / 100
             score = max(0, lexical_score + phrase_signal - length_penalty)
-            if score >= 0.12:
+            if score >= self._minimum_score:
                 scored.append(
                     RetrievedChunk(text=chunk.text, source=chunk.source, score=score)
                 )
@@ -137,7 +164,10 @@ class KnowledgeBase:
         hits = self.search(query)
         if not hits:
             return TutorAnswer(
-                text="当前课程知识库没有足够依据回答这个问题。请换一个《人工智能导论》相关问题。",
+                text=(
+                    "当前课程知识库没有足够依据回答这个问题。"
+                    f"请补充资料，或换一个《{self._course_title}》相关问题。"
+                ),
                 refused=True,
                 refusal_reason="insufficient_evidence",
             )

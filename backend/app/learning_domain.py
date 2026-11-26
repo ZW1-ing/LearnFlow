@@ -51,6 +51,7 @@ class LearningConnection(CamelModel):
 class StoredConnection(LearningConnection):
     cookies: dict[str, str] | None = Field(default=None, exclude=True)
     account_fingerprint: str | None = Field(default=None, exclude=True)
+    connection_generation: str | None = Field(default=None, exclude=True, repr=False)
 
 
 class PreviewFile(CamelModel):
@@ -68,6 +69,8 @@ class PreviewCourse(CamelModel):
     id: str
     title: str
     teacher: str = ""
+    cpi: str = Field(default="", exclude=True, repr=False)
+    contents_read_at: str | None = Field(default=None, exclude=True, repr=False)
     documents: list[PreviewFile] = Field(default_factory=list)
     video_links: list[str] = Field(default_factory=list)
 
@@ -81,6 +84,7 @@ class ImportPreview(CamelModel):
     generated_at: str = Field(default_factory=utc_now)
     expires_at: str
     archive_relpath: str | None = Field(default=None, exclude=True)
+    connection_generation: str | None = Field(default=None, exclude=True, repr=False)
 
 
 class ImportJobItem(CamelModel):

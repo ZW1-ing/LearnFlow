@@ -800,6 +800,22 @@ class KnowledgeStore:
             row["original_name"],
         )
 
+    def list_course_chunks(
+        self,
+        course_id: str,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+    ) -> list[KnowledgeChunk]:
+        with self._lock:
+            rows = self.connection.execute(
+                self._chunk_select()
+                + """
+                WHERE c.course_id = ? AND a.workspace_id = ?
+                ORDER BY c.created_at DESC, c.rowid DESC
+                """,
+                (course_id, workspace_id),
+            ).fetchall()
+        return [self._chunk_from_row(row) for row in rows]
+
     def search(
         self,
         query: str,

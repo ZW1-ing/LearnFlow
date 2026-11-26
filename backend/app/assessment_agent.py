@@ -55,25 +55,58 @@ class AssessmentResult(BaseModel):
     recommendation: str
 
 
+def resolve_knowledge_point(
+    question: dict,
+    known_points: set[str],
+    fallback: str | None = None,
+) -> str | None:
+    # Only legacy questions with no mapping field may use the run-level fallback.
+    candidate = question.get("knowledge_point", fallback)
+    if isinstance(candidate, str) and candidate.strip() in known_points:
+        return candidate.strip()
+    return None
+
+
 class AssessmentAgent:
-    def public_questions(self) -> list[dict]:
+    def public_questions(self, questions: list[dict] | None = None) -> list[dict]:
+        items = questions if questions is not None else QUESTIONS
         return [
-            {key: value for key, value in question.items() if key != "answer"}
-            for question in QUESTIONS
+            {
+                key: value
+                for key, value in question.items()
+                if key not in {"answer", "explanation"}
+            }
+            for question in items
         ]
 
-    def grade(self, profile: LearnerProfile, answers: dict[str, int]) -> AssessmentResult:
-        if set(answers) != {question["id"] for question in QUESTIONS}:
+    def grade(
+        self,
+        profile: LearnerProfile,
+        answers: dict[str, int],
+        questions: list[dict] | None = None,
+        course_id: str | None = None,
+    ) -> AssessmentResult:
+        items = questions if questions is not None else QUESTIONS
+        if not items or set(answers) != {question["id"] for question in items}:
             raise ValueError("answers_must_cover_all_questions")
+        if any(
+            type(answers[question["id"]]) is not int
+            or not 0 <= answers[question["id"]] < len(question["options"])
+            for question in items
+        ):
+            raise ValueError("answer_index_out_of_range")
 
         totals: dict[str, int] = {}
         correct: dict[str, int] = {}
         correct_count = 0
-        for question in QUESTIONS:
-            point = question["knowledge_point"]
-            totals[point] = totals.get(point, 0) + 1
+        for question in items:
+            label = question.get("knowledge_point")
+            point = f"{course_id}:{label}" if course_id and label else label
+            if point:
+                totals[point] = totals.get(point, 0) + 1
             if answers[question["id"]] == question["answer"]:
-                correct[point] = correct.get(point, 0) + 1
+                if point:
+                    correct[point] = correct.get(point, 0) + 1
                 correct_count += 1
 
         mastery = dict(profile.mastery)
@@ -81,7 +114,7 @@ class AssessmentAgent:
             ratio = correct.get(point, 0) / total
             mastery[point] = round(0.3 + 0.65 * ratio, 2)
 
-        score = round(correct_count / len(QUESTIONS) * 100)
+        score = round(correct_count / len(items) * 100)
         updated_profile = profile.model_copy(update={"mastery": mastery})
         recommendation = (
             "掌握较稳，可以进入项目实战并尝试迁移题。"
@@ -91,8 +124,15 @@ class AssessmentAgent:
         return AssessmentResult(
             score=score,
             correct_count=correct_count,
-            total=len(QUESTIONS),
-            mastery=mastery,
+            total=len(items),
+            mastery=(
+                {
+                    point[len(course_id) + 1 :]: mastery[point]
+                    for point in totals
+                }
+                if course_id
+                else mastery
+            ),
             updated_profile=updated_profile,
             recommendation=recommendation,
         )

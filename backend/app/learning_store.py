@@ -68,6 +68,7 @@ class LearningStore:
                     user_id TEXT NOT NULL,
                     remote_nickname TEXT,
                     account_fingerprint TEXT,
+                    connection_generation TEXT,
                     status TEXT NOT NULL,
                     session_nonce BLOB,
                     session_ciphertext BLOB,
@@ -84,6 +85,7 @@ class LearningStore:
                     workspace_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
                     archive_relpath TEXT,
+                    connection_generation TEXT,
                     expires_at TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
@@ -97,6 +99,8 @@ class LearningStore:
                     external_id TEXT NOT NULL,
                     title TEXT NOT NULL,
                     teacher TEXT NOT NULL DEFAULT '',
+                    cpi TEXT NOT NULL DEFAULT '',
+                    contents_read_at TEXT,
                     video_links_json TEXT NOT NULL,
                     position INTEGER NOT NULL,
                     PRIMARY KEY (preview_id, id)
@@ -170,9 +174,57 @@ class LearningStore:
                 """
             )
             self._ensure_column(
+                "learning_connections",
+                "connection_generation",
+                "TEXT",
+            )
+            self.connection.execute(
+                """
+                UPDATE learning_connections
+                SET connection_generation = lower(hex(randomblob(16)))
+                WHERE connection_generation IS NULL
+                """
+            )
+            self._ensure_column(
                 "learning_previews",
                 "archive_relpath",
                 "TEXT",
+            )
+            self._ensure_column(
+                "learning_previews",
+                "connection_generation",
+                "TEXT",
+            )
+            self._ensure_column(
+                "learning_preview_courses",
+                "cpi",
+                "TEXT NOT NULL DEFAULT ''",
+            )
+            self._ensure_column(
+                "learning_preview_courses",
+                "contents_read_at",
+                "TEXT",
+            )
+            # Legacy nonempty snapshots prove a read; empty ones may be unread.
+            self.connection.execute(
+                """
+                UPDATE learning_preview_courses
+                SET contents_read_at = (
+                    SELECT p.created_at FROM learning_previews p
+                    WHERE p.id = learning_preview_courses.preview_id
+                )
+                WHERE contents_read_at IS NULL
+                  AND (
+                      video_links_json != '[]'
+                      OR EXISTS (
+                          SELECT 1 FROM learning_preview_files f
+                          WHERE f.preview_id = learning_preview_courses.preview_id
+                            AND f.course_id = learning_preview_courses.id
+                            AND f.workspace_id = learning_preview_courses.workspace_id
+                            AND f.user_id = learning_preview_courses.user_id
+                      )
+                  )
+                """
             )
             self._ensure_column(
                 "learning_preview_files",
@@ -236,19 +288,21 @@ class LearningStore:
                 None,
             )
         now = utc_now()
+        connection_generation = uuid4().hex
         with self._lock, self.connection:
             self.connection.execute(
                 """
                 INSERT INTO learning_connections
                     (provider, workspace_id, user_id, remote_nickname,
-                     account_fingerprint, status, session_nonce,
+                     account_fingerprint, connection_generation, status, session_nonce,
                      session_ciphertext, key_version, expires_at,
                      last_synced_at, created_at, updated_at)
-                VALUES ('chaoxing', ?, ?, ?, ?, 'connected', ?, ?, 1, ?,
+                VALUES ('chaoxing', ?, ?, ?, ?, ?, 'connected', ?, ?, 1, ?,
                         NULL, ?, ?)
                 ON CONFLICT(workspace_id, user_id, provider) DO UPDATE SET
                     remote_nickname = excluded.remote_nickname,
                     account_fingerprint = excluded.account_fingerprint,
+                    connection_generation = excluded.connection_generation,
                     status = excluded.status,
                     session_nonce = excluded.session_nonce,
                     session_ciphertext = excluded.session_ciphertext,
@@ -261,6 +315,7 @@ class LearningStore:
                     user_id,
                     remote_nickname,
                     account_fingerprint,
+                    connection_generation,
                     nonce,
                     ciphertext,
                     expiry.isoformat(),
@@ -274,6 +329,24 @@ class LearningStore:
         return LearningConnection.model_validate(
             loaded.model_dump(exclude={"cookies", "account_fingerprint"})
         )
+
+    def _require_connection_generation(
+        self,
+        workspace_id: str,
+        user_id: str,
+        connection_generation: str,
+    ) -> None:
+        row = self.connection.execute(
+            """
+            SELECT 1 FROM learning_connections
+            WHERE workspace_id = ? AND user_id = ? AND provider = 'chaoxing'
+              AND connection_generation = ? AND status = 'connected'
+              AND expires_at > ?
+            """,
+            (workspace_id, user_id, connection_generation, utc_now()),
+        ).fetchone()
+        if row is None:
+            raise ValueError("session_expired")
 
     def load_connection(
         self,
@@ -296,6 +369,7 @@ class LearningStore:
             provider="chaoxing",
             remote_nickname=row["remote_nickname"],
             account_fingerprint=row["account_fingerprint"],
+            connection_generation=row["connection_generation"],
             status=row["status"],
             expires_at=row["expires_at"],
             last_synced_at=row["last_synced_at"],
@@ -384,33 +458,48 @@ class LearningStore:
         self,
         workspace_id: str,
         user_id: str,
+        *,
+        connection_generation: str | None = None,
     ) -> dict[str, PreviewCourse]:
-        """Return the most recently fetched documents, keyed by course id.
+        """Return the latest completed course reads, keyed by course id.
 
         Reading a course's chapters is expensive (one request per chapter), so
-        re-opening the dialog creates a fresh preview that must not throw that
-        work away. Only the newest preview per course is considered.
+        re-opening the dialog retains that work only for the active connection.
+        Historical previews remain readable as import job snapshots.
         """
+        connection = self.load_connection(workspace_id, user_id)
+        if connection is None or connection.status != "connected":
+            return {}
+        generation = connection_generation or connection.connection_generation
+        if generation is None or generation != connection.connection_generation:
+            return {}
         with self._lock:
             course_rows = self.connection.execute(
                 """
-                SELECT c.id, c.external_id, c.title, c.teacher,
+                SELECT c.id, c.external_id, c.title, c.teacher, c.cpi,
+                       c.contents_read_at,
                        c.video_links_json, c.preview_id,
                        p.created_at
                   FROM learning_preview_courses c
                   JOIN learning_previews p ON p.id = c.preview_id
                  WHERE c.workspace_id = ? AND c.user_id = ?
-                 ORDER BY p.created_at DESC
+                   AND p.archive_relpath IS NULL
+                   AND p.connection_generation = ?
+                   AND c.contents_read_at IS NOT NULL
+                 ORDER BY c.contents_read_at DESC, p.rowid DESC
                 """,
-                (workspace_id, user_id),
+                (workspace_id, user_id, generation),
             ).fetchall()
             file_rows = self.connection.execute(
                 """
-                SELECT * FROM learning_preview_files
-                 WHERE workspace_id = ? AND user_id = ?
-                 ORDER BY course_id, position
+                SELECT f.* FROM learning_preview_files f
+                  JOIN learning_previews p ON p.id = f.preview_id
+                 WHERE f.workspace_id = ? AND f.user_id = ?
+                   AND p.archive_relpath IS NULL
+                   AND p.connection_generation = ?
+                 ORDER BY f.course_id, f.position
                 """,
-                (workspace_id, user_id),
+                (workspace_id, user_id, generation),
             ).fetchall()
 
         files_by_preview: dict[tuple[str, str], list[PreviewFile]] = {}
@@ -437,12 +526,12 @@ class LearningStore:
                 continue
             documents = files_by_preview.get((row["preview_id"], row["id"]), [])
             videos = json.loads(row["video_links_json"] or "[]")
-            if not documents and not videos:
-                continue
             contents[external] = PreviewCourse(
                 id=external,
                 title=row["title"],
                 teacher=row["teacher"],
+                cpi=row["cpi"],
+                contents_read_at=row["contents_read_at"],
                 documents=documents,
                 video_links=videos,
             )
@@ -457,36 +546,52 @@ class LearningStore:
         expires_at: str,
         archive_relpath: str | None = None,
         preview_id: str | None = None,
+        connection_generation: str | None = None,
     ) -> ImportPreview:
         expiry = _parse_expiry(expires_at)
         if expiry <= datetime.now(UTC):
             raise ValueError("invalid_expiry")
         preview_id = preview_id or uuid4().hex
+        if archive_relpath is None and connection_generation is None:
+            connection = self.load_connection(workspace_id, user_id)
+            if connection is not None and connection.status == "connected":
+                connection_generation = connection.connection_generation
         now = utc_now()
         with self._lock, self.connection:
+            if archive_relpath is None and connection_generation is not None:
+                self._require_connection_generation(
+                    workspace_id, user_id, connection_generation
+                )
             self.connection.execute(
                 """
                 INSERT INTO learning_previews
-                    (id, workspace_id, user_id, archive_relpath,
+                    (id, workspace_id, user_id, archive_relpath, connection_generation,
                      expires_at, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     preview_id,
                     workspace_id,
                     user_id,
                     archive_relpath,
+                    connection_generation if archive_relpath is None else None,
                     expiry.isoformat(),
                     now,
                 ),
             )
             for course_position, course in enumerate(courses):
+                contents_read_at = course.contents_read_at
+                if contents_read_at is None and (
+                    course.documents or course.video_links
+                ):
+                    contents_read_at = now
                 self.connection.execute(
                     """
                     INSERT INTO learning_preview_courses
                         (id, preview_id, workspace_id, user_id, external_id,
-                         title, teacher, video_links_json, position)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         title, teacher, cpi, contents_read_at,
+                         video_links_json, position)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         course.id,
@@ -496,6 +601,8 @@ class LearningStore:
                         course.id,
                         course.title,
                         course.teacher,
+                        course.cpi,
+                        contents_read_at,
                         json.dumps(course.video_links, ensure_ascii=False),
                         course_position,
                     ),
@@ -540,6 +647,7 @@ class LearningStore:
         user_id: str,
         documents: list[PreviewFile],
         video_links: list[str],
+        connection_generation: str | None = None,
     ) -> None:
         """Swap in the documents fetched for one preview course.
 
@@ -549,6 +657,10 @@ class LearningStore:
         it.
         """
         with self._lock, self.connection:
+            if connection_generation is not None:
+                self._require_connection_generation(
+                    workspace_id, user_id, connection_generation
+                )
             row = self.connection.execute(
                 """
                 SELECT 1 FROM learning_preview_courses
@@ -565,10 +677,12 @@ class LearningStore:
                 (preview_id, course_id),
             )
             self.connection.execute(
-                "UPDATE learning_preview_courses SET video_links_json = ?"
+                "UPDATE learning_preview_courses"
+                " SET video_links_json = ?, contents_read_at = ?"
                 " WHERE id = ? AND preview_id = ?",
                 (
                     json.dumps(video_links, ensure_ascii=False),
+                    utc_now(),
                     course_id,
                     preview_id,
                 ),
@@ -656,6 +770,8 @@ class LearningStore:
                 id=row["external_id"],
                 title=row["title"],
                 teacher=row["teacher"],
+                cpi=row["cpi"],
+                contents_read_at=row["contents_read_at"],
                 documents=by_course.get(row["id"], []),
                 video_links=json.loads(row["video_links_json"]),
             )
@@ -675,6 +791,7 @@ class LearningStore:
             generated_at=preview["created_at"],
             expires_at=preview["expires_at"],
             archive_relpath=preview["archive_relpath"],
+            connection_generation=preview["connection_generation"],
         )
 
     def create_job(

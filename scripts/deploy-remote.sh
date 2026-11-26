@@ -26,6 +26,13 @@ rsync -a \
   --exclude='.pytest_cache/' \
   --exclude='build/' \
   --exclude='*.egg-info/' \
+  --exclude='.git/' \
+  --exclude='.env' \
+  --exclude='.env.*' \
+  --exclude='*.key' \
+  --exclude='*.pem' \
+  --exclude='*.sqlite3*' \
+  --exclude='*.db' \
   --exclude='._*' \
   --exclude='.DS_Store' \
   --exclude='data/runtime/' \

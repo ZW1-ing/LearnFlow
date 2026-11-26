@@ -6,10 +6,11 @@ import {
   FolderPlus,
   LibraryBig,
   LoaderCircle,
-  Plus,
+  Search,
   Sparkles,
   Tags,
 } from "lucide-react";
+import { useState, type FormEvent } from "react";
 
 import type { KnowledgeOverview } from "../types";
 
@@ -21,6 +22,8 @@ interface Props {
   onOpenCourse: (courseId: string) => void;
   onOpenAsset: (assetId: string) => void;
   onOpenKnowledge: () => void;
+  onSearch?: (query: string, tag?: string | null) => void;
+  onOpenCourses?: () => void;
   onCreateCourse: () => void;
   onRefresh?: () => void;
 }
@@ -40,9 +43,19 @@ export default function KnowledgeDashboardPage({
   onOpenCourse,
   onOpenAsset,
   onOpenKnowledge,
+  onSearch,
+  onOpenCourses,
   onCreateCourse,
   onRefresh,
 }: Props) {
+  const [query, setQuery] = useState("");
+  const submitSearch = (event: FormEvent) => {
+    event.preventDefault();
+    if (!query.trim()) return;
+    if (onSearch) onSearch(query.trim());
+    else onOpenKnowledge();
+  };
+
   if (loading && !overview) {
     return (
       <div className="loading-panel knowledge-dashboard-loading">
@@ -50,6 +63,13 @@ export default function KnowledgeDashboardPage({
         正在构建你的个人知识空间
       </div>
     );
+  }
+
+  if (error && !overview) {
+    return <div className="error-panel" role="alert">
+      {error}
+      {onRefresh ? <button className="secondary-button" onClick={onRefresh}>重新加载</button> : null}
+    </div>;
   }
 
   const empty = !overview || overview.courseCount === 0;
@@ -67,19 +87,14 @@ export default function KnowledgeDashboardPage({
 
   return (
     <div className="page-stack knowledge-dashboard">
-      <section className="knowledge-hero">
-        <div>
-          <span className="eyebrow">PERSONAL KNOWLEDGE WORKSPACE</span>
-          <h2>个人知识工作台</h2>
-          <p>
-            把自己的学习资料、课堂照片和笔记整理成可搜索的知识文件夹，
-            再让学习智能体基于这些真实内容生成资源、路径与辅导。
-          </p>
-        </div>
-        <button className="primary-button" onClick={onCapture}>
-          <Plus size={17} />
-          添加知识
-        </button>
+      <section className="dashboard-command-bar">
+        <form role="search" aria-label="搜索个人资料" onSubmit={submitSearch}>
+          <Search size={20} />
+          <input aria-label="搜索个人资料" value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="搜索资料、笔记或知识点" />
+          <button type="submit" disabled={!query.trim()}>搜索</button>
+        </form>
       </section>
 
       {error ? (
@@ -133,15 +148,16 @@ export default function KnowledgeDashboardPage({
             <div className="knowledge-panel">
               <div className="knowledge-panel-heading">
                 <div>
-                  <span className="eyebrow">KNOWLEDGE FOLDERS</span>
                   <h2>我的文件夹</h2>
+                  <small>{data.courseCount} 个文件夹</small>
                 </div>
                 <button className="text-button" onClick={onCreateCourse}>
+                  <FolderPlus size={16} />
                   新建文件夹
                 </button>
               </div>
               <div className="knowledge-course-list">
-                {data.courses.map((course) => (
+                {data.courses.slice(0, 6).map((course) => (
                   <button
                     className="knowledge-course-row"
                     key={course.id}
@@ -163,12 +179,16 @@ export default function KnowledgeDashboardPage({
                   </button>
                 ))}
               </div>
+              {data.courses.length > 6 && onOpenCourses ? (
+                <button className="text-button dashboard-view-all" onClick={onOpenCourses}>
+                  查看全部 {data.courseCount} 个文件夹 <ArrowRight size={15} />
+                </button>
+              ) : null}
             </div>
 
             <div className="knowledge-panel recent-panel">
               <div className="knowledge-panel-heading">
                 <div>
-                  <span className="eyebrow">RECENT CAPTURES</span>
                   <h2>最近添加</h2>
                 </div>
                 <button className="text-button" onClick={onOpenKnowledge}>
@@ -177,7 +197,7 @@ export default function KnowledgeDashboardPage({
               </div>
               {data.recentAssets.length ? (
                 <div className="recent-asset-list">
-                  {data.recentAssets.slice(0, 4).map((asset) => (
+                  {data.recentAssets.slice(0, 6).map((asset) => (
                     <button
                       key={asset.id}
                       onClick={() => onOpenAsset(asset.id)}
@@ -201,7 +221,8 @@ export default function KnowledgeDashboardPage({
               ) : (
                 <div className="recent-empty">
                   <FilePlus2 size={24} />
-                  <p>还没有新资料，点击“添加知识”开始。</p>
+                  <p>还没有资料</p>
+                  <button className="text-button" onClick={onCapture}>添加第一份资料</button>
                 </div>
               )}
             </div>
@@ -215,7 +236,7 @@ export default function KnowledgeDashboardPage({
               </div>
               <div>
                 {data.topTags.map((tag) => (
-                  <button key={tag} onClick={onOpenKnowledge}>
+                  <button key={tag} onClick={() => onSearch ? onSearch("", tag) : onOpenKnowledge()}>
                     {tag}
                   </button>
                 ))}

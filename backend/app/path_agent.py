@@ -1,8 +1,10 @@
+import hashlib
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
 from .domain import Learner, utc_now
+from .knowledge_domain import Course, KnowledgeChunk
 
 
 class PathNode(BaseModel):
@@ -71,6 +73,10 @@ class PathAgent:
         if weak_point in topics:
             topics.remove(weak_point)
             topics.insert(1, weak_point)
+        topics[1:] = sorted(
+            topics[1:],
+            key=lambda point: profile.mastery.get(point, 0.5),
+        )
 
         resource_types = ["document", "mindmap"]
         if "题" in preference or goal == "准备考试":
@@ -94,6 +100,12 @@ class PathAgent:
                     recommendation=(
                         f"因为你的目标是“{goal}”，且当前需要加强“{weak_point}”，"
                         f"本节点优先使用{preference}类资源。"
+                        + (
+                            f"测评掌握度为 {round(profile.mastery[topic] * 100)}%，"
+                            "后续练习会优先巩固掌握度较低的知识点。"
+                            if topic in profile.mastery
+                            else ""
+                        )
                     ),
                     resource_types=resource_types,
                 )
@@ -114,6 +126,63 @@ class PathAgent:
             adjustment_note=(
                 f"路径已依据“{goal}”和薄弱点“{weak_point}”重排；"
                 "完成练习后系统会再次调整。"
+            ),
+        )
+
+    def build_personal(
+        self,
+        learner: Learner,
+        course: Course,
+        sources: list[KnowledgeChunk],
+        completed: set[str],
+        topic: str | None = None,
+    ) -> LearningPath:
+        points = list(dict.fromkeys(source.title for source in sources))
+        mastery = learner.profile.mastery
+        points.sort(
+            key=lambda point: (
+                mastery.get(f"{course.id}:{point}", 0.5),
+                0 if topic and topic in point else 1,
+            )
+        )
+        preference_dimension = learner.profile.dimensions.get("资源偏好")
+        preference = preference_dimension.value if preference_dimension else "讲解和图解"
+        nodes = []
+        for point in points:
+            digest = hashlib.sha256(f"{course.id}:{point}".encode()).hexdigest()[:20]
+            node_id = f"course-{digest}"
+            score = mastery.get(f"{course.id}:{point}")
+            recommendation = (
+                f"依据《{course.title}》中“{point}”的个人资料，使用{preference}进行学习。"
+            )
+            recommendation += (
+                f"测评掌握度为 {round(score * 100)}%，"
+                + ("建议先补强再复测。" if score < 0.8 else "可结合应用练习巩固。")
+                if score is not None
+                else "尚未测评，可先阅读来源并进行自检。"
+            )
+            nodes.append(
+                PathNode(
+                    id=node_id,
+                    title=point,
+                    topic=point,
+                    status=self._status(node_id, completed),
+                    dependency=None,
+                    recommendation=recommendation,
+                    resource_types=["document", "mindmap", "quiz"],
+                )
+            )
+        first_open = next((node for node in nodes if node.status != "completed"), None)
+        if first_open is not None:
+            first_open.status = "current"
+        return LearningPath(
+            learner_id=learner.id,
+            title=f"{learner.name}的《{course.title}》学习路径",
+            nodes=nodes,
+            adjustment_note=(
+                "根据课程资料和测评掌握度安排学习顺序；手动完成的节点会保留。"
+                if nodes
+                else "当前课程还没有可读取的知识片段，请先添加笔记或上传可解析的资料。"
             ),
         )
 

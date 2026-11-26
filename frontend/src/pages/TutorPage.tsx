@@ -7,11 +7,11 @@ import {
   ShieldAlert,
   Sparkles,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 
 import { api } from "../api";
-import type { Learner, TutorAnswer } from "../types";
+import type { Course, Learner, TutorAnswer } from "../types";
 import type { WorkspaceState, WorkspaceTarget } from "../workspace";
 
 interface Props {
@@ -19,6 +19,7 @@ interface Props {
   onNeedLearner: () => void;
   workspace: WorkspaceState;
   onNavigate: (target: WorkspaceTarget) => void;
+  courses?: Course[];
 }
 
 interface Turn {
@@ -37,11 +38,26 @@ export default function TutorPage({
   onNeedLearner,
   workspace,
   onNavigate,
+  courses,
 }: Props) {
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const sourceCourseId = workspace.sourceCourseId;
+  const activeTopic = workspace.activeTopic;
+
+  useEffect(() => {
+    setTurns([]);
+    setQuestion("");
+    setError(null);
+    setAsking(false);
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [learner?.id, sourceCourseId, activeTopic]);
 
   if (!learner) {
     return (
@@ -56,27 +72,59 @@ export default function TutorPage({
     );
   }
 
+  if (learner.persona_id === null && !sourceCourseId) {
+    return (
+      <div className="empty-page">
+        <CircleHelp size={28} />
+        <h2>先选择知识来源</h2>
+        <p>选择个人知识文件夹后，就可以围绕自己的资料提问。</p>
+        <button className="primary-button" onClick={() => onNavigate("studio")}>
+          选择学习资料
+        </button>
+      </div>
+    );
+  }
+
   const ask = async (value?: string) => {
     const text = (value ?? question).trim();
-    if (!text || asking) return;
+    if (!text || request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
     setQuestion("");
     setAsking(true);
     setError(null);
     const turnIndex = turns.length;
     setTurns((current) => [...current, { question: text, answer: null }]);
     try {
-      const answer = await api.askTutor(learner.id, text);
+      const answer = await api.askTutor(learner.id, text, sourceCourseId
+        ? { courseId: sourceCourseId, topic: activeTopic || undefined }
+        : undefined, controller.signal);
+      if (controller.signal.aborted || request.current !== controller) return;
       setTurns((current) =>
         current.map((turn, index) => (index === turnIndex ? { ...turn, answer } : turn)),
       );
     } catch {
+      if (controller.signal.aborted || request.current !== controller) return;
       setTurns((current) => current.slice(0, -1));
       setQuestion(text);
       setError("提问失败，可能是课程服务暂时不可用。请稍后重试。");
     } finally {
-      setAsking(false);
+      if (!controller.signal.aborted && request.current === controller) {
+        setAsking(false);
+        request.current = null;
+      }
     }
   };
+
+  const sourceTitle = courses?.find((course) => course.id === sourceCourseId)?.title
+    ?? (sourceCourseId ? "当前个人知识文件夹" : "人工智能导论");
+  const topicSuggestions = sourceCourseId
+    ? [
+        `${activeTopic || sourceTitle}有哪些核心概念？`,
+        `请结合资料解释${activeTopic || sourceTitle}。`,
+        "这份资料中有哪些需要注意的易错点？",
+      ]
+    : suggestions;
 
   return (
     <div className="tutor-layout">
@@ -85,7 +133,7 @@ export default function TutorPage({
           <div>
             <span className="eyebrow">GROUNDED TUTOR</span>
             <h2>先找证据，再回答</h2>
-            <p>回答来自《人工智能导论》知识库；依据不足时系统会拒绝编造。</p>
+            <p>回答来自《{sourceTitle}》知识库；依据不足时系统会拒绝编造。</p>
           </div>
           <span className="verified">
             <BookMarked size={16} />
@@ -102,8 +150,8 @@ export default function TutorPage({
               <h3>从一个具体问题开始</h3>
               <p>每个答案都会展示检索到的课程来源。</p>
               <div className="suggestion-list">
-                {suggestions.map((item) => (
-                  <button key={item} onClick={() => ask(item)}>
+                {topicSuggestions.map((item) => (
+                  <button key={item} disabled={asking} onClick={() => ask(item)}>
                     {item}
                   </button>
                 ))}
@@ -197,7 +245,7 @@ export default function TutorPage({
         <span className="eyebrow">SAFETY BOUNDARY</span>
         <h3>可追溯回答</h3>
         <p>
-          系统对问题先做安全检查，再按中文 n-gram 检索课程资料。低相关度、提示注入与无依据问题不会强答。
+          回答只使用当前知识来源中的证据；资料不足时会明确说明，并建议补充相关内容。
         </p>
         <ul>
           <li>答案展示课程来源</li>

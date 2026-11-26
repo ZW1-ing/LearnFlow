@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
 import App from "../src/App";
+import { createDefaultWorkspace, saveWorkspace, workspaceStorageKey } from "../src/workspace";
 import type {
   AuthContext,
   Course,
@@ -81,6 +82,10 @@ function installApi(
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith("/auth/me")) return response(authContext);
+      if (url.endsWith("/health")) return response({ status: "ok", model_mode: "mock" });
+      if (url.endsWith("/learners/current")) {
+        return response({ learner: null, latestRun: null });
+      }
       if (url.endsWith("/auth/logout") && init?.method === "POST") {
         return new Response(null, { status: 204 });
       }
@@ -237,4 +242,148 @@ test("empty dashboard create action opens the course form directly", async () =>
   expect(
     screen.getByPlaceholderText("例如：数据结构、考研英语、课堂重点"),
   ).toBeInTheDocument();
+});
+
+test("a previous account's delayed response cannot replace the active account", async () => {
+  let resolveOldOverview!: (value: Response) => void;
+  const oldOverview = new Promise<Response>((resolve) => {
+    resolveOldOverview = resolve;
+  });
+  const secondAuth: AuthContext = {
+    user: { id: "user-2", name: "账号乙", email: "second@example.com" },
+    workspace: { id: "workspace-2", name: "乙的空间", role: "owner" },
+  };
+  const secondCourse = { ...course, id: "course-2", title: "乙的私有文件夹" };
+  let signedInAsSecond = false;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/auth/me")) return response(authContext);
+    if (url.endsWith("/health")) return response({ status: "ok", model_mode: "mock" });
+    if (url.endsWith("/learners/current")) return response({ learner: null, latestRun: null });
+    if (url.endsWith("/auth/logout")) return new Response(null, { status: 204 });
+    if (url.endsWith("/auth/login")) {
+      signedInAsSecond = true;
+      return response(secondAuth);
+    }
+    if (url.endsWith("/knowledge/overview")) {
+      return signedInAsSecond
+        ? response({ ...overview, recentAssets: [], courses: [secondCourse] })
+        : oldOverview;
+    }
+    if (url.endsWith("/courses") && (!init?.method || init.method === "GET")) {
+      return response({ items: signedInAsSecond ? [secondCourse] : [course] });
+    }
+    return response({ detail: "not_found" }, 404);
+  }));
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "退出登录" }));
+  await screen.findByText("登录你的知识空间");
+  fireEvent.change(screen.getByLabelText("邮箱"), { target: { value: secondAuth.user.email } });
+  fireEvent.change(screen.getByLabelText("密码"), { target: { value: "SecondAccountPass123!" } });
+  fireEvent.click(screen.getByRole("button", { name: "登录" }));
+  await screen.findByRole("button", { name: /乙的私有文件夹/ });
+  await act(async () => {
+    resolveOldOverview(response(overview));
+    await oldOverview;
+  });
+  expect(screen.getByRole("button", { name: /乙的私有文件夹/ })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /数据结构.*份资料/ })).not.toBeInTheDocument();
+});
+
+test("logging in restores the server profile without creating another learner", async () => {
+  installApi();
+  const fetchMock = vi.mocked(fetch);
+  const original = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) => {
+    if (String(input).endsWith("/learners/current")) {
+      return response({ learner: personalLearner, latestRun: null });
+    }
+    return original(input, init);
+  });
+  render(<App />);
+  await screen.findByText("个人知识工作台");
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+    expect.stringContaining("/learners/current"), expect.anything(),
+  ));
+  fireEvent.click(screen.getByRole("button", { name: "学习画像" }));
+  expect(await screen.findByText("让系统先认识你")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "建立我的学习画像" })).not.toBeInTheDocument();
+  expect(fetchMock.mock.calls.some(([input, init]) =>
+    String(input).endsWith("/learners") && init?.method === "POST",
+  )).toBe(false);
+});
+
+test("a dashboard tag opens an actual filtered knowledge search", async () => {
+  installApi();
+  const fetchMock = vi.mocked(fetch);
+  const original = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) => {
+    if (String(input).includes("/knowledge/search")) {
+      return response({ items: [{ id: "tag-hit", assetId: asset.id, assetTitle: asset.title,
+        courseId: course.id, courseTitle: course.title, title: "队列知识点",
+        excerpt: "广度优先搜索使用队列。", tags: ["图论"] }] });
+    }
+    return original(input, init);
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "图论" }));
+  expect(await screen.findByText("队列知识点")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "图论" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test.each([
+  { latestRun: null, runStatus: "idle" as const },
+  { latestRun: {
+    id: "older-run", learner_id: personalLearner.id, source_course_id: "older-course",
+    topic: "旧主题", status: "completed", progress: 100,
+  }, runStatus: "idle" as const },
+  { latestRun: null, runStatus: "queued" as const },
+])("refresh preserves a newly selected context before generation (%j)", async ({ latestRun, runStatus }) => {
+  installApi();
+  saveWorkspace({
+    ...createDefaultWorkspace(),
+    sourceCourseId: course.id,
+    activeTopic: "广度优先搜索",
+    latestRunStatus: runStatus,
+  }, workspaceStorageKey(authContext.user.id));
+  const fetchMock = vi.mocked(fetch);
+  const original = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) => {
+    if (String(input).endsWith("/learners/current")) {
+      return response({ learner: personalLearner, latestRun });
+    }
+    if (String(input).endsWith("/runs/older-run")) {
+      return response({ ...latestRun, resources: [], events: [] });
+    }
+    return original(input, init);
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "智能生成" }));
+  expect(await screen.findByLabelText("学习主题")).toHaveValue("广度优先搜索");
+  expect(screen.getByLabelText("知识来源")).toHaveValue(course.id);
+});
+
+test("learning navigation shows recovery progress and a retry after failure", async () => {
+  installApi();
+  let rejectRecovery!: (reason: Error) => void;
+  const recovery = new Promise<Response>((_, reject) => { rejectRecovery = reject; });
+  const fetchMock = vi.mocked(fetch);
+  const original = fetchMock.getMockImplementation()!;
+  let attempts = 0;
+  fetchMock.mockImplementation(async (input, init) => {
+    if (String(input).endsWith("/learners/current")) {
+      attempts += 1;
+      return attempts === 1 ? recovery : response({ learner: personalLearner, latestRun: null });
+    }
+    return original(input, init);
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "智能辅导" }));
+  expect(screen.getByRole("status")).toHaveTextContent("正在恢复学习状态");
+  expect(screen.queryByRole("button", { name: "建立我的学习画像" })).not.toBeInTheDocument();
+  await act(async () => { rejectRecovery(new Error("暂时无法连接")); });
+  fireEvent.click(await screen.findByRole("button", { name: "重新恢复学习状态" }));
+  fireEvent.click(screen.getByRole("button", { name: "学习画像" }));
+  await screen.findByText("让系统先认识你");
+  expect(attempts).toBe(2);
 });

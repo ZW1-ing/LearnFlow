@@ -203,18 +203,32 @@ async def test_run_uses_selected_personal_course_sources(tmp_path):
         ).json()
         snapshot = await _wait_for_run(client, run["id"])
 
-    assert snapshot["status"] == "completed"
+    assert snapshot["status"] == "partial"
     document = next(
         item for item in snapshot["resources"] if item["type"] == "document"
     )
     sources = document["metadata"]["sources"]
+    assert document["metadata"]["generated_by"] == "extractive"
     assert sources[0]["assetTitle"] == "个人监督学习笔记"
     assert "个人监督学习笔记" in document["content"]["markdown"]
     assert "来自你的资料" in document["content"]["markdown"]
 
 
 @pytest.mark.asyncio
-async def test_downloaded_slides_escape_user_topic_html(tmp_path):
+async def test_downloaded_slides_escape_user_topic_html(tmp_path, monkeypatch):
+    class HtmlSlidesProvider:
+        name = "model"
+
+        async def complete_json(self, task, payload):
+            if task == "slides":
+                return {
+                    "slides": [
+                        {"title": payload["topic"], "kicker": "TOPIC", "body": "Topic content"}
+                    ]
+                }
+            return {}
+
+    monkeypatch.setattr("app.api.create_provider", lambda _: HtmlSlidesProvider())
     async with await _client_for(tmp_path) as client:
         learner = (
             await client.post("/api/learners", json={"persona_id": "beginner"})

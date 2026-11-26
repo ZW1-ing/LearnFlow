@@ -6,6 +6,8 @@ import type {
   AuthContext,
   Course,
   CourseInput,
+  CurrentLearner,
+  GenerationRun,
   KnowledgeAsset,
   KnowledgeChunk,
   KnowledgeList,
@@ -19,6 +21,7 @@ import type {
   LearningImportPreview,
   LearningLogin,
   LearningLoginResult,
+  LearningContext,
   LearningPath,
   Persona,
   ProfileUpdate,
@@ -32,6 +35,15 @@ const API_BASE = resolveApiBase(
   import.meta.env.DEV,
 );
 
+let activeAccount: string | null = null;
+let accountGeneration = 0;
+
+export function setApiAccount(userId: string | null): void {
+  if (activeAccount === userId) return;
+  activeAccount = userId;
+  accountGeneration += 1;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -43,6 +55,7 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const generation = accountGeneration;
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
     credentials: "include",
@@ -53,6 +66,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (
     response.status === 401 &&
+    generation === accountGeneration &&
+    !init?.signal?.aborted &&
     !path.startsWith("/auth/") &&
     typeof window !== "undefined"
   ) {
@@ -77,6 +92,7 @@ async function formRequest<T>(
   body: FormData,
   method = "POST",
 ): Promise<T> {
+  const generation = accountGeneration;
   const response = await fetch(`${API_BASE}${path}`, {
     method,
     body,
@@ -84,6 +100,7 @@ async function formRequest<T>(
   });
   if (
     response.status === 401 &&
+    generation === accountGeneration &&
     typeof window !== "undefined"
   ) {
     window.dispatchEvent(new Event("learnflow:unauthorized"));
@@ -93,12 +110,14 @@ async function formRequest<T>(
 }
 
 async function emptyRequest(path: string, method = "DELETE"): Promise<void> {
+  const generation = accountGeneration;
   const response = await fetch(`${API_BASE}${path}`, {
     method,
     credentials: "include",
   });
   if (
     response.status === 401 &&
+    generation === accountGeneration &&
     typeof window !== "undefined"
   ) {
     window.dispatchEvent(new Event("learnflow:unauthorized"));
@@ -144,6 +163,14 @@ export const authApi = {
 };
 
 export const api = {
+  getHealth(signal?: AbortSignal): Promise<{ status: string; model_mode: string }> {
+    return request("/health", { signal });
+  },
+
+  getCurrentLearner(signal?: AbortSignal): Promise<CurrentLearner> {
+    return request("/learners/current", { signal });
+  },
+
   async getPersonas(): Promise<Persona[]> {
     const payload = await request<{ personas: Persona[] }>("/personas");
     return payload.personas;
@@ -170,9 +197,15 @@ export const api = {
     });
   },
 
-  createRun(learnerId: string, topic: string, courseId?: string) {
-    return request<{ id: string }>(`/learners/${learnerId}/runs`, {
+  createRun(
+    learnerId: string,
+    topic: string,
+    courseId?: string,
+    signal?: AbortSignal,
+  ) {
+    return request<GenerationRun>(`/learners/${learnerId}/runs`, {
       method: "POST",
+      signal,
       body: JSON.stringify({
         topic,
         ...(courseId ? { courseId } : {}),
@@ -180,21 +213,25 @@ export const api = {
     });
   },
 
-  getRun(runId: string): Promise<RunSnapshot> {
-    return request(`/runs/${runId}`);
+  getRun(runId: string, signal?: AbortSignal): Promise<RunSnapshot> {
+    return request(`/runs/${runId}`, { signal });
   },
 
   async streamRun(
     runId: string,
     onEvent: (event: AgentEvent) => void,
+    signal?: AbortSignal,
   ): Promise<void> {
     const response = await fetch(`${API_BASE}/runs/${runId}/stream`, {
       credentials: "include",
+      signal,
     });
     if (!response.ok || !response.body) {
       throw new Error("无法连接生成进度流");
     }
     const reader = response.body.getReader();
+    const cancel = () => { void reader.cancel().catch(() => undefined); };
+    signal?.addEventListener("abort", cancel, { once: true });
     const decoder = new TextDecoder();
     let buffer = "";
 
@@ -204,7 +241,7 @@ export const api = {
         .filter((line) => line.startsWith("data:"))
         .map((line) => line.slice(5).trim())
         .join("\n");
-      if (!data) return;
+      if (!data || signal?.aborted) return;
       try {
         onEvent(JSON.parse(data) as AgentEvent);
       } catch {
@@ -212,42 +249,73 @@ export const api = {
       }
     };
 
-    while (true) {
-      const { done, value } = await reader.read();
-      buffer += decoder.decode(value, { stream: !done });
-      const blocks = buffer.split("\n\n");
-      buffer = blocks.pop() ?? "";
-      blocks.forEach(consume);
-      if (done) break;
+    try {
+      while (!signal?.aborted) {
+        const { done, value } = await reader.read();
+        buffer += decoder.decode(value, { stream: !done });
+        const blocks = buffer.split("\n\n");
+        buffer = blocks.pop() ?? "";
+        blocks.forEach(consume);
+        if (done) break;
+      }
+      if (buffer.trim()) consume(buffer);
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+      await reader.cancel().catch(() => undefined);
+      reader.releaseLock();
     }
-    if (buffer.trim()) consume(buffer);
   },
 
-  createPath(learnerId: string): Promise<LearningPath> {
-    return request(`/learners/${learnerId}/paths`, { method: "POST" });
+  createPath(
+    learnerId: string,
+    context?: LearningContext,
+    signal?: AbortSignal,
+  ): Promise<LearningPath> {
+    return request(`/learners/${learnerId}/paths`, {
+      method: "POST",
+      ...(context ? { body: JSON.stringify(context) } : {}),
+      signal,
+    });
   },
 
   markPathNode(
     learnerId: string,
     nodeId: string,
     completed: boolean,
+    context?: LearningContext,
+    signal?: AbortSignal,
   ): Promise<LearningPath> {
     return request(`/learners/${learnerId}/paths/${encodeURIComponent(nodeId)}`, {
       method: "POST",
-      body: JSON.stringify({ completed }),
+      body: JSON.stringify({ completed, ...context }),
+      signal,
     });
   },
 
-  askTutor(learnerId: string, question: string): Promise<TutorAnswer> {
+  askTutor(
+    learnerId: string,
+    question: string,
+    context?: LearningContext,
+    signal?: AbortSignal,
+  ): Promise<TutorAnswer> {
     return request(`/learners/${learnerId}/tutor`, {
       method: "POST",
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, ...context }),
+      signal,
     });
   },
 
-  async getAssessmentQuestions(): Promise<AssessmentQuestion[]> {
+  async getAssessmentQuestions(
+    learnerId?: string,
+    runId?: string,
+    signal?: AbortSignal,
+  ): Promise<AssessmentQuestion[]> {
+    const query = new URLSearchParams();
+    if (learnerId) query.set("learnerId", learnerId);
+    if (runId) query.set("runId", runId);
     const payload = await request<{ questions: AssessmentQuestion[] }>(
-      "/assessments/questions",
+      `/assessments/questions${query.size ? `?${query}` : ""}`,
+      { signal },
     );
     return payload.questions;
   },
@@ -255,10 +323,13 @@ export const api = {
   submitAssessment(
     learnerId: string,
     answers: Record<string, number>,
+    runId?: string,
+    signal?: AbortSignal,
   ): Promise<AssessmentResult> {
     return request(`/learners/${learnerId}/assessments`, {
       method: "POST",
-      body: JSON.stringify({ phase: "post", answers }),
+      body: JSON.stringify({ phase: "post", answers, ...(runId ? { runId } : {}) }),
+      signal,
     });
   },
 

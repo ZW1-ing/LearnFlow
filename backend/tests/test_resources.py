@@ -295,12 +295,7 @@ async def test_personal_sources_are_passed_to_every_role():
 
 
 @pytest.mark.asyncio
-async def test_sources_never_overwrite_topic_content():
-    """Retrieved excerpts must not replace the topic's own teaching material.
-
-    Regression: substituting an excerpt into big_idea produced documents whose
-    body talked about a different topic than the heading.
-    """
+async def test_personal_sources_never_credit_an_unrelated_known_topic():
 
     class OffTopicChunk:
         asset_id = "asset-2"
@@ -314,11 +309,112 @@ async def test_sources_never_overwrite_topic_content():
         _profile(), "神经网络", provider, [OffTopicChunk()]
     )
 
-    document = next(item for item in resources if item.type == "document")
-    markdown = document.content["markdown"]
-    # The topic's own definition survives instead of being replaced by the
-    # unrelated excerpt, and the excerpt never leaks into the body.
-    assert "神经网络通过多层可学习单元" in markdown
-    assert "符号主义" not in markdown
-    # The source is still credited in the citation block.
-    assert "人工智能的发展路线" in markdown
+    assert all(resource.status == "failed" for resource in resources)
+    assert all(resource.metadata["sources"] == [] for resource in resources)
+    assert "符号主义" not in str([resource.content for resource in resources])
+
+
+@pytest.mark.asyncio
+async def test_mock_generation_is_labelled_offline():
+    resources = await ResourceBundle().generate(
+        LearnerProfile(), "神经网络", MockProvider()
+    )
+    assert {item.metadata["generated_by"] for item in resources} == {"offline"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", [MockProvider(), BrokenProvider()])
+async def test_unknown_topic_without_sources_never_fabricates_a_neural_network_course(provider):
+    resources = await ResourceBundle().generate(
+        LearnerProfile(), "Python 列表推导式", provider
+    )
+    assert len(resources) == 6
+    assert all(item.status == "failed" for item in resources)
+    assert all(item.content.get("message") for item in resources)
+    assert all("神经网络" not in str(item.content) for item in resources)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", [MockProvider(), BrokenProvider()])
+async def test_unknown_topic_fallback_extracts_sources_without_inventing_code_or_answers(provider):
+    from app.knowledge_domain import KnowledgeChunk
+
+    source = KnowledgeChunk(
+        id="chunk-python",
+        asset_id="note-python",
+        asset_title="Python 笔记",
+        course_id="python-course",
+        course_title="Python",
+        title="列表推导式",
+        excerpt="列表推导式用 [x * 2 for x in range(3)] 生成 [0, 2, 4]。",
+    )
+    resources = await ResourceBundle().generate(
+        LearnerProfile(), "列表推导式", provider, [source]
+    )
+    by_type = {item.type: item for item in resources}
+    document = by_type["document"]
+    assert document.status == "verified"
+    assert source.excerpt in document.content["markdown"]
+    assert document.metadata["generated_by"] == "extractive"
+    assert document.metadata["sources"][0]["assetId"] == source.asset_id
+    assert "神经网络" not in str([item.content for item in resources])
+    for role in ["quiz", "codelab"]:
+        assert by_type[role].status == "failed"
+        assert by_type[role].content["message"]
+
+
+@pytest.mark.asyncio
+async def test_live_provider_can_generate_an_unknown_subject_without_neural_network_baseline():
+    resources = await ResourceBundle().generate(
+        LearnerProfile(), "列表推导式", ModelProvider()
+    )
+    assert all(item.status == "verified" for item in resources)
+    assert all(item.metadata["generated_by"] == "model" for item in resources)
+    assert "神经网络" not in str([item.content for item in resources])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", [MockProvider(), BrokenProvider()])
+@pytest.mark.parametrize("source_case", ["empty", "unrelated", "related"])
+async def test_personal_fallback_never_uses_sample_templates(provider, source_case):
+    from app.knowledge_domain import KnowledgeChunk
+
+    sources = []
+    if source_case != "empty":
+        sources = [
+            KnowledgeChunk(
+                id="personal-chunk",
+                asset_id="personal-note",
+                asset_title="个人课堂记录",
+                course_id="personal-course",
+                course_title="我的资料",
+                title="人工智能概述" if source_case == "related" else "列表推导式",
+                excerpt=(
+                    "人工智能概述：课堂把智能任务分为感知、推理和行动三个环节。"
+                    if source_case == "related"
+                    else "列表推导式用 [x * 2 for x in range(3)] 生成 [0, 2, 4]。"
+                ),
+            )
+        ]
+
+    resources = await ResourceBundle().generate(
+        LearnerProfile(),
+        "人工智能概述",
+        provider,
+        sources,
+        personal_context=True,
+    )
+
+    assert len(resources) == 6
+    assert "垃圾邮件过滤器" not in str([item.content for item in resources])
+    if source_case != "related":
+        assert all(item.status == "failed" for item in resources)
+        assert all(item.metadata["sources"] == [] for item in resources)
+        return
+    by_type = {item.type: item for item in resources}
+    assert by_type["quiz"].status == "failed"
+    assert by_type["codelab"].status == "failed"
+    for role in ["document", "mindmap", "slides", "animation"]:
+        assert by_type[role].status == "verified"
+        assert by_type[role].metadata["generated_by"] == "extractive"
+        assert sources[0].excerpt in str(by_type[role].content)

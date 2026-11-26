@@ -39,6 +39,7 @@ class GenerationRun(BaseModel):
     id: str
     learner_id: str
     topic: str
+    source_course_id: str | None = None
     status: str = "queued"
     progress: int = Field(default=0, ge=0, le=100)
     error: str | None = None

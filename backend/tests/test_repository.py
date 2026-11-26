@@ -39,3 +39,33 @@ def test_repository_persists_run_events_and_resources(tmp_path):
 
     assert repository.list_events("run-1")[0].summary == "讲解文档已完成"
     assert repository.list_resources("run-1")[0].id == "resource-1"
+
+
+def test_reopening_existing_repository_preserves_source_course_and_personal_history(tmp_path):
+    repository = Repository(tmp_path / "history.sqlite3")
+    repository.initialize()
+    personal = Learner(id="personal", name="Personal")
+    repository.create_learner(personal, "owned")
+    repository.create_run(
+        GenerationRun(
+            id="personal-run",
+            learner_id=personal.id,
+            topic="列表推导式",
+            source_course_id="python-course",
+        ),
+        "owned",
+    )
+    repository.create_learner(
+        Learner(id="demo", name="Demo", persona_id="beginner"), "owned"
+    )
+    repository.close()
+    reopened = Repository(tmp_path / "history.sqlite3")
+    reopened.initialize()
+
+    recovered = reopened.get_run("personal-run", "owned")
+    assert recovered.source_course_id == "python-course"
+    assert reopened.current_learner("owned").id == "personal"
+    assert reopened.latest_run("personal", "owned").id == "personal-run"
+    assert reopened.current_learner("foreign") is None
+    assert reopened.latest_run("personal", "foreign") is None
+    reopened.close()

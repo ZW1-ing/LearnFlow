@@ -8,7 +8,7 @@ import {
   Route,
   Sparkles,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../api";
 import type { Learner, LearningPath } from "../types";
@@ -19,6 +19,7 @@ interface Props {
   onNeedLearner: () => void;
   onWorkspaceChange: (patch: Partial<WorkspaceState>) => void;
   onNavigate: (target: WorkspaceTarget) => void;
+  workspace?: WorkspaceState;
 }
 
 export default function PathPage({
@@ -26,55 +27,81 @@ export default function PathPage({
   onNeedLearner,
   onWorkspaceChange,
   onNavigate,
+  workspace,
 }: Props) {
   const [path, setPath] = useState<LearningPath | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toggling, setToggling] = useState<string | null>(null);
+  const pathRequest = useRef<AbortController | null>(null);
+  const nodeRequest = useRef<AbortController | null>(null);
+  const sourceCourseId = workspace?.sourceCourseId;
+  const activeTopic = workspace?.activeTopic;
+  const needsSource = Boolean(workspace) && !sourceCourseId;
 
-  const loadPath = useCallback(() => {
-    if (!learner) return;
-    let active = true;
+  const loadPath = useCallback(async () => {
+    if (!learner || needsSource) return;
+    pathRequest.current?.abort();
+    const controller = new AbortController();
+    pathRequest.current = controller;
     setLoading(true);
     setError(null);
-    api
-      .createPath(learner.id)
-      .then((value) => {
-        if (active) {
-          setPath(value);
-          onWorkspaceChange({ pathGenerated: true });
-        }
-      })
-      .catch((caught) => {
-        if (active) setError(caught instanceof Error ? caught.message : "路径生成失败");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [learner, onWorkspaceChange]);
+    try {
+      const value = await api.createPath(learner.id, sourceCourseId
+        ? { courseId: sourceCourseId, topic: activeTopic || undefined }
+        : undefined, controller.signal);
+      if (controller.signal.aborted || pathRequest.current !== controller) return;
+      setPath(value);
+      onWorkspaceChange({ pathGenerated: true });
+    } catch (caught) {
+      if (!controller.signal.aborted && pathRequest.current === controller) {
+        setError(caught instanceof Error ? caught.message : "路径生成失败");
+      }
+    } finally {
+      if (!controller.signal.aborted && pathRequest.current === controller) {
+        setLoading(false);
+        pathRequest.current = null;
+      }
+    }
+  }, [learner, needsSource, onWorkspaceChange, sourceCourseId, activeTopic]);
 
-  useEffect(() => loadPath(), [loadPath]);
+  useEffect(() => {
+    setPath(null);
+    setToggling(null);
+    void loadPath();
+    return () => {
+      pathRequest.current?.abort();
+      nodeRequest.current?.abort();
+      nodeRequest.current = null;
+    };
+  }, [loadPath]);
 
   const toggleNode = useCallback(
     async (nodeId: string, completed: boolean) => {
-      if (!learner || toggling) return;
+      if (!learner || nodeRequest.current) return;
+      const controller = new AbortController();
+      nodeRequest.current = controller;
       setToggling(nodeId);
       setError(null);
       try {
-        const next = await api.markPathNode(learner.id, nodeId, completed);
+        const next = await api.markPathNode(learner.id, nodeId, completed, sourceCourseId
+          ? { courseId: sourceCourseId, topic: activeTopic || undefined }
+          : undefined, controller.signal);
+        if (controller.signal.aborted || nodeRequest.current !== controller) return;
         setPath(next);
       } catch (caught) {
+        if (controller.signal.aborted || nodeRequest.current !== controller) return;
         setError(
           caught instanceof Error ? caught.message : "更新学习进度失败",
         );
       } finally {
-        setToggling(null);
+        if (!controller.signal.aborted && nodeRequest.current === controller) {
+          setToggling(null);
+          nodeRequest.current = null;
+        }
       }
     },
-    [learner, toggling],
+    [learner, sourceCourseId, activeTopic],
   );
 
   if (!learner) {
@@ -85,6 +112,19 @@ export default function PathPage({
         <p>路径会结合目标、薄弱点和学习节奏自动生成。</p>
         <button className="primary-button" onClick={onNeedLearner}>
           建立我的学习画像
+        </button>
+      </div>
+    );
+  }
+
+  if (needsSource) {
+    return (
+      <div className="empty-page">
+        <Route size={28} />
+        <h2>先选择学习资料</h2>
+        <p>学习计划会使用当前知识文件夹中的真实内容。</p>
+        <button className="primary-button" onClick={() => onNavigate("studio")}>
+          选择知识来源
         </button>
       </div>
     );
@@ -202,7 +242,7 @@ export default function PathPage({
                         node.status === "completed" ? "done" : ""
                       }`}
                       aria-pressed={node.status === "completed"}
-                      disabled={toggling === node.id}
+                      disabled={Boolean(toggling)}
                       onClick={() =>
                         void toggleNode(
                           node.id,
@@ -221,7 +261,19 @@ export default function PathPage({
                     </button>
                     <button
                       className="path-resource-action"
-                      onClick={() => onNavigate("studio")}
+                      onClick={() => {
+                        if (workspace?.activeTopic !== node.topic) {
+                          onWorkspaceChange({
+                            activeTopic: node.topic,
+                            latestRunId: null,
+                            latestRunStatus: "idle",
+                            resourceCount: 0,
+                            lastAssessmentScore: null,
+                            lastAssessmentAt: null,
+                          });
+                        }
+                        onNavigate("studio");
+                      }}
                     >
                       查看匹配资源
                       <ArrowRight size={14} />

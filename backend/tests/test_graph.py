@@ -39,12 +39,15 @@ async def test_graph_emits_progress_for_all_agents():
 @pytest.mark.asyncio
 async def test_failed_resource_does_not_abort_remaining_resources():
     class FlakyBundle(ResourceBundle):
-        async def generate(self, profile, topic, provider, personal_sources=None):
+        async def generate(
+            self, profile, topic, provider, personal_sources=None, *, personal_context=False
+        ):
             resources = await super().generate(
                 profile,
                 topic,
                 provider,
                 personal_sources,
+                personal_context=personal_context,
             )
             resources[0].status = "failed"
             return resources
@@ -52,7 +55,7 @@ async def test_failed_resource_does_not_abort_remaining_resources():
     graph = LearningGraph(FlakyBundle(), MockProvider())
 
     events = [
-        event async for event in graph.generate("run-2", LearnerProfile(), "搜索")
+        event async for event in graph.generate("run-2", LearnerProfile(), "搜索与问题求解")
     ]
 
     assert any(event.status == "failed" for event in events)
@@ -78,3 +81,15 @@ async def test_graph_records_which_roles_used_the_model():
     [event async for event in graph.generate("run-3", LearnerProfile(), "神经网络")]
 
     assert provider.calls == len(RESOURCE_ROLES)
+
+
+@pytest.mark.asyncio
+async def test_graph_fails_when_no_resource_has_subject_evidence():
+    graph = LearningGraph(ResourceBundle(), MockProvider())
+    events = [
+        event async for event in graph.generate("unknown", LearnerProfile(), "列表推导式")
+    ]
+    assert events[-1].status == "failed"
+    assert not any(
+        event.status == "completed" and event.phase == "resource" for event in events
+    )

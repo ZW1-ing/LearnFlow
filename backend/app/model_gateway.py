@@ -46,6 +46,8 @@ ROLE_INSTRUCTIONS = {
     "quiz": (
         "出题。questions 每项为 {stem, options, answer, explanation}，"
         "answer 是正确选项在 options 中的下标（从 0 开始，必须与 options 长度一致）。"
+        "若提供个人 sources，每道题还必须包含 knowledge_point，"
+        "其值必须精确使用该题对应 source 的 title，不得自创知识点或只填写宽泛课程名。"
         "题目数量 3 到 5 道，难度按画像的编程基础调整；"
         "至少一道题直接考察画像中的薄弱点。选项要像真实考试干扰项，不要三个明显对错分明。"
     ),

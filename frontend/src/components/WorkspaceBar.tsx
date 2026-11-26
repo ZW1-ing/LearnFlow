@@ -18,6 +18,7 @@ interface Props {
   workspace: WorkspaceState;
   active: WorkspaceTarget;
   onNavigate: (target: WorkspaceTarget) => void;
+  courseTitle?: string;
 }
 
 export default function WorkspaceBar({
@@ -25,6 +26,7 @@ export default function WorkspaceBar({
   workspace,
   active,
   onNavigate,
+  courseTitle,
 }: Props) {
   const action = deriveNextAction(learner, workspace);
   const profileReady = Object.keys(learner.profile.dimensions).length >= 6;
@@ -38,9 +40,12 @@ export default function WorkspaceBar({
   return (
     <section className="workspace-bar" aria-label="学习工作台状态">
       <div className="workspace-context">
-        <span>人工智能导论 · {workspace.activeTopic}</span>
+        <span>
+          {courseTitle || (workspace.sourceCourseId ? "个人知识文件夹" : "尚未选择知识来源")}
+          {workspace.activeTopic ? ` · ${workspace.activeTopic}` : ""}
+        </span>
         <small>
-          当前学生：{learner.name} · 自由切换功能，状态会持续保留
+          我的学习空间 · {learner.name}
         </small>
       </div>
 

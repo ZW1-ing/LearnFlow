@@ -51,7 +51,7 @@ test("workspace bar shows current topic and next action", () => {
     />,
   );
 
-  expect(screen.getByText(/人工智能导论 · 神经网络/)).toBeInTheDocument();
+  expect(screen.getByText(/尚未选择知识来源 · 神经网络/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "学习路径 待规划" })).toHaveAttribute(
     "aria-current",
     "page",

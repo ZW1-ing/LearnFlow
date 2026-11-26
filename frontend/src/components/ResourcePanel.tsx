@@ -17,6 +17,7 @@ import { AnimationView, CodelabView, QuizView, SlidesView } from "./ResourceView
 
 interface Props {
   resources: LearningResource[];
+  incomplete?: boolean;
 }
 
 const typeLabels: Record<string, string> = {
@@ -29,6 +30,12 @@ const typeLabels: Record<string, string> = {
 };
 
 const order = ["document", "mindmap", "quiz", "codelab", "slides", "animation"];
+const provenanceLabels: Record<string, string> = {
+  model: "AI 生成",
+  extractive: "资料摘录整理",
+  offline: "离线示例",
+  template: "示例模板",
+};
 const downloadExtensions: Record<string, string> = {
   document: "md",
   mindmap: "json",
@@ -66,7 +73,7 @@ function SlidesPanel({ resource }: { resource: LearningResource }) {
   return <SlidesView slides={slides} />;
 }
 
-export default function ResourcePanel({ resources }: Props) {
+export default function ResourcePanel({ resources, incomplete = false }: Props) {
   const availableTypes = useMemo(
     () => order.filter((type) => resources.some((resource) => resource.type === type)),
     [resources],
@@ -83,9 +90,12 @@ export default function ResourcePanel({ resources }: Props) {
     resources.find((item) => item.type === selectedType) ?? resources[0] ?? null;
   const sources =
     (resource?.metadata.sources as ResourceSource[] | undefined) ?? [];
+  const missingTypes = order.filter((type) => !availableTypes.includes(type));
+  const verified = resource?.status === "verified";
+  const provenance = provenanceLabels[String(resource?.metadata.generated_by)] ?? "来源未标注";
 
   const downloadResource = async (item: LearningResource) => {
-    if (!item.id || downloadState.kind === "loading") return;
+    if (!item.id || item.status !== "verified" || downloadState.kind === "loading") return;
     setDownloadState({ kind: "loading", message: "正在准备下载…" });
     try {
       const response = await fetch(api.resourceDownloadUrl(item.id), {
@@ -124,6 +134,15 @@ export default function ResourcePanel({ resources }: Props) {
 
   return (
     <div className="resource-panel">
+      {incomplete && missingTypes.length ? (
+        <div className="resource-unavailable" role="status">
+          <AlertCircle size={18} />
+          <p>
+            本次暂缺：{missingTypes.map((type) => typeLabels[type]).join("、")}。
+            已完成的资源可以正常查看和下载。请查看协作时间线，补充资料或配置可用的 AI 服务后重试。
+          </p>
+        </div>
+      ) : null}
       <div className="resource-tabs" role="tablist" aria-label="学习资源类型">
         {availableTypes.map((type) => (
           <button
@@ -144,15 +163,15 @@ export default function ResourcePanel({ resources }: Props) {
         <article className="resource-body">
           <div className="resource-heading">
             <div>
-              <span className="resource-kicker">AGENT-CURATED RESOURCE</span>
+              <span className="resource-provenance">{provenance}</span>
               <h3>{resource.title}</h3>
             </div>
             <div className="resource-actions">
-              <span className="verified">
+              {verified ? <span className="verified">
                 <ShieldCheck size={15} />
-                已通过质检
-              </span>
-              {resource.id ? (
+                格式与引用已检查
+              </span> : null}
+              {resource.id && verified ? (
                 <button
                   className="resource-action-button"
                   disabled={downloadState.kind === "loading"}
@@ -182,7 +201,14 @@ export default function ResourcePanel({ resources }: Props) {
             </p>
           ) : null}
 
-          {sources.length ? (
+          {!verified ? (
+            <div className="resource-unavailable" role="alert">
+              <AlertCircle size={18} />
+              <p>{String(resource.content.message ?? "这份资源尚未完成，请查看协作时间线后重试。")}</p>
+            </div>
+          ) : null}
+
+          {verified && sources.length ? (
             <section className="resource-citations" aria-label="知识来源">
               <strong>知识来源</strong>
               <div>
@@ -195,7 +221,7 @@ export default function ResourcePanel({ resources }: Props) {
             </section>
           ) : null}
 
-          {resource.type === "document" ? (
+          {verified && resource.type === "document" ? (
             <div className="markdown-body">
               <ReactMarkdown remarkPlugins={[remarkGfm]}>
                 {String(resource.content.markdown ?? "")}
@@ -203,7 +229,7 @@ export default function ResourcePanel({ resources }: Props) {
             </div>
           ) : null}
 
-          {resource.type === "mindmap" ? (
+          {verified && resource.type === "mindmap" ? (
             <MindMap
               root={
                 resource.content.root as {
@@ -215,9 +241,9 @@ export default function ResourcePanel({ resources }: Props) {
             />
           ) : null}
 
-          {resource.type === "quiz" ? <QuizPanel resource={resource} /> : null}
+          {verified && resource.type === "quiz" ? <QuizPanel resource={resource} /> : null}
 
-          {resource.type === "codelab" ? (
+          {verified && resource.type === "codelab" ? (
             <CodelabView
               task={String(resource.content.task ?? "")}
               starter={String(resource.content.starter ?? "")}
@@ -228,9 +254,9 @@ export default function ResourcePanel({ resources }: Props) {
             />
           ) : null}
 
-          {resource.type === "slides" ? <SlidesPanel resource={resource} /> : null}
+          {verified && resource.type === "slides" ? <SlidesPanel resource={resource} /> : null}
 
-          {resource.type === "animation" ? (
+          {verified && resource.type === "animation" ? (
             <AnimationView
               html={String(resource.content.html ?? "")}
               title={resource.title}

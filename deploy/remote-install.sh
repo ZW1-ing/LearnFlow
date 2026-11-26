@@ -93,12 +93,12 @@ if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewa
 fi
 
 for _ in {1..20}; do
-  if curl -fsS http://127.0.0.1/api/health >/dev/null; then
+  if curl -fsS http://127.0.0.1/api/health/ready >/dev/null; then
     break
   fi
   sleep 1
 done
 
-curl -fsS http://127.0.0.1/api/health
+curl -fsS http://127.0.0.1/api/health/ready
 curl -fsSI http://127.0.0.1/ | sed -n '1p'
 echo "LearnFlow deployed from $release_dir"

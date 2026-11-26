@@ -6,11 +6,11 @@ from pathlib import Path
 from urllib.parse import quote
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
-from .assessment_agent import AssessmentAgent
+from .assessment_agent import AssessmentAgent, resolve_knowledge_point
 from .auth import AuthContext, AuthManager
 from .config import load_settings
 from .domain import (
@@ -21,7 +21,7 @@ from .domain import (
     ProfileUpdate,
 )
 from .knowledge import KnowledgeBase, TutorAnswer
-from .knowledge_domain import KnowledgeChunk
+from .knowledge_domain import Course, KnowledgeChunk
 from .knowledge_store import KnowledgeStore
 from .learning_graph import LearningGraph
 from .model_gateway import create_provider
@@ -49,17 +49,27 @@ class CreateRunRequest(BaseModel):
     course_id: str | None = Field(default=None, alias="courseId")
 
 
-class TutorRequest(BaseModel):
+class LearningContextRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    course_id: str | None = Field(default=None, alias="courseId")
+    topic: str | None = Field(default=None, min_length=1, max_length=100)
+
+
+class TutorRequest(LearningContextRequest):
     question: str = Field(min_length=1, max_length=1000)
 
 
-class PathNodeRequest(BaseModel):
+class PathNodeRequest(LearningContextRequest):
     completed: bool = True
 
 
 class AssessmentRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     phase: str = "post"
-    answers: dict[str, int]
+    answers: dict[str, StrictInt]
+    run_id: str | None = Field(default=None, alias="runId")
 
 
 def _load_personas(data_root: Path) -> list[dict]:
@@ -144,6 +154,101 @@ def build_router(
     graph = LearningGraph(ResourceBundle(), provider)
     background_tasks: set[asyncio.Task] = set()
 
+    def personal_course(
+        course_id: str,
+        workspace_id: str,
+    ) -> tuple[Course, list[KnowledgeChunk]]:
+        course = (
+            knowledge_store.get_course(course_id, workspace_id)
+            if knowledge_store is not None
+            else None
+        )
+        if course is None or knowledge_store is None:
+            raise HTTPException(status_code=404, detail="course_not_found")
+        return course, knowledge_store.list_course_chunks(course_id, workspace_id)
+
+    def learning_path(
+        learner: Learner,
+        context: LearningContextRequest,
+        workspace_id: str,
+    ) -> LearningPath:
+        completed = repository.completed_path_nodes(learner.id, workspace_id)
+        if context.course_id:
+            course, sources = personal_course(context.course_id, workspace_id)
+            return path_agent.build_personal(
+                learner, course, sources, completed, context.topic
+            )
+        return path_agent.build(learner, completed)
+
+    def run_questions(
+        run_id: str,
+        learner_id: str | None,
+        workspace_id: str,
+    ) -> tuple[GenerationRun, list[dict]]:
+        run = repository.get_run(run_id, workspace_id)
+        if run is None or (learner_id is not None and run.learner_id != learner_id):
+            raise HTTPException(status_code=404, detail="run_not_found")
+        _require_learner(repository, run.learner_id, workspace_id)
+        known_points = (
+            {
+                source.title
+                for source in knowledge_store.list_course_chunks(
+                    run.source_course_id, workspace_id
+                )
+            }
+            if run.source_course_id and knowledge_store is not None
+            else set()
+        )
+        for resource in repository.list_resources(run_id, workspace_id):
+            if resource.type != "quiz" or resource.status != "verified":
+                continue
+            raw = resource.content.get("questions")
+            if not isinstance(raw, list):
+                continue
+            questions = []
+            seen = set()
+            for question in raw:
+                if not isinstance(question, dict):
+                    continue
+                question_id = question.get("id")
+                options = question.get("options")
+                answer = question.get("answer")
+                if (
+                    not isinstance(question_id, str)
+                    or not question_id
+                    or question_id in seen
+                    or not isinstance(question.get("stem"), str)
+                    or not question["stem"].strip()
+                    or not isinstance(options, list)
+                    or len(options) < 2
+                    or not all(isinstance(option, str) and option.strip() for option in options)
+                    or type(answer) is not int
+                    or not 0 <= answer < len(options)
+                ):
+                    continue
+                seen.add(question_id)
+                questions.append(
+                    {
+                        "id": question_id,
+                        "stem": question["stem"],
+                        "options": options,
+                        "answer": answer,
+                        "knowledge_point": (
+                            resolve_knowledge_point(
+                                question, known_points, resource.knowledge_point
+                            ) or ""
+                            if run.source_course_id
+                            else question.get("knowledge_point")
+                            or resource.knowledge_point
+                            or run.topic
+                        ),
+                        "explanation": question.get("explanation", ""),
+                    }
+                )
+            if questions:
+                return run, questions
+        raise HTTPException(status_code=409, detail="assessment_quiz_unavailable")
+
     async def execute_run(
         run: GenerationRun,
         profile: LearnerProfile,
@@ -162,6 +267,7 @@ def build_router(
                 profile,
                 run.topic,
                 personal_sources,
+                personal_context=run.source_course_id is not None,
             ):
                 repository.append_event(event)
                 resource_payload = event.data.get("resource")
@@ -184,7 +290,12 @@ def build_router(
             repository.update_run(
                 run.id,
                 status=final_event.status,
-                progress=100 if final_event.status == "completed" else 92,
+                progress=(
+                    100
+                    if final_event.status == "completed"
+                    else 92 if final_event.status == "partial" else 0
+                ),
+                error=final_event.summary if final_event.status == "failed" else None,
                 workspace_id=workspace_id,
             )
         except Exception as exc:
@@ -241,6 +352,21 @@ def build_router(
             ip_address=http_request.client.host if http_request.client else None,
         )
         return created
+
+    @router.get("/learners/current")
+    def current_learner(
+        auth: AuthContext = Depends(auth_manager.require_auth),
+    ) -> dict:
+        learner = repository.current_learner(auth.workspace_id)
+        run = (
+            repository.latest_run(learner.id, auth.workspace_id)
+            if learner is not None
+            else None
+        )
+        return {
+            "learner": learner.model_dump(mode="json") if learner else None,
+            "latestRun": run.model_dump(mode="json") if run else None,
+        }
 
     @router.get("/learners/{learner_id}/profile")
     def get_profile(
@@ -319,6 +445,7 @@ def build_router(
             id=uuid4().hex,
             learner_id=learner_id,
             topic=request.topic,
+            source_course_id=request.course_id,
         )
         repository.create_run(run, auth.workspace_id)
         auth_manager.audit(
@@ -420,11 +547,13 @@ def build_router(
     @router.post("/learners/{learner_id}/paths")
     def create_learning_path(
         learner_id: str,
+        request: LearningContextRequest | None = None,
         auth: AuthContext = Depends(auth_manager.require_auth),
     ) -> LearningPath:
         learner = _require_learner(repository, learner_id, auth.workspace_id)
-        completed = repository.completed_path_nodes(learner_id, auth.workspace_id)
-        return path_agent.build(learner, completed)
+        return learning_path(
+            learner, request or LearningContextRequest(), auth.workspace_id
+        )
 
     @router.post("/learners/{learner_id}/paths/{node_id}")
     def mark_path_node(
@@ -436,6 +565,9 @@ def build_router(
     ) -> LearningPath:
         """Tick or untick one node and return the rebuilt path."""
         learner = _require_learner(repository, learner_id, auth.workspace_id)
+        path = learning_path(learner, request, auth.workspace_id)
+        if node_id not in {node.id for node in path.nodes}:
+            raise HTTPException(status_code=404, detail="path_node_not_found")
         repository.mark_path_node(
             learner_id,
             node_id,
@@ -451,8 +583,7 @@ def build_router(
             metadata={"nodeId": node_id, "completed": request.completed},
             ip_address=http_request.client.host if http_request.client else None,
         )
-        completed = repository.completed_path_nodes(learner_id, auth.workspace_id)
-        return path_agent.build(learner, completed)
+        return learning_path(learner, request, auth.workspace_id)
 
     @router.post("/learners/{learner_id}/tutor")
     def tutor(
@@ -468,11 +599,27 @@ def build_router(
                 refused=True,
                 refusal_reason=result.reason,
             )
+        if request.course_id:
+            course, sources = personal_course(request.course_id, auth.workspace_id)
+            return KnowledgeBase(
+                sources=sources, course_title=course.title
+            ).answer(request.question)
         return knowledge_base.answer(request.question)
 
     @router.get("/assessments/questions")
-    def assessment_questions() -> dict:
-        return {"questions": assessment_agent.public_questions()}
+    def assessment_questions(
+        learner_id: str | None = Query(default=None, alias="learnerId"),
+        run_id: str | None = Query(default=None, alias="runId"),
+        auth: AuthContext = Depends(auth_manager.require_auth),
+    ) -> dict:
+        if learner_id:
+            _require_learner(repository, learner_id, auth.workspace_id)
+        questions = (
+            run_questions(run_id, learner_id, auth.workspace_id)[1]
+            if run_id
+            else None
+        )
+        return {"questions": assessment_agent.public_questions(questions)}
 
     @router.post("/learners/{learner_id}/assessments")
     def submit_assessment(
@@ -482,8 +629,18 @@ def build_router(
         auth: AuthContext = Depends(auth_manager.require_auth),
     ):
         learner = _require_learner(repository, learner_id, auth.workspace_id)
+        run, questions = (
+            run_questions(request.run_id, learner_id, auth.workspace_id)
+            if request.run_id
+            else (None, None)
+        )
         try:
-            result = assessment_agent.grade(learner.profile, request.answers)
+            result = assessment_agent.grade(
+                learner.profile,
+                request.answers,
+                questions,
+                run.source_course_id if run else None,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         repository.update_profile(

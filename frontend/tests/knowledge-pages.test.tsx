@@ -94,10 +94,10 @@ test("dashboard shows personal knowledge totals and recent captures", () => {
     />,
   );
 
-  expect(screen.getByText("个人知识工作台")).toBeInTheDocument();
+  expect(screen.getByRole("search", { name: "搜索个人资料" })).toBeInTheDocument();
   expect(screen.getByText("18")).toBeInTheDocument();
   expect(screen.getByText("BFS 课堂笔记")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "添加知识" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "新建文件夹" })).toBeInTheDocument();
 });
 
 test("knowledge search keeps course and asset source with each hit", async () => {

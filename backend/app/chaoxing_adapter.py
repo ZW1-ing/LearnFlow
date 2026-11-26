@@ -730,6 +730,7 @@ class ChaoxingAdapter:
                             teacher=_first_string(
                                 card, ("teacherfactor", "teacher", "teacherName")
                             ),
+                            cpi=_first_string(card, ("cpi", "cpiId")),
                         )
                     )
                     continue
@@ -812,12 +813,8 @@ class ChaoxingAdapter:
         queue = [(url, 0) for url in candidates if url]
         visited: set[str] = set()
         pages = 0
-        last_page_html = ""
-        while queue and pages < MAX_CATALOG_PAGES_PER_COURSE:
-            if time.monotonic() >= deadline:
-                raise ChaoxingAdapterError("upstream_timeout")
-            if budget["pages"] >= MAX_CATALOG_TOTAL_PAGES:
-                raise ChaoxingAdapterError("catalog_budget_exceeded")
+        chapters: dict[str, str] = {}
+        while queue:
             candidate, depth = queue.pop(0)
             try:
                 safe_page = validate_chaoxing_url(
@@ -829,6 +826,13 @@ class ChaoxingAdapter:
             normalized_page = str(safe_page)
             if normalized_page in visited:
                 continue
+            if time.monotonic() >= deadline:
+                raise ChaoxingAdapterError("upstream_timeout")
+            if (
+                pages >= MAX_CATALOG_PAGES_PER_COURSE
+                or budget["pages"] >= MAX_CATALOG_TOTAL_PAGES
+            ):
+                raise ChaoxingAdapterError("catalog_budget_exceeded")
             visited.add(normalized_page)
             pages += 1
             budget["pages"] += 1
@@ -842,11 +846,14 @@ class ChaoxingAdapter:
                 )
             except ChaoxingAdapterError:
                 raise
-            except httpx.HTTPError:
-                continue
+            except httpx.TimeoutException as exc:
+                raise ChaoxingAdapterError("upstream_timeout") from exc
+            except httpx.HTTPError as exc:
+                raise ChaoxingAdapterError("upstream_unavailable") from exc
             if "登录" in response_text and "二维码" in response_text:
                 raise ChaoxingAdapterError("session_expired")
-            last_page_html = response_text
+            for knowledge_id, chapter_title in _chapter_items(response_text):
+                chapters.setdefault(knowledge_id, chapter_title)
             parser = _LinkParser()
             try:
                 parser.feed(response_text)
@@ -927,13 +934,14 @@ class ChaoxingAdapter:
                             )
                         except ChaoxingAdapterError:
                             continue
-                        queue.append((safe_next, depth + 1))
+                        if safe_next not in visited:
+                            queue.append((safe_next, depth + 1))
 
         # Course pages embed the chapter list but no file anchors, so the
         # attachments have to be pulled per chapter from knowledge/cards.
         documents, videos = self._collect_chapter_attachments(
             client,
-            page_html=last_page_html,
+            chapters=list(chapters.items()),
             course_id=course_id,
             class_id=class_id,
             cpi=cpi,
@@ -949,6 +957,8 @@ class ChaoxingAdapter:
             id=f"{course_id}:{class_id}" if class_id else course_id,
             title=title,
             teacher=teacher,
+            cpi=cpi,
+            contents_read_at=datetime.now(UTC).isoformat(),
             documents=documents,
             video_links=videos,
         )
@@ -957,7 +967,7 @@ class ChaoxingAdapter:
         self,
         client: httpx.Client,
         *,
-        page_html: str,
+        chapters: list[tuple[str, str]],
         course_id: str,
         class_id: str,
         cpi: str,
@@ -975,20 +985,22 @@ class ChaoxingAdapter:
         cap, the global page budget, or the deadline so a large course cannot
         hold the preview open indefinitely.
         """
-        chapters = _chapter_items(page_html)
         if not chapters:
             return documents, videos
+        if len(chapters) > MAX_CHAPTERS_PER_COURSE:
+            raise ChaoxingAdapterError("catalog_budget_exceeded")
 
         cards_url = (
             "https://mooc1.chaoxing.com/knowledge/cards"
-            f"?clazzid={class_id}&courseid={course_id}&cpi={cpi}&ut=s&num=0"
+            f"?clazzid={class_id}&courseid={course_id}&ut=s&num=0"
         )
-        for knowledge_id, title in chapters[:MAX_CHAPTERS_PER_COURSE]:
+        for knowledge_id, title in chapters:
             if time.monotonic() >= deadline:
-                break
+                raise ChaoxingAdapterError("upstream_timeout")
             if budget["pages"] >= MAX_CATALOG_TOTAL_PAGES:
-                break
-            chapter_url = f"{cards_url}&knowledgeid={knowledge_id}"
+                raise ChaoxingAdapterError("catalog_budget_exceeded")
+            public_chapter_url = f"{cards_url}&knowledgeid={knowledge_id}"
+            chapter_url = f"{public_chapter_url}&cpi={cpi}"
             budget["pages"] += 1
             try:
                 _, body = _bounded_get(
@@ -1000,8 +1012,12 @@ class ChaoxingAdapter:
                         course_id=course_id, class_id=class_id, cpi=cpi
                     )},
                 )
-            except (ChaoxingAdapterError, httpx.HTTPError):
-                continue
+            except httpx.TimeoutException as exc:
+                raise ChaoxingAdapterError("upstream_timeout") from exc
+            except httpx.HTTPError as exc:
+                raise ChaoxingAdapterError("upstream_unavailable") from exc
+            if "登录" in body and "二维码" in body:
+                raise ChaoxingAdapterError("session_expired")
             for attachment in _card_attachments(body):
                 name = attachment["name"]
                 # Prefix with the chapter so an imported file is traceable back
@@ -1016,7 +1032,7 @@ class ChaoxingAdapter:
                     seen_videos.add(name)
                     videos.append(
                         self._resource_url(client, attachment["objectid"], deadline)
-                        or f"{chapter_url}#{attachment['objectid']}"
+                        or f"{public_chapter_url}#{attachment['objectid']}"
                     )
                     continue
                 if not suffix:
@@ -1054,7 +1070,7 @@ class ChaoxingAdapter:
     ) -> str | None:
         """Resolve an attachment's download URL through ananas/status."""
         if time.monotonic() >= deadline:
-            return None
+            raise ChaoxingAdapterError("upstream_timeout")
         try:
             _, body = _bounded_get(
                 client,
@@ -1064,11 +1080,22 @@ class ChaoxingAdapter:
                 # Without a chaoxing referer the status endpoint answers 403.
                 headers={"Referer": "https://mooc1.chaoxing.com/"},
             )
+        except httpx.TimeoutException as exc:
+            raise ChaoxingAdapterError("upstream_timeout") from exc
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code in {404, 410}:
+                return None
+            raise ChaoxingAdapterError("upstream_unavailable") from exc
+        except httpx.HTTPError as exc:
+            raise ChaoxingAdapterError("upstream_unavailable") from exc
+        if "登录" in body and "二维码" in body:
+            raise ChaoxingAdapterError("session_expired")
+        try:
             payload = json.loads(body)
-        except (ChaoxingAdapterError, httpx.HTTPError, ValueError):
-            return None
+        except (TypeError, ValueError) as exc:
+            raise ChaoxingAdapterError("upstream_changed") from exc
         if not isinstance(payload, dict):
-            return None
+            raise ChaoxingAdapterError("upstream_changed")
         download = payload.get("download") or payload.get("downloadUrl")
         if not isinstance(download, str) or not download.strip():
             return None

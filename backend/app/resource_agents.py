@@ -5,6 +5,7 @@ from html import escape
 
 from pydantic import BaseModel, Field
 
+from .assessment_agent import resolve_knowledge_point
 from .domain import LearnerProfile, utc_now
 from .knowledge_domain import KnowledgeChunk
 from .model_gateway import ModelProvider
@@ -27,6 +28,14 @@ RESOURCE_ROLES = ("document", "mindmap", "quiz", "codelab", "slides", "animation
 # unusable payload. It is deliberately plain: it exists to keep the six-resource
 # contract alive, not to be the product's voice.
 FALLBACK_CONTENT = {
+    "人工智能概述": {
+        "big_idea": "人工智能研究如何让计算系统完成感知、推理、学习与决策等任务。",
+        "chain": ["明确任务", "表示知识与数据", "选择方法", "学习或推理", "评估结果", "检查风险"],
+        "example": "垃圾邮件过滤器根据邮件的特征识别可能的垃圾邮件，并用新样本检验效果。",
+        "code": "def classify(score):\n    return 'review' if score >= 0.5 else 'pass'\n\nprint(classify(0.7))",
+        "output": "review",
+        "misconception": "人工智能不等同于大语言模型，规则、搜索和机器学习也都是常见方法。",
+    },
     "神经网络": {
         "big_idea": "神经网络通过多层可学习单元逐步提取特征，并用损失函数和反向传播调整参数。",
         "chain": ["输入与特征", "加权求和", "激活函数", "前向传播", "损失计算", "反向传播"],
@@ -61,11 +70,8 @@ FALLBACK_CONTENT = {
     },
 }
 
-DEFAULT_CONTENT = FALLBACK_CONTENT["神经网络"]
-
-
 def _fallback_for(topic: str) -> dict:
-    return dict(FALLBACK_CONTENT.get(topic, DEFAULT_CONTENT))
+    return dict(FALLBACK_CONTENT.get(topic, {}))
 
 
 def _dimension_value(profile: LearnerProfile, name: str, fallback: str) -> str:
@@ -115,6 +121,8 @@ class ResourceBundle:
         topic: str,
         provider: ModelProvider,
         personal_sources: list[KnowledgeChunk] | None = None,
+        *,
+        personal_context: bool = False,
     ) -> list[LearningResource]:
         sources = personal_sources or []
         source_payload = [
@@ -135,6 +143,7 @@ class ResourceBundle:
             "difficulty": difficulty,
             "minutes": minutes,
             "sources": source_payload,
+            "personal_context": personal_context or bool(personal_sources),
             "profile": {
                 name: dimension.value for name, dimension in profile.dimensions.items()
             },
@@ -161,6 +170,11 @@ class ResourceBundle:
         context: dict,
         provider: ModelProvider,
     ) -> LearningResource:
+        offline = getattr(provider, "name", None) == "mock"
+        if offline and (
+            context["personal_context"] or context["topic"] not in FALLBACK_CONTENT
+        ):
+            return self._degraded_resource(role, context)
         payload = {
             **context,
             "role": role,
@@ -170,13 +184,103 @@ class ResourceBundle:
         try:
             output = await provider.complete_json(role, payload)
         except Exception:  # noqa: BLE001 - one role must not abort the bundle
-            return getattr(self, f"_fallback_{role}")(context, "template")
+            return self._degraded_resource(role, context)
         if not isinstance(output, dict):
-            return getattr(self, f"_fallback_{role}")(context, "template")
+            return self._degraded_resource(role, context)
         resource = getattr(self, f"_{role}")(context, output)
         if resource is None:
-            return getattr(self, f"_fallback_{role}")(context, "template")
+            return self._degraded_resource(role, context)
+        if offline:
+            resource.metadata["generated_by"] = "offline"
         return resource
+
+    def _degraded_resource(self, role: str, context: dict) -> LearningResource:
+        if not context["personal_context"] and context["topic"] in FALLBACK_CONTENT:
+            return getattr(self, f"_fallback_{role}")(context, "template")
+
+        probe = "".join(context["topic"].casefold().split())
+        sources = []
+        for source in context["sources"]:
+            title = "".join(source["title"].casefold().split())
+            body = "".join(source["excerpt"].casefold().split())
+            if body and (probe in title + body or (len(title) > 1 and title in probe)):
+                sources.append(source)
+        if not sources or role in {"quiz", "codelab"}:
+            message = (
+                "当前无法可靠生成这类资源。请检查模型服务后重试，"
+                "或补充与学习主题直接相关的课程资料。"
+            )
+            return LearningResource(
+                type=role,
+                title=f"{context['topic']}·暂不可用",
+                knowledge_point=context["topic"],
+                content={"message": message},
+                metadata={
+                    **self._meta(context, "unsupported"),
+                    "sources": [],
+                    "error": "generation_evidence_unavailable",
+                },
+                status="failed",
+            )
+
+        grounded = {**context, "sources": sources}
+        if role == "document":
+            return self._document(
+                grounded,
+                {
+                    "title": f"{context['topic']}·资料摘录",
+                    "sections": [
+                        {"heading": source["title"], "body": source["excerpt"]}
+                        for source in sources
+                    ],
+                },
+            ).model_copy(update={"metadata": self._meta(grounded, "extractive")})
+        if role == "mindmap":
+            content = {
+                "root": {
+                    "id": "root",
+                    "label": context["topic"],
+                    "children": [
+                        {
+                            "id": f"source-{index}",
+                            "label": source["title"],
+                            "children": [
+                                {"id": f"excerpt-{index}", "label": source["excerpt"]}
+                            ],
+                        }
+                        for index, source in enumerate(sources)
+                    ],
+                }
+            }
+        elif role == "slides":
+            content = {
+                "slides": [
+                    {
+                        "title": source["title"],
+                        "kicker": "课程资料摘录",
+                        "body": source["excerpt"],
+                    }
+                    for source in sources
+                ]
+            }
+        else:
+            steps = [(source["title"], source["excerpt"]) for source in sources]
+            content = {
+                "html": self._animation_html(
+                    context["safe_topic"],
+                    context["topic"],
+                    "以下依次展示课程资料摘录。",
+                    steps,
+                ),
+                "duration_seconds": 6 + len(steps) * 3,
+            }
+        return LearningResource(
+            type=role,
+            title=f"{context['topic']}·资料摘录",
+            knowledge_point=context["topic"],
+            content=content,
+            metadata=self._meta(grounded, "extractive"),
+        )
 
     # ------------------------------------------------------------------ meta
 
@@ -220,7 +324,7 @@ class ResourceBundle:
             parts.append(
                 "## 来自你的资料\n\n"
                 f"{citations}\n\n"
-                "以上内容来自当前课程的个人知识库，可在资料详情中继续追溯原文。"
+                "生成时参考了这些个人资料；请结合原文核对解释、推导和示例。"
             )
         markdown = "\n\n".join(parts)
         return LearningResource(
@@ -305,6 +409,7 @@ class ResourceBundle:
         if not isinstance(raw, list) or not raw:
             return None
         questions: list[dict] = []
+        known_points = {source["title"] for source in context["sources"]}
         for index, item in enumerate(raw[:6], start=1):
             if not isinstance(item, dict):
                 continue
@@ -326,6 +431,11 @@ class ResourceBundle:
                     "options": options,
                     "answer": answer,
                     "explanation": _as_text(item.get("explanation"), 600),
+                    "knowledge_point": (
+                        resolve_knowledge_point(item, known_points, context["topic"]) or ""
+                        if context["personal_context"]
+                        else _as_text(item.get("knowledge_point"), 80) or context["topic"]
+                    ),
                 }
             )
         if not questions:

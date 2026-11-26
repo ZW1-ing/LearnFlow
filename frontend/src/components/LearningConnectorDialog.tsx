@@ -65,6 +65,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   session_expired: "学习通会话已过期，请重新扫码连接。",
   verification_required: "学习通要求额外身份验证，请重新扫码确认。",
   upstream_unavailable: "暂时无法访问学习通，请稍后重试。",
+  upstream_timeout: "读取学习通资料超时，请稍后重试。",
+  catalog_budget_exceeded: "课程资料较多，本次读取未完成，请稍后重试或使用 ZIP 导入。",
   upstream_changed: "学习通页面结构发生变化，请稍后重试或使用 ZIP 导入。",
   preview_not_found: "课程预览已过期，请重新读取。",
   course_not_found: "目标知识文件夹不存在或无权访问。",

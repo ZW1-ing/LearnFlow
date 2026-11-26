@@ -14,12 +14,14 @@ class Settings:
 
 
 def load_settings() -> Settings:
-    api_key = os.getenv("LEARNFLOW_MODEL_API_KEY") or None
+    api_key = os.getenv("LEARNFLOW_MODEL_API_KEY", "").strip() or None
+    base_url = os.getenv("LEARNFLOW_MODEL_BASE_URL", "").strip() or None
+    model_name = os.getenv("LEARNFLOW_MODEL_NAME", "").strip() or None
     return Settings(
-        model_mode="live" if api_key else "mock",
+        model_mode="live" if api_key and base_url and model_name else "mock",
         model_api_key=api_key,
-        model_base_url=os.getenv("LEARNFLOW_MODEL_BASE_URL"),
-        model_name=os.getenv("LEARNFLOW_MODEL_NAME"),
+        model_base_url=base_url,
+        model_name=model_name,
         chaoxing_enabled=(
             os.getenv("LEARNFLOW_CHAOXING_ENABLED", "").strip().casefold()
             in {"1", "true", "yes", "on"}

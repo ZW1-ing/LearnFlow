@@ -22,6 +22,7 @@ interface Props {
   onBack: () => void;
   onCapture: (courseId: string) => void;
   onOpenAsset: (assetId: string) => void;
+  onAssetsChanged?: () => void;
 }
 
 const kindLabels = {
@@ -48,6 +49,7 @@ export default function CourseDetailPage({
   onBack,
   onCapture,
   onOpenAsset,
+  onAssetsChanged,
 }: Props) {
   const [assets, setAssets] = useState<KnowledgeAsset[]>([]);
   const [chunks, setChunks] = useState<KnowledgeChunk[]>([]);
@@ -82,6 +84,7 @@ export default function CourseDetailPage({
     setError(null);
     try {
       await knowledgeApi.deleteAsset(asset.id);
+      onAssetsChanged?.();
       await load();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "资料删除失败");

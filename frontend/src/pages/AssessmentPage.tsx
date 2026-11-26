@@ -7,16 +7,16 @@ import {
   RotateCcw,
   Sparkles,
 } from "lucide-react";
-import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 
-import { api } from "../api";
+import { ApiError, api } from "../api";
 import type {
   AssessmentQuestion,
   AssessmentResult,
   Learner,
   LearnerProfile,
 } from "../types";
-import type { WorkspaceTarget } from "../workspace";
+import type { WorkspaceState, WorkspaceTarget } from "../workspace";
 
 interface Props {
   learner: Learner | null;
@@ -24,6 +24,7 @@ interface Props {
   onProfileUpdated: (profile: LearnerProfile) => void;
   onAssessmentComplete: (score: number) => void;
   onNavigate: (target: WorkspaceTarget) => void;
+  workspace?: WorkspaceState;
 }
 
 export default function AssessmentPage({
@@ -32,6 +33,7 @@ export default function AssessmentPage({
   onProfileUpdated,
   onAssessmentComplete,
   onNavigate,
+  workspace,
 }: Props) {
   const [questions, setQuestions] = useState<AssessmentQuestion[]>([]);
   const [answers, setAnswers] = useState<Record<string, number>>({});
@@ -39,23 +41,58 @@ export default function AssessmentPage({
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [quizUnavailable, setQuizUnavailable] = useState(false);
+  const questionRequest = useRef<AbortController | null>(null);
+  const submission = useRef<AbortController | null>(null);
+  const runId = workspace?.latestRunId ?? undefined;
+  const personalContext = workspace !== undefined;
 
   const loadQuestions = useCallback(async () => {
-    if (!learner) return;
+    questionRequest.current?.abort();
+    setQuestions([]);
+    setAnswers({});
+    setResult(null);
+    setQuizUnavailable(false);
+    if (!learner || (personalContext && !runId)) {
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    questionRequest.current = controller;
     setLoading(true);
     setError(null);
     try {
-      const items = await api.getAssessmentQuestions();
+      const items = await api.getAssessmentQuestions(
+        personalContext ? learner.id : undefined,
+        personalContext ? runId : undefined,
+        controller.signal,
+      );
+      if (controller.signal.aborted || questionRequest.current !== controller) return;
       setQuestions(items);
+      setQuizUnavailable(personalContext && items.length === 0);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "题目加载失败");
+      if (controller.signal.aborted || questionRequest.current !== controller) return;
+      if (personalContext && caught instanceof ApiError && caught.status === 409) {
+        setQuizUnavailable(true);
+      } else {
+        setError(caught instanceof Error ? caught.message : "题目加载失败");
+      }
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted && questionRequest.current === controller) {
+        setLoading(false);
+        questionRequest.current = null;
+      }
     }
-  }, [learner]);
+  }, [learner?.id, personalContext, runId]);
 
   useEffect(() => {
+    setSubmitting(false);
     void loadQuestions();
+    return () => {
+      questionRequest.current?.abort();
+      submission.current?.abort();
+      submission.current = null;
+    };
   }, [loadQuestions]);
 
   if (!learner) {
@@ -71,21 +108,45 @@ export default function AssessmentPage({
     );
   }
 
+  if (personalContext && (!runId || quizUnavailable)) {
+    return (
+      <div className="empty-page">
+        <ChartNoAxesCombined size={28} />
+        <h2>还没有可用的学习测验</h2>
+        <p>先从当前资料生成包含练习题的资源，再开始评估。</p>
+        <button className="primary-button" onClick={() => onNavigate("studio")}>
+          <Sparkles size={17} />
+          生成学习测验
+        </button>
+      </div>
+    );
+  }
+
   const answeredCount = Object.keys(answers).length;
   const remainingCount = Math.max(questions.length - answeredCount, 0);
 
   const submit = async () => {
+    if (submission.current || !questions.length || remainingCount > 0) return;
+    const controller = new AbortController();
+    submission.current = controller;
     setSubmitting(true);
     setError(null);
     try {
-      const value = await api.submitAssessment(learner.id, answers);
+      const value = await api.submitAssessment(
+        learner.id, answers, personalContext ? runId : undefined, controller.signal,
+      );
+      if (controller.signal.aborted || submission.current !== controller) return;
       setResult(value);
       onProfileUpdated(value.updated_profile);
       onAssessmentComplete(value.score);
     } catch (caught) {
+      if (controller.signal.aborted || submission.current !== controller) return;
       setError(caught instanceof Error ? caught.message : "评估提交失败");
     } finally {
-      setSubmitting(false);
+      if (!controller.signal.aborted && submission.current === controller) {
+        setSubmitting(false);
+        submission.current = null;
+      }
     }
   };
 
@@ -157,11 +218,11 @@ export default function AssessmentPage({
       <section className="assessment-header">
         <div>
           <span className="eyebrow">POST-LEARNING CHECK</span>
-          <h2>用五道题检查掌握，而不是猜你学会了。</h2>
+          <h2>检查当前知识点的掌握情况</h2>
           <p>提交后由后端评分，并更新画像中的知识点掌握度。</p>
         </div>
         <span className="soft-badge">
-          {answeredCount} / {questions.length || 5} 已作答
+          {answeredCount} / {questions.length} 已作答
         </span>
       </section>
 
@@ -203,6 +264,7 @@ export default function AssessmentPage({
                   <button
                     className={selected ? "selected" : ""}
                     key={option}
+                    disabled={submitting}
                     onClick={() =>
                       setAnswers((current) => ({
                         ...current,

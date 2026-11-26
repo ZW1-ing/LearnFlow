@@ -8,7 +8,12 @@ project_root="$(cd "$(dirname "$0")/.." && pwd)"
   uv sync --group dev
   uv run pytest -v
   uvx ruff check app tests
-  uvx pip-audit --path .venv
+  backend_site_packages="$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+  audit_tool=(uvx pip-audit)
+  if ! "${audit_tool[@]}" --version; then
+    audit_tool=(uvx --offline pip-audit)
+  fi
+  "${audit_tool[@]}" --path "$backend_site_packages"
 )
 
 (

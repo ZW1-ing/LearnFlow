@@ -6,7 +6,7 @@ import {
   Search,
   Tags,
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
 import { knowledgeApi } from "../api";
 import type { KnowledgeChunk } from "../types";
@@ -14,59 +14,77 @@ import type { KnowledgeChunk } from "../types";
 interface Props {
   tags: string[];
   onOpenAsset: (assetId: string) => void;
+  initialQuery?: string;
+  initialTag?: string | null;
 }
 
-export default function KnowledgePage({ tags, onOpenAsset }: Props) {
-  const [query, setQuery] = useState("");
-  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+export default function KnowledgePage({
+  tags, onOpenAsset, initialQuery = "", initialTag = null,
+}: Props) {
+  const [query, setQuery] = useState(initialQuery);
+  const [selectedTag, setSelectedTag] = useState<string | null>(initialTag);
   const [results, setResults] = useState<KnowledgeChunk[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestId = useRef(0);
 
-  const search = async (nextQuery = query, nextTag = selectedTag) => {
+  const search = useCallback(async (nextQuery: string, nextTag: string | null) => {
     if (!nextQuery.trim() && !nextTag) return;
+    const currentRequest = ++requestId.current;
     setLoading(true);
     setError(null);
     setSearched(true);
     try {
-      setResults(await knowledgeApi.search(nextQuery, nextTag ?? undefined));
+      const nextResults = await knowledgeApi.search(nextQuery, nextTag ?? undefined);
+      if (currentRequest === requestId.current) setResults(nextResults);
     } catch (caught) {
+      if (currentRequest !== requestId.current) return;
       setError(
         caught instanceof Error ? caught.message : "知识检索失败",
       );
       setResults([]);
     } finally {
-      setLoading(false);
+      if (currentRequest === requestId.current) setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (initialQuery.trim() || initialTag) void search(initialQuery, initialTag);
+    return () => { requestId.current += 1; };
+  }, [initialQuery, initialTag, search]);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void search();
+    void search(query, selectedTag);
   };
 
   const toggleTag = (tag: string) => {
     const next = selectedTag === tag ? null : tag;
     setSelectedTag(next);
     if (query.trim() || next) void search(query, next);
+    else {
+      requestId.current += 1;
+      setResults([]);
+      setLoading(false);
+      setSearched(false);
+      setError(null);
+    }
   };
 
   return (
     <div className="page-stack knowledge-browser">
       <section className="knowledge-search-hero">
-        <span className="eyebrow">PERSONAL KNOWLEDGE SEARCH</span>
-        <h2>在自己的资料里找到答案</h2>
-        <p>搜索文件夹名、资料标题、正文、标签或已经提取的知识片段。</p>
         <form className="knowledge-search-form" role="search" onSubmit={submit}>
           <Search size={20} />
           <input
             value={query}
+            aria-label="搜索知识库"
             onChange={(event) => setQuery(event.target.value)}
             placeholder="搜索文件夹、资料、标签或正文"
           />
-          <button className="primary-button" type="submit">
-            搜索
+          <button className="primary-button" type="submit" disabled={loading || (!query.trim() && !selectedTag)}>
+            {loading ? "搜索中" : "搜索"}
           </button>
         </form>
       </section>

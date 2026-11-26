@@ -162,15 +162,34 @@ class LearningService:
         # Re-opening the dialog rebuilds the preview. Carry over documents that
         # were already fetched, otherwise every visit resets them to empty and
         # the user has to read each course again.
-        cached = self.learning_store.latest_course_contents(workspace_id, user_id)
-        merged = [
-            cached.get(course.id, course) for course in courses
-        ]
+        cached = self.learning_store.latest_course_contents(
+            workspace_id,
+            user_id,
+            connection_generation=connection.connection_generation,
+        )
+        merged = []
+        for course in courses:
+            contents = cached.get(course.id)
+            if (
+                contents is not None
+                and course.contents_read_at is None
+                and not course.documents
+                and not course.video_links
+            ):
+                course = course.model_copy(
+                    update={
+                        "documents": contents.documents,
+                        "video_links": contents.video_links,
+                        "contents_read_at": contents.contents_read_at,
+                    }
+                )
+            merged.append(course)
         preview = self.learning_store.create_preview(
             workspace_id=workspace_id,
             user_id=user_id,
             courses=merged,
             expires_at=(datetime.now(UTC) + PREVIEW_TTL).isoformat(),
+            connection_generation=connection.connection_generation,
         )
         self.learning_store.touch_connection(workspace_id, user_id)
         return preview
@@ -193,6 +212,11 @@ class LearningService:
         preview = self.learning_store.get_preview(workspace_id, user_id, preview_id)
         if preview is None:
             raise ValueError("preview_not_found")
+        if (
+            preview.connection_generation is not None
+            and preview.connection_generation != connection.connection_generation
+        ):
+            raise ValueError("preview_not_found")
         course = next(
             (item for item in preview.courses if item.id == course_id), None
         )
@@ -205,7 +229,7 @@ class LearningService:
             connection.cookies,
             course_id=external_course_id,
             class_id=class_id,
-            cpi="",
+            cpi=course.cpi,
             title=course.title,
             teacher=course.teacher,
         )
@@ -216,6 +240,7 @@ class LearningService:
             user_id=user_id,
             documents=fetched.documents,
             video_links=fetched.video_links,
+            connection_generation=connection.connection_generation,
         )
         self.learning_store.touch_connection(workspace_id, user_id)
         updated = self.learning_store.get_preview(workspace_id, user_id, preview_id)

@@ -9,13 +9,15 @@ import {
   LoaderCircle,
   LogOut,
   Map,
+  Menu,
   Plus,
   Route,
   Sparkles,
+  X,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import { api, authApi, knowledgeApi } from "./api";
+import { api, authApi, knowledgeApi, setApiAccount } from "./api";
 import CaptureDialog from "./components/CaptureDialog";
 import WorkspaceBar from "./components/WorkspaceBar";
 import AssetDetailPage from "./pages/AssetDetailPage";
@@ -67,7 +69,7 @@ const navigation = [
 ];
 
 const headings: Record<AppTarget, { title: string; subtitle: string }> = {
-  home: { title: "知识工作台", subtitle: "PERSONAL KNOWLEDGE WORKSPACE" },
+  home: { title: "个人知识工作台", subtitle: "PERSONAL KNOWLEDGE WORKSPACE" },
   courses: { title: "知识文件夹", subtitle: "PERSONAL KNOWLEDGE FOLDERS" },
   knowledge: { title: "知识库", subtitle: "PERSONAL KNOWLEDGE SEARCH" },
   profile: { title: "学习画像", subtitle: "PROFILE & EVIDENCE" },
@@ -81,15 +83,6 @@ const LEARNER_STORAGE_PREFIX = "learnflow_learner";
 
 function learnerStorageKey(userId: string): string {
   return `${LEARNER_STORAGE_PREFIX}:${userId}`;
-}
-
-function readStoredLearner(userId: string): Learner | null {
-  try {
-    const raw = localStorage.getItem(learnerStorageKey(userId));
-    return raw ? (JSON.parse(raw) as Learner) : null;
-  } catch {
-    return null;
-  }
 }
 
 function messageFor(caught: unknown, fallback: string): string {
@@ -122,6 +115,84 @@ function App() {
   const [learnerCreationError, setLearnerCreationError] = useState<
     string | null
   >(null);
+  const [restoringLearner, setRestoringLearner] = useState(false);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
+  const [signingOut, setSigningOut] = useState(false);
+  const [sessionError, setSessionError] = useState<string | null>(null);
+  const [modelMode, setModelMode] = useState<string | null>(null);
+  const [knowledgeSearch, setKnowledgeSearch] = useState({ query: "", tag: null as string | null });
+  const [mobile, setMobile] = useState(
+    () => typeof window.matchMedia === "function" && window.matchMedia("(max-width: 900px)").matches,
+  );
+  const [menuOpen, setMenuOpen] = useState(false);
+  const authUserId = useRef<string | null>(null);
+  const knowledgeRequest = useRef(0);
+  const menuRef = useRef<HTMLElement>(null);
+
+  const clearSession = useCallback(() => {
+    setApiAccount(null);
+    authUserId.current = null;
+    knowledgeRequest.current += 1;
+    setAuthContext(null);
+    setAuthStatus("anonymous");
+    setLearner(null);
+    setWorkspace(createDefaultWorkspace());
+    setOverview(null);
+    setCourses([]);
+    setKnowledgeLoading(false);
+    setKnowledgeError(null);
+    setActiveState("home");
+    setActiveAssetId(null);
+    setActiveCourseId(null);
+    setCaptureOpen(false);
+    setMenuOpen(false);
+    setRestoringLearner(false);
+    setRestoreError(null);
+    setCreatingLearner(false);
+    setLearnerCreationError(null);
+    setKnowledgeSearch({ query: "", tag: null });
+  }, []);
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(max-width: 900px)");
+    const update = () => {
+      setMobile(media.matches);
+      if (!media.matches) setMenuOpen(false);
+    };
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    menuRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+      if (event.key !== "Tab") return;
+      const controls = menuRef.current?.querySelectorAll<HTMLButtonElement>("button");
+      if (!controls?.length) return;
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", handleKey);
+      previousFocus?.focus();
+    };
+  }, [menuOpen]);
 
   useEffect(() => {
     let activeRequest = true;
@@ -133,6 +204,9 @@ function App() {
           setAuthStatus("anonymous");
           return;
         }
+        authUserId.current = context.user.id;
+        setApiAccount(context.user.id);
+        setRestoringLearner(true);
         setAuthContext(context);
         setAuthStatus("authenticated");
       })
@@ -147,53 +221,95 @@ function App() {
   }, []);
 
   useEffect(() => {
-    const handleUnauthorized = () => {
-      if (authContext) {
-        localStorage.removeItem(learnerStorageKey(authContext.user.id));
-        clearWorkspace(workspaceStorageKey(authContext.user.id));
-      }
-      setAuthContext(null);
-      setAuthStatus("anonymous");
-      setLearner(null);
-      setWorkspace(createDefaultWorkspace());
-      setOverview(null);
-      setCourses([]);
-      setActiveState("home");
-      setActiveAssetId(null);
-      setActiveCourseId(null);
-    };
+    const handleUnauthorized = () => clearSession();
     window.addEventListener("learnflow:unauthorized", handleUnauthorized);
     return () => {
       window.removeEventListener("learnflow:unauthorized", handleUnauthorized);
     };
-  }, [authContext]);
-
-  useEffect(() => {
-    if (!authContext) {
-      setLearner(null);
-      setWorkspace(createDefaultWorkspace());
-      return;
-    }
-    const storedLearner = readStoredLearner(authContext.user.id);
-    const key = workspaceStorageKey(authContext.user.id);
-    const storedWorkspace = loadWorkspace(key);
-    setLearner(storedLearner);
-    setWorkspace(
-      storedLearner &&
-        storedWorkspace.courseId === storedLearner.course_id
-        ? storedWorkspace
-        : createDefaultWorkspace(),
-    );
-  }, [authContext]);
+  }, [clearSession]);
 
   useEffect(() => {
     if (!authContext) return;
+    const owner = authContext.user.id;
+    const controller = new AbortController();
+    const isCurrent = () => !controller.signal.aborted && authUserId.current === owner;
+    setRestoringLearner(true);
+    setRestoreError(null);
+    setLearnerCreationError(null);
+    api.getCurrentLearner(controller.signal)
+      .then(async ({ learner: restored, latestRun }) => {
+        let resourceCount = 0;
+        if (latestRun) {
+          try {
+            const snapshot = await api.getRun(latestRun.id, controller.signal);
+            resourceCount = snapshot.resources.filter((resource) => resource.status === "verified").length;
+          } catch {
+            if (!isCurrent()) return;
+          }
+        }
+        if (!isCurrent()) return;
+        setLearner(restored);
+        const key = learnerStorageKey(owner);
+        if (restored) localStorage.setItem(key, JSON.stringify(restored));
+        else localStorage.removeItem(key);
+        const storageKey = workspaceStorageKey(owner);
+        const cached = loadWorkspace(storageKey);
+        const hasSavedContext = localStorage.getItem(storageKey) !== null;
+        const intentionallySelected = hasSavedContext &&
+          cached.latestRunId === null && cached.latestRunStatus === "idle";
+        const pendingCreation = !cached.latestRunId &&
+          (cached.latestRunStatus === "queued" || cached.latestRunStatus === "running");
+        const matchingCreation = latestRun &&
+          latestRun.topic === cached.activeTopic &&
+          (latestRun.source_course_id ?? null) === (cached.sourceCourseId ?? null);
+        const recoveredRun = intentionallySelected || (pendingCreation && !matchingCreation)
+          ? null : latestRun;
+        setWorkspace(restored ? {
+          ...createDefaultWorkspace(),
+          ...(intentionallySelected || pendingCreation || cached.latestRunId === recoveredRun?.id ? cached : {}),
+          ...(pendingCreation && !recoveredRun ? {
+            latestRunId: null,
+            latestRunStatus: "failed" as const,
+            resourceCount: 0,
+          } : {}),
+          ...(recoveredRun ? {
+            sourceCourseId: recoveredRun.source_course_id ?? null,
+            activeTopic: recoveredRun.topic,
+            latestRunId: recoveredRun.id,
+            latestRunStatus: recoveredRun.status as WorkspaceState["latestRunStatus"],
+            resourceCount,
+          } : {}),
+        } : createDefaultWorkspace());
+      })
+      .catch((caught) => {
+        if (isCurrent()) setRestoreError(messageFor(caught, "学习状态恢复失败，请重试"));
+      })
+      .finally(() => {
+        if (isCurrent()) setRestoringLearner(false);
+      });
+    return () => controller.abort();
+  }, [authContext, restoreAttempt]);
+
+  useEffect(() => {
+    if (!authContext || restoringLearner || restoreError) return;
     const key = workspaceStorageKey(authContext.user.id);
     if (learner) saveWorkspace(workspace, key);
     else clearWorkspace(key);
-  }, [authContext, learner, workspace]);
+  }, [authContext, learner, restoringLearner, restoreError, workspace]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.getHealth(controller.signal)
+      .then((health) => { if (!controller.signal.aborted) setModelMode(health.model_mode); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
 
   const loadKnowledge = useCallback(async () => {
+    const owner = authContext?.user.id;
+    if (!owner || authUserId.current !== owner) return;
+    const requestId = ++knowledgeRequest.current;
+    const isCurrent = () => authUserId.current === owner && knowledgeRequest.current === requestId;
     setKnowledgeLoading(true);
     setKnowledgeError(null);
     try {
@@ -201,42 +317,46 @@ function App() {
         knowledgeApi.getOverview(),
         knowledgeApi.listCourses(),
       ]);
+      if (!isCurrent()) return;
       setOverview(nextOverview);
       setCourses(nextCourses);
     } catch (caught) {
-      setKnowledgeError(messageFor(caught, "个人知识空间暂时无法加载"));
+      if (isCurrent()) setKnowledgeError(messageFor(caught, "个人知识空间暂时无法加载"));
     } finally {
-      setKnowledgeLoading(false);
+      if (isCurrent()) setKnowledgeLoading(false);
     }
-  }, []);
+  }, [authContext?.user.id]);
 
   useEffect(() => {
     if (authStatus === "authenticated") void loadKnowledge();
   }, [authStatus, loadKnowledge]);
 
   const persistLearner = (value: Learner | null) => {
+    if (!authContext || authUserId.current !== authContext.user.id) return;
     setLearner(value);
-    if (!authContext) return;
     const key = learnerStorageKey(authContext.user.id);
     if (value) localStorage.setItem(key, JSON.stringify(value));
     else localStorage.removeItem(key);
   };
 
   const createPersonalLearner = async () => {
-    if (creatingLearner) return;
+    const owner = authContext?.user.id;
+    if (creatingLearner || restoringLearner || restoreError || !owner) return;
+    setActiveState("profile");
     setCreatingLearner(true);
     setLearnerCreationError(null);
     try {
       const created = await api.createPersonalLearner(
         authContext?.user.name ?? "我的学习空间",
       );
+      if (authUserId.current !== owner) return;
       persistLearner(created);
       setWorkspace(createDefaultWorkspace());
       setActiveState("profile");
     } catch (caught) {
-      setLearnerCreationError(messageFor(caught, "个人学习画像创建失败"));
+      if (authUserId.current === owner) setLearnerCreationError(messageFor(caught, "个人学习画像创建失败"));
     } finally {
-      setCreatingLearner(false);
+      if (authUserId.current === owner) setCreatingLearner(false);
     }
   };
 
@@ -247,6 +367,15 @@ function App() {
   };
 
   const handleAuthenticated = (context: AuthContext) => {
+    authUserId.current = context.user.id;
+    setApiAccount(context.user.id);
+    knowledgeRequest.current += 1;
+    setOverview(null);
+    setCourses([]);
+    setLearner(null);
+    setWorkspace(createDefaultWorkspace());
+    setRestoringLearner(true);
+    setRestoreError(null);
     setAuthContext(context);
     setAuthStatus("authenticated");
     setAuthError(null);
@@ -254,26 +383,21 @@ function App() {
   };
 
   const logout = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    setSessionError(null);
     try {
       await authApi.logout();
+      clearSession();
+    } catch (caught) {
+      setSessionError(messageFor(caught, "退出登录失败，请重试"));
     } finally {
-      if (authContext) {
-        localStorage.removeItem(learnerStorageKey(authContext.user.id));
-        clearWorkspace(workspaceStorageKey(authContext.user.id));
-      }
-      setAuthContext(null);
-      setAuthStatus("anonymous");
-      setLearner(null);
-      setWorkspace(createDefaultWorkspace());
-      setOverview(null);
-      setCourses([]);
-      setActiveState("home");
-      setActiveAssetId(null);
-      setActiveCourseId(null);
+      setSigningOut(false);
     }
   };
 
   const navigate = useCallback((target: AppTarget) => {
+    setMenuOpen(false);
     setActiveState(target);
     setActiveAssetId(null);
     if (target === "courses") setCourseCreateRequested(false);
@@ -333,6 +457,7 @@ function App() {
   };
 
   const assetCreated = (asset: AssetDetail) => {
+    if (authUserId.current !== authContext?.user.id) return;
     setCourseRevision((value) => value + 1);
     void loadKnowledge();
     if (!activeCourseId) setCaptureCourseId(asset.courseId);
@@ -341,6 +466,11 @@ function App() {
   const updateWorkspace = useCallback((patch: Partial<WorkspaceState>) => {
     setWorkspace((current) => ({ ...current, ...patch }));
   }, []);
+
+  const openKnowledgeSearch = (query = "", tag: string | null = null) => {
+    setKnowledgeSearch({ query, tag });
+    navigate("knowledge");
+  };
 
   if (authStatus === "loading") {
     return (
@@ -362,6 +492,8 @@ function App() {
 
   const activeCourse =
     courses.find((course) => course.id === activeCourseId) ?? null;
+  const learningCourse =
+    courses.find((course) => course.id === workspace.sourceCourseId) ?? null;
   const currentHeading = activeAssetId
     ? { title: "资料详情", subtitle: "KNOWLEDGE SOURCE" }
     : headings[active];
@@ -371,10 +503,12 @@ function App() {
     active !== "home" &&
     active !== "courses" &&
     active !== "knowledge";
+  const learningPage = ["profile", "studio", "path", "tutor", "assessment"].includes(active);
+  const learningReady = !restoringLearner && !restoreError;
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
+      {!mobile ? <aside className="sidebar">
         <button className="brand" onClick={() => navigate("home")}>
           <span className="brand-mark">
             <BookOpenCheck size={25} strokeWidth={1.8} />
@@ -412,12 +546,35 @@ function App() {
             </span>
           </div>
         </div>
-      </aside>
+      </aside> : (
+        <nav className="mobile-navigation" aria-label="主要导航">
+          {navigation.slice(0, 3).map((item) => {
+            const Icon = item.icon;
+            return (
+              <button key={item.id}
+                className={active === item.id ? "active" : ""}
+                aria-current={active === item.id ? "page" : undefined}
+                onClick={() => navigate(item.id)}>
+                <Icon size={21} />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+          <button
+            className={navigation.slice(3).some((item) => item.id === active) ? "active" : ""}
+            aria-label="更多页面"
+            aria-haspopup="dialog"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen(true)}>
+            <Menu size={21} /><span>更多</span>
+          </button>
+        </nav>
+      )}
 
       <main className="workspace">
         <header className="topbar">
           <div>
-            <span className="eyebrow">{currentHeading.subtitle}</span>
+            <span className="workspace-brand">知序 LearnFlow</span>
             <h1>{currentHeading.title}</h1>
           </div>
           <div className="topbar-actions">
@@ -425,9 +582,10 @@ function App() {
               className="primary-button topbar-capture"
               aria-label="打开添加知识"
               onClick={() => openCapture()}
+              title="添加资料、照片或笔记"
             >
               <Plus size={17} />
-              添加
+              <span className="capture-label">添加知识</span>
             </button>
             <button
               className="learner-chip"
@@ -445,24 +603,46 @@ function App() {
               className="logout-button"
               aria-label="退出登录"
               title="退出登录"
+              disabled={signingOut}
               onClick={() => void logout()}
             >
-              <LogOut size={17} />
+              {signingOut ? <LoaderCircle className="spin" size={17} /> : <LogOut size={17} />}
             </button>
-            <div className="mode-chip">
+            <div className="mode-chip" title={
+              modelMode === "live" ? "AI 服务已配置；每份资源会标明实际生成方式" :
+              modelMode === "mock" ? "当前使用离线资料整理，部分资源需要连接 AI 服务" : "正在检查服务状态"
+            }>
               <span className="status-dot" />
-              演示模型
+              {modelMode === "live" ? "AI 已配置" : modelMode === "mock" ? "离线模式" : "连接中"}
             </div>
           </div>
         </header>
 
-        {showWorkspaceBar ? (
+        {sessionError ? <div className="error-panel" role="alert">{sessionError}</div> : null}
+
+        {showWorkspaceBar && learningReady ? (
           <WorkspaceBar
             learner={learner!}
             workspace={workspace}
             active={active as WorkspaceTarget}
             onNavigate={navigate}
+            courseTitle={learningCourse?.title}
           />
+        ) : null}
+
+        {!activeAssetId && learningPage && restoringLearner ? (
+          <div className="loading-panel" role="status">
+            <LoaderCircle className="spin" size={20} />
+            正在恢复学习状态
+          </div>
+        ) : null}
+        {!activeAssetId && learningPage && restoreError ? (
+          <div className="error-panel" role="alert">
+            <span>{restoreError}</span>
+            <button className="secondary-button" onClick={() => setRestoreAttempt((value) => value + 1)}>
+              重新恢复学习状态
+            </button>
+          </div>
         ) : null}
 
         {activeAssetId ? (
@@ -478,6 +658,8 @@ function App() {
             onOpenCourse={openCourse}
             onOpenAsset={openAsset}
             onOpenKnowledge={() => navigate("knowledge")}
+            onSearch={openKnowledgeSearch}
+            onOpenCourses={() => navigate("courses")}
             onCreateCourse={openCourseCreate}
             onRefresh={() => void loadKnowledge()}
           />
@@ -494,6 +676,7 @@ function App() {
               }}
               onCapture={openCapture}
               onOpenAsset={openAsset}
+              onAssetsChanged={() => void loadKnowledge()}
             />
           ) : (
             <CoursesPage
@@ -512,24 +695,27 @@ function App() {
 
         {!activeAssetId && active === "knowledge" ? (
           <KnowledgePage
+            key={`${knowledgeSearch.query}:${knowledgeSearch.tag ?? ""}`}
             tags={overview?.topTags ?? []}
             onOpenAsset={openAsset}
+            initialQuery={knowledgeSearch.query}
+            initialTag={knowledgeSearch.tag}
           />
         ) : null}
 
-        {!activeAssetId && active === "profile" ? (
+        {!activeAssetId && active === "profile" && learningReady ? (
           <ProfilePage
             learner={learner}
             onProfileUpdated={updateProfile}
             onNeedLearner={() => void createPersonalLearner()}
             onCreatePersonalLearner={() => void createPersonalLearner()}
-            creatingPersonalLearner={creatingLearner}
+            creatingPersonalLearner={creatingLearner || restoringLearner}
             learnerCreationError={learnerCreationError}
             onNavigate={navigate}
           />
         ) : null}
 
-        {!activeAssetId && active === "studio" ? (
+        {!activeAssetId && active === "studio" && learningReady ? (
           <StudioPage
             learner={learner}
             onNeedLearner={() => void createPersonalLearner()}
@@ -540,25 +726,27 @@ function App() {
           />
         ) : null}
 
-        {!activeAssetId && active === "path" ? (
+        {!activeAssetId && active === "path" && learningReady ? (
           <PathPage
             learner={learner}
             onNeedLearner={() => void createPersonalLearner()}
             onWorkspaceChange={updateWorkspace}
             onNavigate={navigate}
+            workspace={workspace}
           />
         ) : null}
 
-        {!activeAssetId && active === "tutor" ? (
+        {!activeAssetId && active === "tutor" && learningReady ? (
           <TutorPage
             learner={learner}
             onNeedLearner={() => void createPersonalLearner()}
             workspace={workspace}
             onNavigate={navigate}
+            courses={courses}
           />
         ) : null}
 
-        {!activeAssetId && active === "assessment" ? (
+        {!activeAssetId && active === "assessment" && learningReady ? (
           <AssessmentPage
             learner={learner}
             onNeedLearner={() => void createPersonalLearner()}
@@ -570,9 +758,32 @@ function App() {
               })
             }
             onNavigate={navigate}
+            workspace={workspace}
           />
         ) : null}
       </main>
+
+      {menuOpen && mobile ? (
+        <div className="mobile-menu-backdrop" onClick={() => setMenuOpen(false)}>
+          <section className="mobile-menu" role="dialog" aria-modal="true"
+            aria-labelledby="mobile-menu-title" ref={menuRef}
+            onClick={(event) => event.stopPropagation()}>
+            <header>
+              <h2 id="mobile-menu-title">学习与工具</h2>
+              <button className="icon-button" aria-label="关闭全部功能" title="关闭"
+                onClick={() => setMenuOpen(false)}><X size={21} /></button>
+            </header>
+            <nav aria-label="学习功能">
+              {navigation.slice(3).map((item) => {
+                const Icon = item.icon;
+                return <button key={item.id} aria-current={active === item.id ? "page" : undefined}
+                  onClick={() => navigate(item.id)}><Icon size={20} /><span>{item.label}</span></button>;
+              })}
+            </nav>
+            <small>{modelMode === "live" ? "AI 服务已配置" : "离线资料整理模式"}</small>
+          </section>
+        </div>
+      ) : null}
 
       {captureOpen ? (
         <CaptureDialog

@@ -18,6 +18,7 @@ export type RunStatus =
 
 export interface WorkspaceState {
   courseId: "ai-intro";
+  sourceCourseId?: string | null;
   activeTopic: string;
   latestRunId: string | null;
   latestRunStatus: RunStatus;
@@ -46,6 +47,7 @@ const RUN_STATUSES: RunStatus[] = [
 export function createDefaultWorkspace(): WorkspaceState {
   return {
     courseId: "ai-intro",
+    sourceCourseId: null,
     // Empty means "let the profile decide". A hardcoded topic silently
     // ignored whatever the learner said in the interview.
     activeTopic: "",
@@ -76,7 +78,14 @@ export function loadWorkspace(storageKey = STORAGE_KEY): WorkspaceState {
     ) {
       return createDefaultWorkspace();
     }
-    return { ...createDefaultWorkspace(), ...parsed };
+    return {
+      ...createDefaultWorkspace(),
+      ...parsed,
+      sourceCourseId:
+        typeof parsed.sourceCourseId === "string" && parsed.sourceCourseId.trim()
+          ? parsed.sourceCourseId.trim()
+          : null,
+    };
   } catch {
     return createDefaultWorkspace();
   }

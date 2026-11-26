@@ -102,7 +102,9 @@ test("an explicitly chosen topic is never overwritten", () => {
 
   const input = screen.getByLabelText("学习主题") as HTMLInputElement;
   expect(input.value).toBe("机器学习");
-  expect(onWorkspaceChange).not.toHaveBeenCalled();
+  expect(onWorkspaceChange).not.toHaveBeenCalledWith(
+    expect.objectContaining({ activeTopic: expect.any(String) }),
+  );
 });
 
 test("an empty course folder is never the default selection", () => {
