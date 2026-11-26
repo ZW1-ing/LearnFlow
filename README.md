@@ -18,13 +18,15 @@
 
 ### 电脑端知识工作台
 
-![知序 LearnFlow 电脑端知识工作台](docs/assets/screenshots/workspace-20261126-desktop.png)
+![知序 LearnFlow 电脑端知识工作台](docs/assets/screenshots/appearance-restored-20261127-desktop.png)
 
 ### 手机端响应式页面
 
-![知序 LearnFlow 手机端知识工作台](docs/assets/screenshots/workspace-20261126-mobile.png)
+![知序 LearnFlow 手机端知识工作台](docs/assets/screenshots/appearance-restored-20261127-mobile.png)
 
 手机端底部保留知识首页、知识文件夹、知识库三个常用入口，其余学习功能通过“更多”菜单进入；菜单支持键盘焦点、Esc 关闭和焦点返回。
+
+2026 年 11 月 27 日按原有设计恢复米白背景、深蓝标题与课程抬头、橙色按钮及圆角卡片。搜索、手机导航、资料返回和照片预览等功能保持原有行为。
 
 ### 资料、照片和笔记采集
 
@@ -447,7 +449,7 @@ npm audit
 npm run test:e2e
 ```
 
-2026 年 11 月 26 日本地验证结果（离线 Mock 模式；学习通向导使用模拟上游响应）：
+2026 年 11 月 26 日完整门禁结果；2026 年 11 月 27 日外观恢复再次通过前端 113 项测试、生产构建及 8 条浏览器流程（离线 Mock 模式；学习通向导使用模拟上游响应）：
 
 | 检查 | 结果 |
 |---|---|

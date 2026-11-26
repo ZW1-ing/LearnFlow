@@ -575,6 +575,7 @@ function App() {
         <header className="topbar">
           <div>
             <span className="workspace-brand">知序 LearnFlow</span>
+            <span className="eyebrow topbar-eyebrow">{currentHeading.subtitle}</span>
             <h1>{currentHeading.title}</h1>
           </div>
           <div className="topbar-actions">
