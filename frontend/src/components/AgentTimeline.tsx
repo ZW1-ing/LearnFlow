@@ -5,6 +5,8 @@ import type { AgentEvent } from "../types";
 
 interface Props {
   events: AgentEvent[];
+  pending?: boolean;
+  emptyMessage?: string;
 }
 
 const labels: Record<string, string> = {
@@ -28,13 +30,17 @@ const agentLabels: Record<string, string> = {
   review: "内容检查",
 };
 
-export default function AgentTimeline({ events }: Props) {
+export default function AgentTimeline({
+  events,
+  pending = false,
+  emptyMessage,
+}: Props) {
   const [historyOpen, setHistoryOpen] = useState(false);
   if (!events.length) {
     return (
-      <div className="timeline-empty">
-        <CircleDashed size={20} />
-        等待智能体启动
+      <div className="timeline-empty" role="status" aria-label="生成任务状态">
+        {pending ? <LoaderCircle size={20} className="spin" /> : <CircleDashed size={20} />}
+        {emptyMessage ?? (pending ? "正在读取任务进度" : "尚未启动生成任务")}
       </div>
     );
   }

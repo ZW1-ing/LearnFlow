@@ -281,6 +281,54 @@ for (const viewport of [
   { name: "desktop", width: 1440, height: 900 },
   { name: "mobile", width: 390, height: 844 },
 ]) {
+  test(`an empty folder leads to real resource generation after adding a note on ${viewport.name}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await registerAccount(page);
+    const folder = "智能生成启动验证";
+    await createFolder(page, folder);
+    await navigate(page, "智能生成");
+    await page.getByRole("button", { name: "建立我的学习画像" }).click();
+    await expect(page.getByText("让系统先认识你")).toBeVisible();
+    await navigate(page, "智能生成");
+    await page.getByLabel("知识来源").selectOption({ label: folder });
+    await page.getByLabel("学习主题").fill("神经网络");
+    let creationRequests = 0;
+    page.on("request", (request) => {
+      if (request.method() === "POST" && /\/learners\/[^/]+\/runs$/.test(request.url())) creationRequests += 1;
+    });
+    await expect(page.getByLabel("生成任务状态")).toContainText("尚未启动");
+    await expect(page.getByRole("button", { name: "生成六类资源" })).toBeDisabled();
+    await expect(page.locator(".run-dot")).toHaveCount(0);
+    await expect(page.locator(".timeline-empty .spin")).toHaveCount(0);
+    expect(creationRequests).toBe(0);
+    await page.getByRole("button", { name: "添加资料", exact: true }).click();
+    const capture = page.getByRole("dialog", { name: "添加知识" });
+    await expect(capture.getByRole("combobox").locator("option:checked")).toHaveText(folder);
+    await capture.getByRole("tab", { name: "快速笔记" }).click();
+    await capture.getByLabel("资料标题", { exact: true }).fill("神经网络课堂知识");
+    await capture.getByLabel("资料内容").fill(
+      "神经网络由输入层、隐藏层和输出层组成，神经元通过权重连接。训练神经网络时，前向传播计算预测结果，反向传播利用损失函数的梯度更新权重。\n\n神经网络通过激活函数引入非线性，可以学习复杂的输入到输出映射。使用训练集学习参数，使用验证集评估泛化，避免过拟合。",
+    );
+    await capture.getByRole("button", { name: "保存笔记" }).click();
+    await expect(capture.getByRole("status")).toContainText("笔记已保存");
+    await capture.getByRole("button", { name: "完成", exact: true }).click();
+    await expect(page.getByLabel("生成任务状态")).toContainText("尚未启动");
+    await expect(page.getByRole("button", { name: "生成六类资源" })).toBeEnabled();
+    const accepted = page.waitForResponse((response) =>
+      response.request().method() === "POST" && /\/learners\/[^/]+\/runs$/.test(response.url()),
+    );
+    await page.getByRole("button", { name: "生成六类资源" }).click();
+    expect((await accepted).status()).toBe(202);
+    await expect(page.getByText("学习资源 4/6 · 部分完成")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("tab", { name: "讲解文档" })).toBeVisible();
+    await expect(page.getByRole("list", { name: "智能体运行时间线" })).toBeVisible();
+    await expect(page.locator(".run-dot")).toHaveCount(0);
+    await expect(page.getByRole("progressbar", { name: "学习资源生成进度" })).toHaveAttribute("aria-valuenow", "4");
+    await expect(page.getByText("等待智能体启动")).toHaveCount(0);
+    expect(creationRequests).toBe(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)).toBe(false);
+  });
+
   test(`saving, continuing and retrying notes is unambiguous on ${viewport.name}`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await registerAccount(page);

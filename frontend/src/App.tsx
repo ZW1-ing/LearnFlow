@@ -726,6 +726,7 @@ function App() {
             onWorkspaceChange={updateWorkspace}
             onNavigate={navigate}
             courses={courses}
+            onCapture={openCapture}
           />
         ) : null}
 

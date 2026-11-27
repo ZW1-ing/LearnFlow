@@ -86,9 +86,13 @@ function snapshot(patch: Partial<RunSnapshot> = {}): RunSnapshot {
 function StudioHarness({
   initial = initialWorkspace,
   folders = [course, otherCourse],
+  onCapture,
+  onNavigate = () => undefined,
 }: {
   initial?: WorkspaceState;
   folders?: Course[];
+  onCapture?: (courseId?: string) => void;
+  onNavigate?: (target: import("../src/workspace").WorkspaceTarget | "courses") => void;
 }) {
   const [workspace, setWorkspace] = useState(initial);
   const update = useCallback((patch: Partial<WorkspaceState>) => {
@@ -100,14 +104,15 @@ function StudioHarness({
         learner={learner}
         workspace={workspace}
         active="studio"
-        onNavigate={() => undefined}
+        onNavigate={onNavigate}
       />
       <StudioPage
         learner={learner}
         workspace={workspace}
         onNeedLearner={() => undefined}
         onWorkspaceChange={update}
-        onNavigate={() => undefined}
+        onNavigate={onNavigate}
+        onCapture={onCapture}
         courses={folders}
       />
     </>
@@ -117,6 +122,98 @@ function StudioHarness({
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+test("an empty folder does not pretend to start and offers capture or an explicit usable source", async () => {
+  const empty = { ...course, id: "empty-folder", title: "测试", assetCount: 0, knowledgeCount: 0 };
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  const onCapture = vi.fn();
+  const view = render(<StudioHarness folders={[empty, otherCourse]} onCapture={onCapture} initial={{
+    ...initialWorkspace, sourceCourseId: empty.id, latestRunId: null, latestRunStatus: "idle",
+  }} />);
+
+  expect(screen.getByLabelText("生成任务状态")).toHaveTextContent("尚未启动");
+  expect(screen.queryByText("等待智能体启动")).not.toBeInTheDocument();
+  expect(view.container.querySelector(".run-dot")).toBeNull();
+  expect(view.container.querySelector(".spin")).toBeNull();
+  expect(screen.getByRole("button", { name: "生成六类资源" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "添加资料" }));
+  expect(onCapture).toHaveBeenCalledExactlyOnceWith(empty.id);
+  expect(fetchMock).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "使用《课程二》" }));
+  expect(screen.getByLabelText("知识来源")).toHaveValue(otherCourse.id);
+  expect(screen.getByRole("button", { name: "生成六类资源" })).toBeEnabled();
+  expect(screen.getByLabelText("生成任务状态")).toHaveTextContent("尚未启动");
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+test("a folder with saved assets and no text is not described as having no materials", () => {
+  const imageOnly = { ...course, assetCount: 3, knowledgeCount: 0 };
+  const onCapture = vi.fn();
+  render(<StudioHarness folders={[imageOnly]} onCapture={onCapture} initial={{
+    ...initialWorkspace, latestRunId: null, latestRunStatus: "idle",
+  }} />);
+
+  expect(screen.getByText(/已有 3 份资料/)).toHaveTextContent("还没有可用的文字知识");
+  expect(screen.queryByText(/还没有资料，无法生成/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "补充文字资料" }));
+  expect(onCapture).toHaveBeenCalledExactlyOnceWith(course.id);
+});
+
+test("a missing source folder offers navigation instead of a startup indicator", () => {
+  const onNavigate = vi.fn();
+  render(<StudioHarness folders={[]} onNavigate={onNavigate} initial={{
+    ...initialWorkspace, sourceCourseId: null, latestRunId: null, latestRunStatus: "idle",
+  }} />);
+
+  expect(screen.getByLabelText("生成任务状态")).toHaveTextContent("尚未启动");
+  fireEvent.click(screen.getByRole("button", { name: "创建知识文件夹" }));
+  expect(onNavigate).toHaveBeenCalledExactlyOnceWith("courses");
+});
+
+test("the studio explains a missing topic and focuses the actual topic field", () => {
+  render(<StudioHarness initial={{
+    ...initialWorkspace, activeTopic: "", latestRunId: null, latestRunStatus: "idle",
+  }} />);
+
+  expect(screen.getByRole("button", { name: "生成六类资源" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "填写学习主题" }));
+  expect(screen.getByLabelText("学习主题")).toHaveFocus();
+});
+
+test("startup only appears during a real request and a rejected creation stops it", async () => {
+  let rejectCreation: (error: Error) => void = () => undefined;
+  const fetchMock = vi.fn(() => new Promise<Response>((_resolve, reject) => { rejectCreation = reject; }));
+  vi.stubGlobal("fetch", fetchMock);
+  const view = render(<StudioHarness initial={{
+    ...initialWorkspace, latestRunId: null, latestRunStatus: "idle",
+  }} />);
+
+  expect(screen.getByLabelText("生成任务状态")).toHaveTextContent("尚未启动");
+  fireEvent.click(screen.getByRole("button", { name: "生成六类资源" }));
+  expect(screen.getByLabelText("生成任务状态")).toHaveTextContent("正在提交生成任务");
+  expect(screen.getByRole("progressbar", { name: "学习资源生成进度" })).toHaveAttribute("aria-valuenow", "0");
+  expect(view.container.querySelector(".run-dot")).not.toBeNull();
+  expect(fetchMock).toHaveBeenCalledOnce();
+  await act(async () => rejectCreation(new Error("启动请求失败，请重试")));
+  expect(await screen.findByRole("alert")).toHaveTextContent("启动请求失败，请重试");
+  expect(screen.getByLabelText("生成任务状态")).toHaveTextContent("任务未启动成功");
+  expect(view.container.querySelector(".run-dot")).toBeNull();
+  expect(view.container.querySelector(".spin")).toBeNull();
+  expect(screen.getByRole("button", { name: "重试生成六类资源" })).toBeEnabled();
+});
+
+test("a finished historical run without events is not presented as unstarted", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(snapshot({
+    status: "completed", events: [], resources: [],
+  }))));
+  render(<StudioHarness initial={{ ...initialWorkspace, latestRunStatus: "completed" }} />);
+
+  await waitFor(() => expect(screen.getByRole("button", { name: "生成六类资源" })).toBeEnabled());
+  expect(screen.getByLabelText("生成任务状态")).toHaveTextContent("任务已结束");
+  expect(screen.queryByText("尚未启动生成任务")).not.toBeInTheDocument();
 });
 
 test("a running studio restore stays active and follows the stream to a partial result", async () => {
@@ -155,6 +252,7 @@ test("a running studio restore stays active and follows the stream to a partial 
 
   expect(await screen.findByText("神经网络讲解")).toBeInTheDocument();
   expect(screen.getByText("学习资源 1/6 · 部分完成")).toBeInTheDocument();
+  expect(screen.getByRole("progressbar", { name: "学习资源生成进度" })).toHaveAttribute("aria-valuenow", "1");
   expect(screen.getByLabelText("学习主题")).toBeEnabled();
 });
 

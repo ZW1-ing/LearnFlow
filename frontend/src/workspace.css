@@ -169,6 +169,48 @@ textarea:focus-visible {
   margin-right: auto;
 }
 
+.timeline-state-label {
+  color: var(--workspace-muted);
+  font-size: 11px;
+}
+
+.studio-knowledge-context[data-ready="false"] {
+  color: #7b6129;
+  border-color: rgba(190, 146, 54, 0.24);
+  background: rgba(190, 146, 54, 0.09);
+}
+
+.studio-knowledge-context > svg {
+  flex-shrink: 0;
+}
+
+.studio-empty-state {
+  gap: 12px;
+  padding: 28px 20px;
+  text-align: center;
+}
+
+.studio-empty-state > p {
+  max-width: 420px;
+  margin: 0;
+  line-height: 1.8;
+}
+
+.studio-preparation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.studio-preparation-actions button {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .asset-detail-toolbar {
   position: sticky;
   top: 0;

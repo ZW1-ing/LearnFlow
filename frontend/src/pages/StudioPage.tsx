@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowRight, Clock3, LoaderCircle, Sparkles } from "lucide-react";
+import { AlertCircle, ArrowRight, Clock3, FilePlus2, LoaderCircle, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { ApiError, api } from "../api";
@@ -19,8 +19,9 @@ interface Props {
   onNeedLearner: () => void;
   workspace: WorkspaceState;
   onWorkspaceChange: (patch: Partial<WorkspaceState>) => void;
-  onNavigate: (target: WorkspaceTarget) => void;
+  onNavigate: (target: WorkspaceTarget | "courses") => void;
   courses: Course[];
+  onCapture?: (courseId?: string) => void;
 }
 
 const topics = [
@@ -78,6 +79,7 @@ export default function StudioPage({
   onWorkspaceChange,
   onNavigate,
   courses,
+  onCapture,
 }: Props) {
   const [topic, setTopic] = useState(workspace.activeTopic);
   const [courseId, setCourseId] = useState(workspace.sourceCourseId ?? "");
@@ -93,6 +95,7 @@ export default function StudioPage({
   const [recoveryAttempt, setRecoveryAttempt] = useState(0);
   const [recoverable, setRecoverable] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const topicField = useRef<HTMLInputElement>(null);
   const viewingLegacyRun = Boolean(workspace.latestRunId && !workspace.sourceCourseId);
 
   useEffect(() => {
@@ -307,7 +310,7 @@ export default function StudioPage({
       setRecoveryAttempt((value) => value + 1);
       return;
     }
-    if (!topic.trim() || !courseId) return;
+    if (!canGenerate) return;
     if (pendingCreations.has(learner.id)) {
       setCreationAttempt((value) => value + 1);
       return;
@@ -355,15 +358,63 @@ export default function StudioPage({
   };
 
   const completed = resources.filter((resource) => resource.status === "verified").length;
-  const progress = generating ? Math.min(95, Math.max(8, Math.round((events.length / 10) * 100))) : Math.round(completed / 6 * 100);
+  const progress = Math.round(completed / 6 * 100);
   const failed =
     workspace.latestRunStatus === "failed" || Boolean(error);
   const selectedCourse =
     courses.find((course) => course.id === courseId) ?? null;
+  const sourceReady = (selectedCourse?.knowledgeCount ?? 0) > 0;
   const canGenerate =
     Boolean(topic.trim()) &&
     Boolean(selectedCourse) &&
-    (selectedCourse?.knowledgeCount ?? 0) > 0;
+    sourceReady;
+  const alternativeSource = courses.find((course) => course.id !== courseId && course.knowledgeCount > 0);
+  const preparing = !generating && !workspace.latestRunId && !error;
+  const awaitingProgress = Boolean(workspace.latestRunId)
+    && (workspace.latestRunStatus === "queued" || workspace.latestRunStatus === "running");
+  const timelineMessage = generating
+    ? workspace.latestRunId ? "正在读取任务进度" : "正在提交生成任务"
+    : recoverable
+      ? "进度连接中断，请恢复生成进度"
+      : failed
+        ? workspace.latestRunId ? "任务已停止，请查看错误提示" : "任务未启动成功，请重试"
+        : awaitingProgress
+          ? "任务已有记录，等待恢复进度"
+          : workspace.latestRunId
+            ? "任务已结束，暂无历史事件"
+            : "尚未启动生成任务";
+  const emptyTitle = generating
+    ? "正在准备学习资源"
+    : recoverable
+      ? "生成进度暂时无法连接"
+      : failed
+        ? "本次生成未完成"
+        : workspace.latestRunId
+          ? awaitingProgress ? "正在恢复生成进度" : "本次任务没有可展示的资源"
+          : !selectedCourse
+          ? "先创建知识文件夹"
+          : !sourceReady
+            ? "先准备可学习的资料"
+            : !topic.trim()
+              ? "填写这次的学习主题"
+              : "资源还没有生成";
+  const emptyDescription = generating
+    ? "任务进度与生成结果会在这里自动更新，无需重复点击。"
+    : recoverable
+      ? "点击上方“恢复生成进度”，继续查看已有任务。"
+      : failed
+        ? "请查看上方错误提示，确认知识来源后重试。"
+        : workspace.latestRunId
+          ? awaitingProgress
+            ? "正在读取已有任务，进度与生成结果会自动更新。"
+            : "这次任务已结束，可检查知识来源后重新生成。"
+          : !selectedCourse
+          ? "创建文件夹并添加自己的资料后，再生成学习内容。"
+          : !sourceReady
+            ? "需要先从笔记或文档中提取文字知识。当前没有启动生成任务。"
+            : !topic.trim()
+              ? "输入想学习的知识点，例如：链表、神经网络。"
+              : "知识来源已就绪，点击上方“生成六类资源”开始。";
 
   return (
     <div className="page-stack">
@@ -386,6 +437,7 @@ export default function StudioPage({
               }}
             >
               {viewingLegacyRun ? <option value="">历史资源（未绑定文件夹）</option> : null}
+              {!courses.length && !viewingLegacyRun ? <option value="">暂无知识文件夹</option> : null}
               {courses.map((course) => (
                 <option value={course.id} key={course.id}>
                   {course.title}
@@ -396,6 +448,7 @@ export default function StudioPage({
           <label>
             学习主题
             <input
+              ref={topicField}
               list="learning-topic-options"
               value={topic}
               disabled={generating}
@@ -429,22 +482,29 @@ export default function StudioPage({
         </div>
       </section>
 
-      <div className="studio-knowledge-context">
-        <Sparkles size={16} />
+      <div className="studio-knowledge-context" data-ready={sourceReady || viewingLegacyRun}>
+        {sourceReady || viewingLegacyRun ? <Sparkles size={16} /> : <AlertCircle size={16} />}
         {viewingLegacyRun ? (
           <span>正在查看历史资源。选择知识文件夹后，可用该文件夹生成新的学习内容。</span>
         ) : selectedCourse ? (
-          (selectedCourse.knowledgeCount ?? 0) > 0 ? (
+          sourceReady ? (
             <span>
               将使用《{selectedCourse.title}》中的{" "}
               <strong>{selectedCourse.knowledgeCount}</strong>{" "}
               个个人知识片段生成并标注来源
             </span>
           ) : (
-            <span>
-              《{selectedCourse.title}》还没有资料，无法生成。
-              请换一个已有资料的文件夹，或先往这个文件夹里添加资料。
-            </span>
+            (selectedCourse.assetCount ?? 0) > 0 ? (
+              <span>
+                《{selectedCourse.title}》已有 {selectedCourse.assetCount} 份资料，但还没有可用的文字知识。
+                请补充文字笔记，或上传可提取文字的文档。
+              </span>
+            ) : (
+              <span>
+                《{selectedCourse.title}》还没有资料，尚未启动生成任务。
+                请先添加资料，或选择已有知识片段的文件夹。
+              </span>
+            )
           )
         ) : (
           <span>请先在知识文件夹创建文件夹并添加资料</span>
@@ -456,12 +516,17 @@ export default function StudioPage({
           <span>资源完成度</span>
           <strong>{completed} / 6</strong>
         </div>
-        <div className="progress-track">
+        <div className="progress-track" role="progressbar" aria-label="学习资源生成进度"
+          aria-valuemin={0} aria-valuemax={6} aria-valuenow={completed}>
           <span style={{ width: `${progress}%` }} />
         </div>
         <span className="time-note">
           <Clock3 size={15} />
-          长任务采用进度事件，不阻塞页面
+          {generating
+            ? workspace.latestRunId ? "任务已创建，正在读取进度" : "正在提交任务"
+            : recoverable ? "进度连接中断"
+              : awaitingProgress ? "等待恢复任务进度"
+                : workspace.latestRunId ? "本次任务已结束" : "尚未启动任务"}
         </span>
       </section>
 
@@ -479,12 +544,52 @@ export default function StudioPage({
               <span className="eyebrow">AGENT TRACE</span>
               <h3>协作时间线</h3>
             </div>
-            <span className="run-dot" />
+            {generating ? <span className="run-dot" aria-label="任务正在处理" /> : (
+              <span className="timeline-state-label">
+                {recoverable ? "连接中断" : awaitingProgress ? "待恢复" : workspace.latestRunId ? "已结束" : "未启动"}
+              </span>
+            )}
           </div>
-          <AgentTimeline events={events} />
+          <AgentTimeline events={events} pending={generating} emptyMessage={timelineMessage} />
         </aside>
         <section className="resource-workspace">
-          <ResourcePanel resources={resources} incomplete={workspace.latestRunStatus === "partial"} />
+          {resources.length ? (
+            <ResourcePanel resources={resources} incomplete={workspace.latestRunStatus === "partial"} />
+          ) : (
+            <div className="resource-empty studio-empty-state">
+              {generating ? <LoaderCircle size={24} className="spin" /> : <FilePlus2 size={26} />}
+              <strong>{emptyTitle}</strong>
+              <p>{emptyDescription}</p>
+              {preparing ? (
+                <div className="studio-preparation-actions">
+                  {!selectedCourse ? (
+                    <button className="primary-button" onClick={() => onNavigate("courses")}>
+                      创建知识文件夹
+                    </button>
+                  ) : !sourceReady ? (
+                    <>
+                      <button className="primary-button" onClick={() => {
+                        if (onCapture) onCapture(selectedCourse.id);
+                        else onNavigate("courses");
+                      }}>
+                        {(selectedCourse.assetCount ?? 0) > 0 ? "补充文字资料" : "添加资料"}
+                      </button>
+                      {alternativeSource ? (
+                        <button className="secondary-button" onClick={() => {
+                          setCourseId(alternativeSource.id);
+                          changeContext({ sourceCourseId: alternativeSource.id });
+                        }}>使用《{alternativeSource.title}》</button>
+                      ) : null}
+                    </>
+                  ) : !topic.trim() ? (
+                    <button className="primary-button" onClick={() => topicField.current?.focus()}>
+                      填写学习主题
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          )}
         </section>
       </div>
 
