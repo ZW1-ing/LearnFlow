@@ -11,6 +11,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { knowledgeApi } from "../api";
 import AssetImagePreview from "../components/AssetImagePreview";
+import { imageOcrNotice } from "../knowledge-feedback";
 import type { AssetDetail } from "../types";
 
 interface Props {
@@ -21,7 +22,7 @@ interface Props {
 const statusLabels = {
   processing: "仍在处理",
   ready: "已完成知识提取",
-  ready_image_only: "图片已保存，文字识别未启用",
+  ready_image_only: "原图已保存",
   failed: "处理失败",
 } as const;
 
@@ -116,7 +117,7 @@ export default function AssetDetailPage({ assetId, onBack }: Props) {
           {asset.status === "ready_image_only" ? (
             <div className="knowledge-inline-warning">
               <AlertCircle size={18} />
-              {asset.error ?? "当前环境未启用文字识别，但原始图片已经保存。"}
+              {imageOcrNotice(asset.error)}
             </div>
           ) : null}
 

@@ -192,6 +192,38 @@ test("global capture button opens the personal knowledge composer", async () => 
   expect(screen.getByRole("tab", { name: "快速笔记" })).toBeInTheDocument();
 });
 
+test("viewing a just-saved asset ignores a late response from the previous asset", async () => {
+  installApi();
+  const fallbackFetch = fetch;
+  let resolvePrevious: (response: Response) => void = () => undefined;
+  const previousRequest = new Promise<Response>((resolve) => { resolvePrevious = resolve; });
+  const nextAsset = { ...asset, id: "new-note", title: "新保存的笔记", chunks: [], fileAvailable: false };
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith(`/assets/${asset.id}`)) return previousRequest;
+    if (url.endsWith(`/courses/${course.id}/notes`)) return Promise.resolve(response(nextAsset, 201));
+    if (url.endsWith("/assets/new-note")) return Promise.resolve(response(nextAsset));
+    return fallbackFetch(input, init);
+  }));
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: /BFS 队列/ }));
+  expect(screen.getByRole("button", { name: "返回上一页" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "打开添加知识" }));
+  fireEvent.click(screen.getByRole("tab", { name: "快速笔记" }));
+  fireEvent.change(screen.getByLabelText("资料标题"), { target: { value: nextAsset.title } });
+  fireEvent.change(screen.getByLabelText("资料内容"), { target: { value: nextAsset.content } });
+  fireEvent.click(screen.getByRole("button", { name: "保存笔记" }));
+  fireEvent.click(await screen.findByRole("button", { name: "查看资料" }));
+  expect(await screen.findByRole("heading", { name: nextAsset.title })).toBeInTheDocument();
+
+  await act(async () => {
+    resolvePrevious(response({ ...asset, chunks: [], fileAvailable: false }));
+    await previousRequest;
+  });
+  expect(screen.getByRole("heading", { name: nextAsset.title })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: asset.title })).not.toBeInTheDocument();
+});
+
 test("profile page can create a personal learner", async () => {
   installApi();
   render(<App />);

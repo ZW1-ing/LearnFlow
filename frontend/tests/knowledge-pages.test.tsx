@@ -166,6 +166,26 @@ test("asset detail fetches and shows original content plus extracted chunks", as
   ).toMatch(/\/api\/assets\/asset-1\/file$/);
 });
 
+test.each([
+  ["ocr_empty", "未识别到可提取的文字"],
+  ["ocr_unavailable: internal engine path", "文字识别暂不可用"],
+])("image detail explains %s while keeping the saved original accessible", async (error, explanation) => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+    ...asset,
+    kind: "image",
+    status: "ready_image_only",
+    originalName: "classroom.png",
+    mimeType: "image/png",
+    knowledgeCount: 0,
+    error,
+  }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  render(<AssetDetailPage assetId={asset.id} onBack={vi.fn()} />);
+
+  expect(await screen.findByRole("button", { name: "查看原图" })).toBeEnabled();
+  expect(screen.getByText(new RegExp(explanation))).toBeInTheDocument();
+  expect(screen.queryByText(/ocr_empty|ocr_unavailable|internal engine path|文字识别未启用/)).not.toBeInTheDocument();
+});
+
 test("asset detail exposes a retry when loading fails", async () => {
   const fetchMock = vi
     .fn()

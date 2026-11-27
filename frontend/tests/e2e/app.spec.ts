@@ -53,7 +53,8 @@ async function addNote(
   await capture.getByLabel("标签", { exact: true }).fill("复习");
   await capture.getByRole("button", { name: "保存笔记" }).click();
   await expect(capture.getByRole("status")).toContainText("已入库");
-  await capture.getByRole("button", { name: "关闭添加知识" }).click();
+  await capture.getByRole("button", { name: "完成", exact: true }).click();
+  await expect(capture).not.toBeVisible();
 }
 
 test("home page loads without missing static resources", async ({ page }) => {
@@ -90,7 +91,7 @@ test("personal knowledge main flow", async ({ page }) => {
   await page.getByLabel("标签", { exact: true }).fill("机器学习,监督学习");
   await page.getByRole("button", { name: "保存笔记" }).click();
   await expect(page.getByRole("status")).toContainText("已入库");
-  await page.getByRole("button", { name: "关闭添加知识" }).click();
+  await dialog.getByRole("button", { name: "完成", exact: true }).click();
 
   await page
     .getByRole("button", { name: "知识文件夹", exact: true })
@@ -248,7 +249,8 @@ test("mobile folders, uploads, tag search, deletion and learning menu work", asy
   await capture.getByLabel("标签", { exact: true }).fill("网络复习");
   await capture.getByRole("button", { name: "开始上传" }).click();
   await expect(capture.getByRole("status")).toContainText("已入库");
-  await capture.getByRole("button", { name: "关闭添加知识" }).click();
+  await expect(capture.getByRole("button", { name: "开始上传" })).toHaveCount(0);
+  await capture.getByRole("button", { name: "完成", exact: true }).click();
   await navigate(page, "知识首页");
   await page.getByRole("button", { name: "网络复习", exact: true }).click();
   await expect(page.getByRole("button", { name: "网络复习", exact: true })).toHaveAttribute("aria-pressed", "true");
@@ -279,6 +281,49 @@ for (const viewport of [
   { name: "desktop", width: 1440, height: 900 },
   { name: "mobile", width: 390, height: 844 },
 ]) {
+  test(`saving, continuing and retrying notes is unambiguous on ${viewport.name}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await registerAccount(page);
+    const folder = "连续记录课堂笔记";
+    await createFolder(page, folder);
+    await page.getByRole("button", { name: "打开添加知识" }).click();
+    const capture = page.getByRole("dialog", { name: "添加知识" });
+    await capture.getByRole("tab", { name: "快速笔记" }).click();
+    await capture.getByRole("combobox").selectOption({ label: folder });
+    await capture.getByLabel("资料标题", { exact: true }).fill("第一次记录");
+    await capture.getByLabel("资料内容").fill("广度优先搜索使用队列逐层遍历图。");
+    await capture.getByLabel("标签", { exact: true }).fill("图论");
+    await capture.getByRole("button", { name: "保存笔记" }).dblclick();
+    await expect(capture.getByRole("status")).toContainText("笔记已保存");
+    await expect(capture.getByRole("button", { name: "保存笔记" })).toHaveCount(0);
+    await expect(capture.getByRole("button", { name: "查看资料" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)).toBe(false);
+    await capture.getByRole("button", { name: "继续添加" }).click();
+    await expect(capture.getByRole("combobox").locator("option:checked")).toHaveText(folder);
+    await expect(capture.getByLabel("资料标题", { exact: true })).toHaveValue("");
+    await expect(capture.getByLabel("资料内容")).toHaveValue("");
+    await expect(capture.getByLabel("标签", { exact: true })).toHaveValue("");
+    await expect(capture.getByRole("button", { name: "保存笔记" })).toBeDisabled();
+    await capture.getByLabel("资料标题", { exact: true }).fill("第二次记录");
+    await capture.getByLabel("资料内容").fill("深度优先搜索用栈或递归逐步探索图。");
+    await page.route("**/api/courses/*/notes", (route) => route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ detail: "保存失败，请重试" }),
+    }), { times: 1 });
+    await capture.getByRole("button", { name: "保存笔记" }).click();
+    await expect(capture.getByRole("alert")).toContainText("请重试");
+    await expect(capture.getByLabel("资料标题", { exact: true })).toHaveValue("第二次记录");
+    await capture.getByRole("button", { name: "保存笔记" }).click();
+    await expect(capture.getByRole("status")).toContainText("笔记已保存");
+    await capture.getByRole("button", { name: "完成", exact: true }).click();
+    await expect(capture).not.toBeVisible();
+    await page.locator(".course-card").filter({
+      has: page.getByRole("heading", { name: folder, exact: true }),
+    }).getByRole("button", { name: "打开文件夹" }).click();
+    await expect(page.locator(".asset-card")).toHaveCount(2);
+  });
+
   test(`photo preview and long content keep a return control on ${viewport.name}`, async ({ page, context }) => {
     await page.setViewportSize(viewport);
     const errors: string[] = [];
@@ -286,6 +331,9 @@ for (const viewport of [
     await registerAccount(page);
     const folder = "照片和长正文返回验证";
     await createFolder(page, folder);
+    await page.locator(".course-card").filter({
+      has: page.getByRole("heading", { name: folder, exact: true }),
+    }).getByRole("button", { name: "打开文件夹" }).click();
     await page.evaluate(() => {
       const canvas = document.createElement("canvas");
       canvas.dataset.photoFixture = "true";
@@ -319,12 +367,12 @@ for (const viewport of [
     );
     await capture.getByRole("button", { name: "保存图片" }).click();
     expect((await uploadResponse).status()).toBe(201);
-    await expect(capture.getByRole("status")).toBeVisible();
-    await capture.getByRole("button", { name: "关闭添加知识" }).click();
-    await page.locator(".course-card").filter({
-      has: page.getByRole("heading", { name: folder, exact: true }),
-    }).getByRole("button", { name: "打开文件夹" }).click();
-    await page.getByRole("button", { name: "打开资料" }).click();
+    await expect(capture.getByRole("status")).toContainText("图片已保存");
+    await expect(capture.getByRole("button", { name: "保存图片" })).toHaveCount(0);
+    await expect(capture).not.toContainText(/ocr_empty|ocr_unavailable/);
+    await capture.getByRole("button", { name: "查看资料" }).click();
+    await expect(capture).not.toBeVisible();
+    await expect(page.getByRole("heading", { name: "完整课堂长照片", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "查看原图" }).click();
     const viewer = page.getByRole("dialog", { name: "照片预览" });
     await expect(viewer).toBeVisible();

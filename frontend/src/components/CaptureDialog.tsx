@@ -3,13 +3,15 @@ import {
   Camera,
   Check,
   FileUp,
+  Info,
   LoaderCircle,
   NotebookPen,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { knowledgeApi } from "../api";
+import { imageOcrNotice } from "../knowledge-feedback";
 import type { AssetDetail, Course } from "../types";
 
 type CaptureMode = "file" | "image" | "note";
@@ -19,6 +21,7 @@ interface Props {
   initialCourseId?: string;
   onClose: () => void;
   onCreated: (asset: AssetDetail) => void;
+  onViewAsset?: (assetId: string) => void;
 }
 
 function parseTags(value: string): string[] {
@@ -37,6 +40,7 @@ export default function CaptureDialog({
   initialCourseId,
   onClose,
   onCreated,
+  onViewAsset,
 }: Props) {
   const [mode, setMode] = useState<CaptureMode>("file");
   const [courseId, setCourseId] = useState(
@@ -48,10 +52,19 @@ export default function CaptureDialog({
   const [file, setFile] = useState<File | null>(null);
   const [image, setImage] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
+  const resultRef = useRef<HTMLDivElement>(null);
+  const folderRef = useRef<HTMLSelectElement>(null);
+  const [savedAsset, setSavedAsset] = useState<AssetDetail | null>(null);
   const [feedback, setFeedback] = useState<{
-    kind: "success" | "warning" | "error";
+    kind: "error";
     message: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (savedAsset) resultRef.current?.focus();
+    else folderRef.current?.focus();
+  }, [savedAsset]);
 
   const selectedCourse = useMemo(
     () => courses.find((course) => course.id === courseId) ?? null,
@@ -60,6 +73,7 @@ export default function CaptureDialog({
   const canSubmit =
     Boolean(courseId) &&
     !busy &&
+    !savedAsset &&
     (mode === "note"
       ? Boolean(title.trim() && content.trim())
       : mode === "file"
@@ -67,12 +81,24 @@ export default function CaptureDialog({
         : Boolean(image));
 
   const changeMode = (nextMode: CaptureMode) => {
+    if (saving.current) return;
     setMode(nextMode);
     setFeedback(null);
   };
 
+  const continueAdding = () => {
+    setTitle("");
+    setContent("");
+    setTags("");
+    setFile(null);
+    setImage(null);
+    setFeedback(null);
+    setSavedAsset(null);
+  };
+
   const submit = async () => {
-    if (!canSubmit) return;
+    if (!canSubmit || saving.current) return;
+    saving.current = true;
     setBusy(true);
     setFeedback(null);
     try {
@@ -92,23 +118,12 @@ export default function CaptureDialog({
         });
       }
 
-      if (asset.status === "ready_image_only") {
-        setFeedback({
-          kind: "warning",
-          message:
-            asset.error ??
-            "图片已保存，但当前环境未启用文字识别，可补充一条快速笔记。",
-        });
-      } else {
-        setFeedback({
-          kind: "success",
-          message: `已入库，提取 ${asset.knowledgeCount} 个知识片段`,
-        });
-      }
+      setSavedAsset(asset);
       onCreated(asset);
     } catch (caught) {
       setFeedback({ kind: "error", message: messageFor(caught) });
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   };
@@ -120,175 +135,230 @@ export default function CaptureDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="capture-title"
+        aria-busy={busy}
       >
         <header className="capture-header">
           <div>
             <span className="eyebrow">ADD TO PERSONAL KNOWLEDGE</span>
             <h2 id="capture-title">添加知识</h2>
-            <p>文件、课堂照片和临时想法，都可以归入自己的知识文件夹。</p>
+            <p>
+              {savedAsset
+                ? "资料已存入你的知识文件夹，可继续添加或打开查看。"
+                : "文件、课堂照片和临时想法，都可以归入自己的知识文件夹。"}
+            </p>
           </div>
           <button
             className="capture-close"
             aria-label="关闭添加知识"
             onClick={onClose}
             type="button"
+            disabled={busy}
           >
             <X size={19} />
           </button>
         </header>
 
-        <div className="capture-tabs" role="tablist" aria-label="知识添加方式">
-          <button
-            role="tab"
-            aria-selected={mode === "file"}
-            onClick={() => changeMode("file")}
-            type="button"
-          >
-            <FileUp size={17} />
-            上传文件
-          </button>
-          <button
-            role="tab"
-            aria-selected={mode === "image"}
-            onClick={() => changeMode("image")}
-            type="button"
-          >
-            <Camera size={17} />
-            拍照/图片
-          </button>
-          <button
-            role="tab"
-            aria-selected={mode === "note"}
-            onClick={() => changeMode("note")}
-            type="button"
-          >
-            <NotebookPen size={17} />
-            快速笔记
-          </button>
-        </div>
-
-        <div className="capture-course-row">
-          <label>
-            存放文件夹
-            <select
-              value={courseId}
-              onChange={(event) => setCourseId(event.target.value)}
-              disabled={!courses.length}
+        {savedAsset ? (
+          <>
+            <div
+              className="capture-result"
+              role="status"
+              tabIndex={-1}
+              ref={resultRef}
+              aria-describedby={savedAsset.status !== "ready" ? "capture-result-note" : undefined}
             >
-              {!courses.length ? <option value="">请先创建文件夹</option> : null}
-              {courses.map((course) => (
-                <option value={course.id} key={course.id}>
-                  {course.title}
-                </option>
-              ))}
-            </select>
-          </label>
-          {selectedCourse ? (
-            <p>
-              将保存到 <strong>{selectedCourse.title}</strong>
-            </p>
-          ) : null}
-        </div>
+              <span className="capture-result-check">
+                <Check size={28} aria-hidden="true" />
+              </span>
+              <h3>
+                {savedAsset.kind === "image"
+                  ? "图片已保存"
+                  : savedAsset.kind === "note"
+                    ? "笔记已保存"
+                    : "文件已保存"}
+              </h3>
+              <strong className="capture-result-title">{savedAsset.title}</strong>
+              <p>已保存到 <strong>{savedAsset.courseTitle}</strong></p>
+              {savedAsset.status === "ready" ? (
+                <p>已入库，提取 {savedAsset.knowledgeCount} 个知识片段</p>
+              ) : null}
+            </div>
+            {savedAsset.status !== "ready" ? (
+              <div className="capture-result-note">
+                <Info size={18} aria-hidden="true" />
+                <p id="capture-result-note">
+                  {savedAsset.status === "ready_image_only"
+                    ? imageOcrNotice(savedAsset.error)
+                    : savedAsset.status === "processing"
+                      ? "资料内容正在处理，请稍后在知识库查看提取结果。"
+                      : "原文件已保存，但内容解析失败，暂不能用于搜索和智能学习。可查看原文件，或换一种格式重新添加。"}
+                </p>
+              </div>
+            ) : null}
+            <footer className="capture-actions capture-result-actions">
+              <button className="text-button" type="button" onClick={continueAdding}>继续添加</button>
+              {onViewAsset ? (
+                <button className="secondary-button" type="button" onClick={() => onViewAsset(savedAsset.id)}>查看资料</button>
+              ) : null}
+              <button className="primary-button" type="button" onClick={onClose}>完成</button>
+            </footer>
+          </>
+        ) : (
+          <>
+            <fieldset className="capture-form" disabled={busy}>
+              <div className="capture-tabs" role="tablist" aria-label="知识添加方式">
+                <button
+                  role="tab"
+                  aria-selected={mode === "file"}
+                  onClick={() => changeMode("file")}
+                  type="button"
+                >
+                  <FileUp size={17} />
+                  上传文件
+                </button>
+                <button
+                  role="tab"
+                  aria-selected={mode === "image"}
+                  onClick={() => changeMode("image")}
+                  type="button"
+                >
+                  <Camera size={17} />
+                  拍照/图片
+                </button>
+                <button
+                  role="tab"
+                  aria-selected={mode === "note"}
+                  onClick={() => changeMode("note")}
+                  type="button"
+                >
+                  <NotebookPen size={17} />
+                  快速笔记
+                </button>
+              </div>
 
-        {mode === "file" ? (
-          <label className="capture-dropzone">
-            <FileUp size={30} />
-            <strong>{file ? file.name : "选择学习资料"}</strong>
-            <span>支持 PDF、PPTX、DOCX、Markdown、TXT，最大 25 MB</span>
-            <input
-              aria-label="选择资料文件"
-              type="file"
-              accept=".pdf,.pptx,.docx,.md,.txt"
-              onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-            />
-          </label>
-        ) : null}
+              <div className="capture-course-row">
+                <label>
+                  存放文件夹
+                  <select
+                    ref={folderRef}
+                    value={courseId}
+                    onChange={(event) => setCourseId(event.target.value)}
+                    disabled={!courses.length}
+                  >
+                    {!courses.length ? <option value="">请先创建文件夹</option> : null}
+                    {courses.map((course) => (
+                      <option value={course.id} key={course.id}>
+                        {course.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {selectedCourse ? (
+                  <p>
+                    将保存到 <strong>{selectedCourse.title}</strong>
+                  </p>
+                ) : null}
+              </div>
 
-        {mode === "image" ? (
-          <label className="capture-dropzone capture-camera">
-            <Camera size={30} />
-            <strong>{image ? image.name : "拍照或从相册选择"}</strong>
-            <span>照片会保存在当前课程；支持时自动识别中英文文字</span>
-            <input
-              aria-label="拍照或选择图片"
-              type="file"
-              accept="image/*"
-              capture="environment"
-              onChange={(event) => setImage(event.target.files?.[0] ?? null)}
-            />
-          </label>
-        ) : null}
+              {mode === "file" ? (
+                <label className="capture-dropzone">
+                  <FileUp size={30} />
+                  <strong>{file ? file.name : "选择学习资料"}</strong>
+                  <span>支持 PDF、PPTX、DOCX、Markdown、TXT，最大 25 MB</span>
+                  <input
+                    aria-label="选择资料文件"
+                    type="file"
+                    accept=".pdf,.pptx,.docx,.md,.txt"
+                    onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+                  />
+                </label>
+              ) : null}
 
-        <div className="capture-fields">
-          <label>
-            资料标题
-            <input
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              placeholder={
-                mode === "note" ? "例如：课堂重点" : "留空则使用文件名"
-              }
-            />
-          </label>
-          <label>
-            标签
-            <input
-              value={tags}
-              onChange={(event) => setTags(event.target.value)}
-              placeholder="例如：图论, 课堂笔记"
-            />
-          </label>
-          {mode === "note" ? (
-            <label className="capture-note-content">
-              资料内容
-              <textarea
-                value={content}
-                onChange={(event) => setContent(event.target.value)}
-                placeholder="记录概念、问题、老师强调的重点或你的理解"
-                rows={6}
-              />
-            </label>
-          ) : null}
-        </div>
+              {mode === "image" ? (
+                <label className="capture-dropzone capture-camera">
+                  <Camera size={30} />
+                  <strong>{image ? image.name : "拍照或从相册选择"}</strong>
+                  <span>图片将保存到所选文件夹，并尝试识别其中的文字</span>
+                  <input
+                    aria-label="拍照或选择图片"
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={(event) => setImage(event.target.files?.[0] ?? null)}
+                  />
+                </label>
+              ) : null}
 
-        {feedback ? (
-          <div
-            className={`capture-feedback ${feedback.kind}`}
-            role={feedback.kind === "error" ? "alert" : "status"}
-          >
-            {feedback.kind === "error" ? (
-              <AlertCircle size={18} />
-            ) : (
-              <Check size={18} />
-            )}
-            {feedback.message}
-          </div>
-        ) : null}
+              <div className="capture-fields">
+                <label>
+                  资料标题
+                  <input
+                    value={title}
+                    onChange={(event) => setTitle(event.target.value)}
+                    placeholder={
+                      mode === "note" ? "例如：课堂重点" : "留空则使用文件名"
+                    }
+                  />
+                </label>
+                <label>
+                  标签
+                  <input
+                    value={tags}
+                    onChange={(event) => setTags(event.target.value)}
+                    placeholder="例如：图论, 课堂笔记"
+                  />
+                </label>
+                {mode === "note" ? (
+                  <label className="capture-note-content">
+                    资料内容
+                    <textarea
+                      value={content}
+                      onChange={(event) => setContent(event.target.value)}
+                      placeholder="记录概念、问题、老师强调的重点或你的理解"
+                      rows={6}
+                    />
+                  </label>
+                ) : null}
+              </div>
 
-        <footer className="capture-actions">
-          <button
-            className="text-button"
-            onClick={onClose}
-            type="button"
-          >
-            稍后再说
-          </button>
-          <button
-            className="primary-button"
-            disabled={!canSubmit}
-            onClick={() => void submit()}
-            type="button"
-          >
-            {busy ? <LoaderCircle className="spin" size={17} /> : null}
-            {busy
-              ? "正在保存"
-              : mode === "note"
-                ? "保存笔记"
-                : mode === "image"
-                  ? "保存图片"
-                  : "开始上传"}
-          </button>
-        </footer>
+              {feedback ? (
+                <div
+                  className={`capture-feedback ${feedback.kind}`}
+                  role="alert"
+                >
+                  <AlertCircle size={18} />
+                  {feedback.message}
+                </div>
+              ) : null}
+            </fieldset>
+
+            <footer className="capture-actions">
+              <button
+                className="text-button"
+                onClick={onClose}
+                type="button"
+                disabled={busy}
+              >
+                取消
+              </button>
+              <button
+                className="primary-button"
+                disabled={!canSubmit}
+                onClick={() => void submit()}
+                type="button"
+              >
+                {busy ? <LoaderCircle className="spin" size={17} /> : null}
+                {busy
+                  ? "正在保存"
+                  : mode === "note"
+                    ? "保存笔记"
+                    : mode === "image"
+                      ? "保存图片"
+                      : "开始上传"}
+              </button>
+            </footer>
+          </>
+        )}
       </section>
     </div>
   );

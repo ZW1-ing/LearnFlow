@@ -647,7 +647,7 @@ function App() {
         ) : null}
 
         {activeAssetId ? (
-          <AssetDetailPage assetId={activeAssetId} onBack={closeAsset} />
+          <AssetDetailPage key={activeAssetId} assetId={activeAssetId} onBack={closeAsset} />
         ) : null}
 
         <div hidden={Boolean(activeAssetId)}>
@@ -797,6 +797,10 @@ function App() {
             void loadKnowledge();
           }}
           onCreated={assetCreated}
+          onViewAsset={(assetId) => {
+            setCaptureOpen(false);
+            openAsset(assetId);
+          }}
         />
       ) : null}
     </div>
