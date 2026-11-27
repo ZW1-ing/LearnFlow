@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, computed_field
 
 from .domain import utc_now
 from .knowledge_domain import CamelModel
@@ -73,6 +73,11 @@ class PreviewCourse(CamelModel):
     contents_read_at: str | None = Field(default=None, exclude=True, repr=False)
     documents: list[PreviewFile] = Field(default_factory=list)
     video_links: list[str] = Field(default_factory=list)
+
+    @computed_field(alias="contentsLoaded")
+    @property
+    def contents_loaded(self) -> bool:
+        return self.contents_read_at is not None or bool(self.documents or self.video_links)
 
 
 class ImportPreview(CamelModel):

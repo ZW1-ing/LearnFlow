@@ -201,7 +201,7 @@ class LearningService:
         preview_id: str,
         course_id: str,
     ) -> ImportPreview:
-        """Fetch one preview course's documents and store them."""
+        """Fetch one preview course's Materials and store a complete result."""
         connection = self.learning_store.load_connection(workspace_id, user_id)
         if (
             connection is None
@@ -225,7 +225,8 @@ class LearningService:
         external = course.id.split(":", 1)
         external_course_id = external[0]
         class_id = external[1] if len(external) > 1 else ""
-        fetched = self.adapter.course_documents(
+        reader = getattr(self.adapter, "course_materials", None) or self.adapter.course_documents
+        fetched = reader(
             connection.cookies,
             course_id=external_course_id,
             class_id=class_id,

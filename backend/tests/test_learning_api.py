@@ -200,6 +200,66 @@ async def test_qr_preview_import_and_job_flow(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_each_course_can_be_read_without_spending_the_course_list_quota(
+    tmp_path, monkeypatch,
+):
+    class MultipleCoursesAdapter(FakeLearningAdapter):
+        def __init__(self):
+            super().__init__()
+            self.read_courses = []
+
+        def catalog(self, cookies):
+            return [
+                PreviewCourse(id=f"{100 + index}:200", title=f"课程 {index + 1}")
+                for index in range(8)
+            ]
+
+        def course_documents(
+            self, cookies, *, course_id, class_id, cpi, title, teacher,
+        ):
+            assert cookies == {"auth": "session-token"}
+            assert class_id == "200"
+            self.read_courses.append(course_id)
+            return PreviewCourse(id=f"{course_id}:{class_id}", title=title)
+
+    _enable_connector(monkeypatch)
+    fake = MultipleCoursesAdapter()
+    app = create_app(tmp_path, learning_adapter=fake)
+    async with await _client_for(app) as client:
+        await _register(client)
+        login = await client.post("/api/learning/chaoxing/login")
+        finished = await client.get(
+            f"/api/learning/chaoxing/login/{login.json()['id']}"
+        )
+        assert finished.status_code == 200
+        preview = await client.post("/api/learning/chaoxing/previews")
+        assert preview.status_code == 201
+        payload = preview.json()
+        for course in payload["courses"]:
+            read = await client.post(
+                f"/api/learning/chaoxing/previews/{payload['id']}"
+                f"/courses/{course['id']}/documents"
+            )
+            assert read.status_code == 200
+            loaded = next(item for item in read.json()["courses"] if item["id"] == course["id"])
+            assert loaded["contentsLoaded"] is True
+
+        for _ in range(4):
+            listed = await client.post("/api/learning/chaoxing/previews")
+            assert listed.status_code == 201
+        throttled = await client.post("/api/learning/chaoxing/previews")
+        assert throttled.status_code == 429
+        assert int(throttled.headers["Retry-After"]) > 0
+
+        refreshed = await client.post(
+            f"/api/learning/chaoxing/previews/{payload['id']}/courses/100:200/documents"
+        )
+        assert refreshed.status_code == 200
+
+    assert fake.read_courses == [str(100 + index) for index in range(8)] + ["100"]
+
+
+@pytest.mark.asyncio
 async def test_login_and_job_are_hidden_from_other_users(tmp_path, monkeypatch):
     _enable_connector(monkeypatch)
     app = create_app(tmp_path, learning_adapter=FakeLearningAdapter())
