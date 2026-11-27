@@ -104,6 +104,7 @@ def build_learning_router(
     )
     start_limiter = LoginRateLimiter(limit=5, window_seconds=3600)
     preview_limiter = LoginRateLimiter(limit=5, window_seconds=3600)
+    course_read_limiter = LoginRateLimiter(limit=120, window_seconds=3600)
 
     def require_enabled() -> None:
         if not enabled:
@@ -325,9 +326,9 @@ def build_learning_router(
         request: Request,
         auth: AuthContext = Depends(auth_manager.require_auth),
     ) -> ImportPreview:
-        """Fetch one course's chapters and attachments on demand."""
+        """Fetch one course's Materials without spending the course-list quota."""
         require_enabled()
-        preview_limiter.check(auth.user_id)
+        course_read_limiter.check(auth.user_id)
         try:
             preview = service.load_course_documents(
                 auth.workspace_id,

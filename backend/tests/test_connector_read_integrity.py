@@ -58,6 +58,7 @@ def _service(tmp_path, handler):
             "https://mooc1.chaoxing.com/course"
             "?courseid={course_id}&clazzid={class_id}&cpi={cpi}"
         ),
+        materials_url_template=None,
     )
     return LearningService(learning, adapter, knowledge)
 
@@ -477,6 +478,7 @@ async def test_api_preserves_public_preview_shape_and_reports_failed_reads(
             "https://mooc1.chaoxing.com/course"
             "?courseid={course_id}&clazzid={class_id}&cpi={cpi}"
         ),
+        materials_url_template=None,
     )
     app = create_app(tmp_path, learning_adapter=adapter)
     async with httpx.AsyncClient(
@@ -505,8 +507,9 @@ async def test_api_preserves_public_preview_shape_and_reports_failed_reads(
         assert preview.status_code == 201
         payload = preview.json()
         assert set(payload["courses"][0]) == {
-            "id", "title", "teacher", "documents", "videoLinks"
+            "id", "title", "teacher", "documents", "videoLinks", "contentsLoaded"
         }
+        assert payload["courses"][0]["contentsLoaded"] is False
         endpoint = (
             f"/api/learning/chaoxing/previews/{payload['id']}"
             "/courses/100:200/documents"
@@ -514,6 +517,7 @@ async def test_api_preserves_public_preview_shape_and_reports_failed_reads(
         loaded = await client.post(endpoint)
         assert loaded.status_code == 200
         assert loaded.json()["totalDocuments"] == 1
+        assert loaded.json()["courses"][0]["contentsLoaded"] is True
         unavailable = True
 
         failed = await client.post(endpoint)

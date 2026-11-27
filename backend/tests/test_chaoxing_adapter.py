@@ -22,6 +22,7 @@ def _adapter(handler) -> ChaoxingAdapter:
             "https://mooc1.chaoxing.test/mycourse/studentcourse"
             "?courseId={course_id}&clazzid={class_id}&vc=1&cpi={cpi}"
         ),
+        materials_url_template=None,
         allowed_hosts={"passport2.chaoxing.test", "mooc1-api.chaoxing.test", "mooc1.chaoxing.test"},
     )
 

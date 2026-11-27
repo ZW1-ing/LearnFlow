@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import type { LearningPreviewCourse } from "../../src/types";
 
 let userSequence = 0;
 
@@ -422,6 +423,110 @@ for (const viewport of [
     expect(errors).toEqual([]);
   });
 
+  test(`course Materials automatically refresh every course and preserve all resource types on ${viewport.name}`, async ({ page }, testInfo) => {
+    await page.setViewportSize(viewport);
+    await registerAccount(page);
+    const oldCourse = {
+      id: "old-course", title: "高等数学", teacher: "张老师", contentsLoaded: true,
+      documents: [{ id: "known", name: "高数.pdf", extension: ".pdf", sizeBytes: 1024,
+        supported: true, excludedReason: null }], videoLinks: [],
+    };
+    const unread = {
+      id: "100:200", title: "C++程序设计", teacher: "袁老师", contentsLoaded: false,
+      documents: [], videoLinks: [],
+    };
+    const empty = { ...unread, id: "empty", title: "空目录课程" };
+    const failed = { ...unread, id: "failed", title: "暂时失败课程" };
+    const preview = {
+      id: "materials-e2e", courses: [oldCourse, empty, failed, unread], totalDocuments: 1,
+      totalVideoLinks: 0, totalBytes: 1024, generatedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
+    };
+    let remoteCourses: LearningPreviewCourse[] = preview.courses;
+    let releaseCached!: () => void;
+    const cachedGate = new Promise<void>((resolve) => { releaseCached = resolve; });
+    const reads: string[] = [];
+    let failedReads = 0;
+    let importRequests = 0;
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.route("**/api/learning/**", async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const respond = (body: unknown, status = 200) => route.fulfill({
+        status, contentType: "application/json", body: JSON.stringify(body),
+      });
+      if (path.endsWith("/chaoxing/status")) {
+        return respond({ enabled: true, connection: { status: "connected", remoteNickname: "本地测试账号" } });
+      }
+      if (path.endsWith("/chaoxing/previews")) return respond(preview);
+      if (path.endsWith("/documents")) {
+        expect(route.request().method()).toBe("POST");
+        const id = decodeURIComponent(path.split("/courses/")[1].split("/")[0]);
+        reads.push(id);
+        if (id === oldCourse.id) {
+          await cachedGate;
+          remoteCourses = remoteCourses.map((course) => course.id === id
+            ? { ...oldCourse, documents: [{ ...oldCourse.documents[0], name: "高数最新课件.pdf" }] }
+            : course);
+        } else if (id === failed.id && failedReads++ === 0) {
+          return respond({ detail: "upstream_timeout" }, 504);
+        } else {
+          remoteCourses = remoteCourses.map((course) => course.id !== id ? course : {
+            ...course, contentsLoaded: true,
+            documents: id === unread.id ? [
+              { id: "link", name: "C++在线编译器", extension: ".url", sizeBytes: 0, supported: false, excludedReason: "external_link" },
+              { id: "installer", name: "Dev-Cpp 5.11 TDM-GCC 4.9.2 Setup.exe", extension: ".exe", sizeBytes: 50_436_505, supported: false, excludedReason: "unsupported_file_type" },
+              { id: "pdf", name: "教师课件/第一讲.pdf", extension: ".pdf", sizeBytes: 2048, supported: true, excludedReason: null },
+            ] : course.documents,
+          });
+        }
+        return respond({
+          ...preview,
+          totalDocuments: remoteCourses.reduce((total, course) => total + course.documents.filter((file) => file.supported).length, 0),
+          courses: remoteCourses,
+        });
+      }
+      if (path.endsWith("/learning/imports")) importRequests += 1;
+      return route.fulfill({ status: 404, body: '{"detail":"not_found"}' });
+    });
+    await navigate(page, "知识文件夹");
+    await page.getByRole("button", { name: "连接学习通" }).click();
+    const dialog = page.getByRole("dialog", { name: "从学习通导入课程资料" });
+    await dialog.getByRole("button", { name: "读取课程资料" }).click();
+    const existing = dialog.locator(".learning-course-option").filter({ hasText: "高等数学" });
+    const current = dialog.locator(".learning-course-option").filter({ hasText: "C++程序设计" });
+    await existing.getByRole("checkbox").check();
+    await expect.poll(() => reads).toEqual(["old-course"]);
+    await expect(current).toContainText("资料尚未读取");
+    await expect(current).not.toContainText("0 份可导入文档");
+    await current.getByText("查看文件清单", { exact: true }).click();
+    releaseCached();
+    await expect.poll(() => reads).toEqual(["old-course", "empty", "failed", "100:200"]);
+    await expect(current.getByText("教师课件/第一讲.pdf", { exact: true })).toBeVisible();
+    await expect(current.getByText("C++在线编译器", { exact: true })).toBeVisible();
+    await expect(current.getByText("Dev-Cpp 5.11 TDM-GCC 4.9.2 Setup.exe", { exact: true })).toBeVisible();
+    await expect(current).toContainText("3 项资料 · 1 份可导入文档");
+    await expect(current).not.toContainText("unsupported_file_type");
+    await existing.getByText("查看文件清单", { exact: true }).click();
+    await expect(existing.getByText("高数最新课件.pdf", { exact: true })).toBeVisible();
+    await expect(existing.getByText("高数.pdf", { exact: true })).toHaveCount(0);
+    const failedCourse = dialog.locator(".learning-course-option").filter({ hasText: "暂时失败课程" });
+    await expect(failedCourse.getByRole("alert")).toContainText("读取学习通资料超时");
+    await expect(dialog.locator(".learning-course-option").filter({ hasText: "空目录课程" })).toContainText("资料目录为空");
+    await expect(dialog.getByText(/已处理 4 \/ 4 门/)).toContainText("失败 1 门");
+    await dialog.getByRole("button", { name: "重试失败课程" }).click();
+    await expect(failedCourse.getByRole("alert")).toHaveCount(0);
+    await expect(failedCourse).toContainText("资料目录为空");
+    expect(reads).toEqual(["old-course", "empty", "failed", "100:200", "failed"]);
+    await expect(existing.getByRole("checkbox")).toBeChecked();
+    await expect(current.getByRole("checkbox")).not.toBeChecked();
+    expect(importRequests).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    expect(await current.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: testInfo.outputPath(`materials-${viewport.name}.png`) });
+  });
+
   test(`learning connector wizard works on ${viewport.name}`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await registerAccount(page);
@@ -473,7 +578,8 @@ for (const viewport of [
           message: null,
         });
       }
-      if (path.endsWith("/learning/chaoxing/previews") && request.method() === "POST") {
+      if ((path.endsWith("/learning/chaoxing/previews") ||
+        path.endsWith("/courses/course-e2e/documents")) && request.method() === "POST") {
         return fulfill(
           {
             id: "preview-e2e",
@@ -482,6 +588,7 @@ for (const viewport of [
                 id: "course-e2e",
                 title: "高等数学",
                 teacher: "张老师",
+                contentsLoaded: true,
                 documents: [
                   {
                     id: "file-e2e",

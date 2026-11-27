@@ -287,6 +287,7 @@ export interface LearningPreviewCourse {
   teacher: string;
   documents: LearningPreviewFile[];
   videoLinks: string[];
+  contentsLoaded?: boolean;
 }
 
 export interface LearningImportPreview {

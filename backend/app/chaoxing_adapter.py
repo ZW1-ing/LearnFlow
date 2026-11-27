@@ -13,11 +13,12 @@ from html.parser import HTMLParser
 from pathlib import Path
 from threading import RLock
 from typing import Any
-from urllib.parse import unquote, urljoin, urlparse
+from urllib.parse import quote, unquote, urljoin, urlparse
 from uuid import uuid4
 
 import httpx
 
+from .chaoxing_materials import material_extension, navigation_url, parse_materials_page, size_bytes
 from .ingestion import SUPPORTED_EXTENSIONS
 from .learning_domain import FinishLogin, PreviewCourse, PreviewFile, QrLoginTicket
 
@@ -32,6 +33,10 @@ DEFAULT_COURSE_API_URL = (
 DEFAULT_FOLDER_URL = (
     "https://mooc2-ans.chaoxing.com/mooc2-ans/mycourse/studentcourse"
     "?courseid={course_id}&clazzid={class_id}&cpi={cpi}"
+)
+DEFAULT_MATERIALS_URL = (
+    "https://mooc2-ans.chaoxing.com/mooc2-ans/coursedata/stu-datalist"
+    "?courseid={course_id}&clazzid={class_id}&cpi={cpi}&ut=s&pages=1"
 )
 MAX_IMPORT_FILE_BYTES = 100 * 1024 * 1024
 MAX_QR_BYTES = 1024 * 1024
@@ -352,6 +357,7 @@ def _bounded_get(
     allowed_hosts: set[str] | None,
     max_bytes: int,
     headers: dict[str, str] | None = None,
+    query_scope: dict[str, str] | None = None,
 ) -> tuple[str, str]:
     current = url
     for _redirect in range(4):
@@ -359,6 +365,11 @@ def _bounded_get(
             current,
             allowed_hosts=allowed_hosts,
         )
+        if query_scope and any(
+            key.casefold() in query_scope and value != query_scope[key.casefold()]
+            for key, value in safe_url.params.multi_items()
+        ):
+            raise ChaoxingAdapterError("upstream_changed")
         with client.stream(
             "GET",
             safe_url,
@@ -409,6 +420,7 @@ class ChaoxingAdapter:
         status_url: str = DEFAULT_STATUS_URL,
         course_api_url: str = DEFAULT_COURSE_API_URL,
         folder_url_template: str = DEFAULT_FOLDER_URL,
+        materials_url_template: str | None = DEFAULT_MATERIALS_URL,
         allowed_hosts: set[str] | None = None,
     ):
         self.enabled = enabled
@@ -417,6 +429,7 @@ class ChaoxingAdapter:
         self.status_url = status_url
         self.course_api_url = course_api_url
         self.folder_url_template = folder_url_template
+        self.materials_url_template = materials_url_template
         self.allowed_hosts = allowed_hosts
         self._logins: dict[str, _LoginState] = {}
         self._lock = RLock()
@@ -757,8 +770,9 @@ class ChaoxingAdapter:
         cpi: str,
         title: str = "",
         teacher: str = "",
+        include_chapters: bool = True,
     ) -> PreviewCourse:
-        """Fetch one course's chapters and attachments."""
+        """Fetch one course's resources, optionally including chapter attachments."""
         client = self._client_with_cookies(cookies)
         owned = self.client is None
         try:
@@ -775,10 +789,28 @@ class ChaoxingAdapter:
                 cookies,
                 deadline=time.monotonic() + CATALOG_DEADLINE_SECONDS * 2,
                 budget={"pages": 0},
+                include_chapters=include_chapters,
             )
         finally:
             if owned:
                 client.close()
+
+    def course_materials(
+        self,
+        cookies: dict[str, str],
+        *,
+        course_id: str,
+        class_id: str,
+        cpi: str,
+        title: str = "",
+        teacher: str = "",
+    ) -> PreviewCourse:
+        """Read Materials independently of the course's chapter count."""
+        return self.course_documents(
+            cookies, course_id=course_id, class_id=class_id, cpi=cpi,
+            title=title, teacher=teacher,
+            include_chapters=self.materials_url_template is None,
+        )
 
     def _course_from_card(
         self,
@@ -788,6 +820,7 @@ class ChaoxingAdapter:
         *,
         deadline: float,
         budget: dict[str, int],
+        include_chapters: bool = True,
     ) -> PreviewCourse:
         course_id = _first_string(card, ("courseid", "courseId", "id"))
         class_id = _first_string(card, ("clazzid", "classId", "clazzId"))
@@ -814,6 +847,7 @@ class ChaoxingAdapter:
         visited: set[str] = set()
         pages = 0
         chapters: dict[str, str] = {}
+        material_entries: list[str] = []
         while queue:
             candidate, depth = queue.pop(0)
             try:
@@ -843,6 +877,9 @@ class ChaoxingAdapter:
                     allowed_hosts=self.allowed_hosts,
                     max_bytes=MAX_CATALOG_RESPONSE_BYTES,
                     headers={"Referer": self.course_api_url},
+                    query_scope={
+                        "courseid": course_id, "classid": class_id, "clazzid": class_id,
+                    },
                 )
             except ChaoxingAdapterError:
                 raise
@@ -852,8 +889,9 @@ class ChaoxingAdapter:
                 raise ChaoxingAdapterError("upstream_unavailable") from exc
             if "登录" in response_text and "二维码" in response_text:
                 raise ChaoxingAdapterError("session_expired")
-            for knowledge_id, chapter_title in _chapter_items(response_text):
-                chapters.setdefault(knowledge_id, chapter_title)
+            if include_chapters:
+                for knowledge_id, chapter_title in _chapter_items(response_text):
+                    chapters.setdefault(knowledge_id, chapter_title)
             parser = _LinkParser()
             try:
                 parser.feed(response_text)
@@ -861,6 +899,12 @@ class ChaoxingAdapter:
                 continue
             for anchor in parser.links:
                 link = urljoin(response_url, anchor.href)
+                if urlparse(link).path.rstrip("/").endswith(("/coursedata", "/coursedata/stu-datalist")):
+                    if link not in material_entries:
+                        material_entries.append(link)
+                    continue
+                if not include_chapters:
+                    continue
                 extension = _file_extension(link)
                 if extension in VIDEO_EXTENSIONS:
                     try:
@@ -937,21 +981,26 @@ class ChaoxingAdapter:
                         if safe_next not in visited:
                             queue.append((safe_next, depth + 1))
 
-        # Course pages embed the chapter list but no file anchors, so the
-        # attachments have to be pulled per chapter from knowledge/cards.
-        documents, videos = self._collect_chapter_attachments(
-            client,
-            chapters=list(chapters.items()),
-            course_id=course_id,
-            class_id=class_id,
-            cpi=cpi,
-            documents=documents,
-            videos=videos,
-            seen_documents=seen_documents,
-            seen_videos=seen_videos,
-            deadline=deadline,
-            budget=budget,
+        self._collect_course_materials(
+            client, course_id=course_id, class_id=class_id, cpi=cpi,
+            entries=material_entries, documents=documents, seen_documents=seen_documents,
+            deadline=deadline, budget=budget,
         )
+        if include_chapters:
+            # Chapter attachments require a separate knowledge/cards request.
+            documents, videos = self._collect_chapter_attachments(
+                client,
+                chapters=list(chapters.items()),
+                course_id=course_id,
+                class_id=class_id,
+                cpi=cpi,
+                documents=documents,
+                videos=videos,
+                seen_documents=seen_documents,
+                seen_videos=seen_videos,
+                deadline=deadline,
+                budget=budget,
+            )
         return PreviewCourse(
             # A course can have several classes; the pair is the real identity.
             id=f"{course_id}:{class_id}" if class_id else course_id,
@@ -962,6 +1011,120 @@ class ChaoxingAdapter:
             documents=documents,
             video_links=videos,
         )
+
+    def _collect_course_materials(
+        self, client: httpx.Client, *, course_id: str, class_id: str, cpi: str,
+        entries: list[str], documents: list[PreviewFile], seen_documents: set[str],
+        deadline: float, budget: dict[str, int],
+    ) -> None:
+        if self.materials_url_template is None or not class_id:
+            return
+        scope = {"courseid": course_id, "classid": class_id, "clazzid": class_id}
+        roots = []
+        for entry in entries:
+            safe = validate_chaoxing_url(_https_url(entry), allowed_hosts=self.allowed_hosts)
+            if any(
+                key.casefold() in scope and value != scope[key.casefold()]
+                for key, value in safe.params.multi_items()
+            ):
+                raise ChaoxingAdapterError("upstream_changed")
+            params = {key.casefold(): value for key, value in safe.params.multi_items()}
+            if params.get("dataid", "0") in {"", "0"}:
+                roots.append(navigation_url(str(safe), pages="1"))
+        roots = roots or [self.materials_url_template.format(
+            course_id=quote(course_id, safe=""), class_id=quote(class_id, safe=""),
+            cpi=quote(cpi, safe=""),
+        )]
+        queue = [(url, "") for url in roots]
+        visited: set[tuple[str, str, str]] = set()
+        while queue:
+            candidate, folder_path = queue.pop(0)
+            safe = validate_chaoxing_url(_https_url(candidate), allowed_hosts=self.allowed_hosts)
+            if any(
+                key.casefold() in scope and value != scope[key.casefold()]
+                for key, value in safe.params.multi_items()
+            ):
+                raise ChaoxingAdapterError("upstream_changed")
+            key = (safe.path, safe.params.get("dataId", "0"), safe.params.get("pages", "1"))
+            if key in visited:
+                continue
+            if time.monotonic() >= deadline:
+                raise ChaoxingAdapterError("upstream_timeout")
+            if budget["pages"] >= MAX_CATALOG_TOTAL_PAGES:
+                raise ChaoxingAdapterError("catalog_budget_exceeded")
+            visited.add(key)
+            budget["pages"] += 1
+            try:
+                final_url, body = _bounded_get(
+                    client, str(safe), allowed_hosts=self.allowed_hosts,
+                    max_bytes=MAX_CATALOG_RESPONSE_BYTES,
+                    headers={"Referer": self.folder_url_template.format(
+                        course_id=course_id, class_id=class_id, cpi=cpi,
+                    )},
+                    query_scope={
+                        **scope,
+                        "dataid": safe.params.get("dataId", "0"),
+                        "pages": safe.params.get("pages", "1"),
+                    },
+                )
+                if time.monotonic() >= deadline:
+                    raise ChaoxingAdapterError("upstream_timeout")
+                if "登录" in body and "二维码" in body:
+                    raise ChaoxingAdapterError("session_expired")
+                page = parse_materials_page(body, final_url, course_id=course_id, class_id=class_id)
+            except httpx.TimeoutException as exc:
+                raise ChaoxingAdapterError("upstream_timeout") from exc
+            except httpx.HTTPError as exc:
+                raise ChaoxingAdapterError("upstream_unavailable") from exc
+            except ChaoxingAdapterError:
+                raise
+            except ValueError as exc:
+                raise ChaoxingAdapterError("upstream_changed") from exc
+            for row in page.rows:
+                attributes = row.attributes
+                identity = attributes.get("objectid") or f"material:{attributes['id']}"
+                file_id = hashlib.sha256(f"{course_id}:{class_id}:{identity}".encode()).hexdigest()[:24]
+                if file_id in seen_documents:
+                    continue
+                suffix = material_extension(row)
+                permitted = attributes.get("isdown", "1") != "0"
+                remote_url = None
+                if permitted and suffix != ".url":
+                    remote_url = next((
+                        urljoin(final_url, link) for link in row.links
+                        if urlparse(link).path.endswith("/coursedata/downloadData")
+                    ), None) or navigation_url(
+                        "https://mooc1.chaoxing.com/coursedata/downloadData",
+                        courseId=course_id, classId=class_id,
+                        dataId=attributes["id"], cpi=cpi, ut="s",
+                    )
+                    safe_download = validate_chaoxing_url(
+                        _https_url(remote_url), allowed_hosts=self.allowed_hosts,
+                    )
+                    download_scope = {**scope, "dataid": attributes["id"]}
+                    if any(
+                        key.casefold() in download_scope and value != download_scope[key.casefold()]
+                        for key, value in safe_download.params.multi_items()
+                    ):
+                        raise ChaoxingAdapterError("upstream_changed")
+                    remote_url = str(safe_download)
+                supported = permitted and suffix in SUPPORTED_EXTENSIONS and remote_url is not None
+                reason = (
+                    "download_not_allowed" if not permitted else
+                    "external_link" if suffix == ".url" else
+                    None if supported else "unsupported_file_type"
+                )
+                name = attributes["dataname"]
+                documents.append(PreviewFile(
+                    id=file_id, name=f"{folder_path}/{name}" if folder_path else name,
+                    extension=suffix, size_bytes=size_bytes(row.size_text),
+                    supported=supported, excluded_reason=reason, remote_url=remote_url,
+                ))
+                seen_documents.add(file_id)
+            if page.next_page:
+                queue.append((page.next_page, folder_path))
+            for url, label in page.folders:
+                queue.append((url, f"{folder_path}/{label}" if folder_path else label))
 
     def _collect_chapter_attachments(
         self,
