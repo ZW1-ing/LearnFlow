@@ -1,19 +1,19 @@
 # 测试报告
 
-测试日期：2026-11-26（完整门禁）、2026-11-27（外观恢复、保存反馈的前端回归）
+测试日期：2026-11-26（完整门禁）、2026-11-27（外观恢复、保存反馈）、2026-11-28（启动状态及线上资料功能整合回归）
 测试环境：macOS arm64、Python 3.11.15、Node.js 25.8.2、Google Chrome
 
 ## 自动化结果
 
 | 检查 | 命令 | 结果 |
 |---|---|---|
-| 后端测试 | `cd backend && uv run pytest -v` | 229 passed |
-| 前端组件测试 | `cd frontend && npm test -- --run` | 122 passed |
+| 后端测试 | `cd backend && uv run pytest -q` | 268 passed |
+| 前端组件测试 | `cd frontend && npm test -- --run` | 148 passed |
 | TypeScript + 生产构建 | `cd frontend && npm run build` | 通过 |
 | npm 依赖审计 | `cd frontend && npm audit` | 0 vulnerabilities |
 | Python 依赖审计 | 通过 `sysconfig.get_path("purelib")` 定位实际 site-packages | 未发现已知漏洞；本地项目不在 PyPI 审计范围 |
 | Python 静态分析 | `uvx ruff check backend/app backend/tests` | 通过 |
-| 浏览器主流程 | `cd frontend && npm run test:e2e` | 10 passed |
+| 浏览器主流程 | `cd frontend && npm run test:e2e` | 14 passed |
 | Shell 与差异检查 | `bash -n`、`git diff --check` | 通过 |
 
 完整门禁使用全新临时数据目录、离线个人资料模式执行，未读写生产用户内容。外部模型协议、测验和学习通上游由可控测试响应验证。依赖已锁定至 cryptography 50.0.2、Pillow 13.0.0；实际安装依赖审计通过，没有通过忽略漏洞获得成功结果。
@@ -84,6 +84,9 @@
 - 保存后展示实际资料及文件夹，完成关闭、查看资料、继续添加；请求期间禁用表单和重复提交，失败保留草稿重试。
 - 图片未识别到文字、识别服务不可用及未知错误均显示友好说明；原图保存与文字提取分别反馈，不展示内部错误代码。
 - 从旧资料加载期间添加并查看新资料，旧请求晚到不会覆盖新资料正文。
+- 空文件夹、无可用文字、缺少主题时保持未启动状态，并提供添加、切换来源或填写主题的入口；实际提交、失败、恢复及无事件历史终态分别反馈。
+- 电脑及手机端：空文件夹 → 在当前文件夹添加笔记 → 仅发起一次运行 → 收到进度事件 → 四类离线资源部分完成，进度显示 4/6。
+- 学习通自动刷新全部课程资料、缓存更新、空目录与失败状态、受限资源展示及读取失败重试。
 
 ## 界面实测
 
@@ -96,6 +99,9 @@
 - [添加资料](../assets/screenshots/capture-20261126-desktop.png)
 - [电脑端保存结果](../assets/screenshots/capture-save-20261127-desktop.png)
 - [手机端保存结果](../assets/screenshots/capture-save-20261127-mobile.png)
+- [电脑端未启动与添加资料入口](../assets/screenshots/generation-idle-20261127-desktop.png)
+- [手机端未启动状态](../assets/screenshots/generation-idle-20261127-mobile.png)
+- [实际启动后生成的资源](../assets/screenshots/generation-started-20261127-desktop.png)
 - [个人资料离线生成](../assets/screenshots/studio-20261126-desktop.png)
 - [手机照片预览：滚动到底部仍保留返回按钮](../assets/screenshots/photo-preview-20261126-mobile.png)
 - [电脑照片预览](../assets/screenshots/photo-preview-20261126-desktop.png)
@@ -130,7 +136,19 @@
 
 前端发布到 `/opt/learnflow/frontend-releases/capture-save-20261127T1120`，完整备份在 `/var/backups/learnflow/pre-capture-save-20261127T1120`。原子替换入口并保留旧资源，没有重启后台；后台进程 PID、源码、配置、用户原文件哈希一致。对备份时的 3 个用户、4 个文件夹、10 份资料、12 个知识片段、18 个学习者、7 个运行、42 份资源逐行核对，原记录缺失或变化均为 0，SQLite 完整性为 `ok`。公网桌面和手机登录页无脚本错误、资源失败或横向溢出，JS/CSS 哈希与本地构建一致，readiness 为 200，匿名读取个人知识接口为 401。
 
-## 本次公网发布核对
+### 智能生成启动状态（2026-11-27 至 2026-11-28）
+
+截图中的《测试》没有可用知识片段，按钮被禁用，没有创建运行；旧时间线只按空事件列表显示“等待智能体启动”，并始终显示绿色运行圆点。现在明确区分尚未启动、实际提交、进度读取、连接失败、已结束和无历史事件；未发起任务时不显示运行圆点，资源进度按已完成数量计算。已有资料但没有可用文字时也不再声称文件夹为空。
+
+空态可直接打开预选当前文件夹的添加面板，或切换到已有知识片段的文件夹。添加成功刷新后保留原来源和主题，可立即点击生成。Chrome 实测真实本地任务返回 202，收到 17 条事件，只有一次创建请求；离线模式完成四类资源，运行状态为 `partial`、显示 4/6，并明确暂缺练习与代码实验。电脑和手机均通过此完整流程，不把离线整理宣称为六类模型生成。
+
+发布检查发现服务器已有 `20261127-materials-8c523a2f` 资料功能更新，但仓库仍为 `06f35d7`。已保留对应源码及测试，快照 `ff7b4a5` 构建出的 HTML、JS、CSS 与旧线上包逐字节一致，关键后端文件及测试哈希也一致；原临时源码工作区未改动。随后合并本次修复，148 项前端测试、268 项后端测试、14 条浏览器流程和生产构建全部通过。学习通新资料流程与智能生成流程两侧测试均保留。依赖审计及静态分析沿用 2026-11-26 的完整门禁结果。
+
+本次前端发布目录为 `/opt/learnflow/frontend-releases/generation-start-20261128`，完整备份在 `/var/backups/learnflow/pre-generation-start-20261128`；后端继续使用原 `20261127-materials-8c523a2f`，没有重启或变更源码、配置。逐行核对原有 3 个用户、4 个文件夹、10 份资料、12 个片段、18 个学习者、8 个运行和 46 份资源，缺失或变化均为 0；用户原文件哈希不变，SQLite 完整性为 `ok`。
+
+公网新 JS/CSS 与本地构建哈希一致，readiness 为 200，匿名读取个人知识接口为 401。桌面 1440 × 900 与手机 390 × 844 的登录页无脚本错误或资源失败；另在独立浏览器上下文拦截全部 API，以模拟只读响应验证线上实际构建的空文件夹提示、禁用按钮及添加面板预选来源，生产写请求为 0，无横向溢出。真实任务创建和生成操作仍仅在本地独立账号执行，未使用生产用户账号。
+
+## 前次完整发布核对（2026-11-26）
 
 发布版本目录：`/opt/learnflow/releases/20261126235059`；上一版 `20261126225146` 保留以便回滚。此次发布前完整备份位于 `/var/backups/learnflow/pre-photo-return-20261126T2348`。
 
@@ -147,7 +165,7 @@
 ## 已知警告与限制
 
 - Playwright 运行时 Node 会输出 `NO_COLOR`/`FORCE_COLOR` 环境提示，不影响测试结果。
-- Vite 提示主 JavaScript 包大于 500 KB；生产压缩后约 161 KB gzip，后续可继续按页面拆包。
+- Vite 提示主 JavaScript 包大于 500 KB；生产压缩后约 165 KB gzip，后续可继续按页面拆包。
 - 真实模型端点未提供密钥，因此未验证真实模型的质量、费用和延迟。
 - Playwright 自动化在桌面 Chrome 执行，并切换 390 × 844 视口验证手机布局；尚未做真实手机相机与设备验收。
 - 图片 OCR 的实际识别质量依赖服务器安装 Tesseract 与中文语言包；未安装时系统明确降级为仅保存图片。
