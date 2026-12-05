@@ -9,6 +9,7 @@ import type {
   CurrentLearner,
   GenerationRun,
   KnowledgeAsset,
+  KnowledgeAssetPage,
   KnowledgeChunk,
   KnowledgeList,
   KnowledgeOverview,
@@ -379,6 +380,10 @@ export const knowledgeApi = {
       `/courses/${encodeURIComponent(courseId)}/assets`,
     );
     return payload.items ?? payload.assets ?? [];
+  },
+
+  browseAssets(offset: number, signal: AbortSignal): Promise<KnowledgeAssetPage> {
+    return request(`/assets?limit=24&offset=${offset}`, { signal });
   },
 
   uploadAsset(

@@ -1,7 +1,6 @@
 import {
   AlertCircle,
   ArrowRight,
-  BookOpen,
   LibraryBig,
   LoaderCircle,
   Search,
@@ -10,28 +9,43 @@ import {
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
 import { knowledgeApi } from "../api";
+import LibraryAssetList from "../components/LibraryAssetList";
 import type { KnowledgeChunk } from "../types";
 
 interface Props {
   tags: string[];
   onOpenAsset: (assetId: string, opener?: HTMLButtonElement) => void;
+  onCapture?: (opener: HTMLButtonElement) => void;
+  revision?: number;
   initialQuery?: string;
   initialTag?: string | null;
 }
 
 export default function KnowledgePage({
-  tags, onOpenAsset, initialQuery = "", initialTag = null,
+  tags, onOpenAsset, onCapture, revision = 0, initialQuery = "", initialTag = null,
 }: Props) {
   const [query, setQuery] = useState(initialQuery);
   const [selectedTag, setSelectedTag] = useState<string | null>(initialTag);
   const [results, setResults] = useState<KnowledgeChunk[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [searched, setSearched] = useState(false);
+  const [loading, setLoading] = useState(Boolean(initialQuery.trim() || initialTag));
+  const [searched, setSearched] = useState(Boolean(initialQuery.trim() || initialTag));
   const [error, setError] = useState<string | null>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const requestId = useRef(0);
 
+  const resetResults = useCallback(() => {
+    requestId.current += 1;
+    setResults([]);
+    setLoading(false);
+    setSearched(false);
+    setError(null);
+  }, []);
+
   const search = useCallback(async (nextQuery: string, nextTag: string | null) => {
-    if (!nextQuery.trim() && !nextTag) return;
+    if (!nextQuery.trim() && !nextTag) {
+      resetResults();
+      return;
+    }
     const currentRequest = ++requestId.current;
     setLoading(true);
     setError(null);
@@ -48,7 +62,7 @@ export default function KnowledgePage({
     } finally {
       if (currentRequest === requestId.current) setLoading(false);
     }
-  }, []);
+  }, [resetResults]);
 
   useEffect(() => {
     if (initialQuery.trim() || initialTag) void search(initialQuery, initialTag);
@@ -63,14 +77,14 @@ export default function KnowledgePage({
   const toggleTag = (tag: string) => {
     const next = selectedTag === tag ? null : tag;
     setSelectedTag(next);
-    if (query.trim() || next) void search(query, next);
-    else {
-      requestId.current += 1;
-      setResults([]);
-      setLoading(false);
-      setSearched(false);
-      setError(null);
-    }
+    void search(query, next);
+  };
+
+  const clearSearch = () => {
+    setQuery("");
+    setSelectedTag(null);
+    resetResults();
+    searchInput.current?.focus({ preventScroll: true });
   };
 
   return (
@@ -79,7 +93,7 @@ export default function KnowledgePage({
         <div className="library-search-copy">
           <span className="eyebrow">KNOWLEDGE LIBRARY</span>
           <h2>从资料里找到答案</h2>
-          <p>按关键词查找笔记和正文，也可以用标签缩小范围。</p>
+          <p>浏览所有文件夹的资料，也可以按关键词或标签查找。</p>
         </div>
         <div className="library-search-mark" aria-hidden="true">
           <LibraryBig className="library-entry-symbol" size={38} strokeWidth={1.45} />
@@ -87,9 +101,14 @@ export default function KnowledgePage({
         <form className="knowledge-search-form" role="search" onSubmit={submit}>
           <Search size={20} />
           <input
+            ref={searchInput}
             value={query}
             aria-label="搜索知识库"
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              const value = event.target.value;
+              setQuery(value);
+              if (searched && query.trim() && !value.trim()) void search("", selectedTag);
+            }}
             placeholder="搜索文件夹、资料、标签或正文"
           />
           <button className="primary-button" type="submit" disabled={loading || (!query.trim() && !selectedTag)}>
@@ -118,6 +137,12 @@ export default function KnowledgePage({
         </section>
       ) : null}
 
+      {searched ? (
+        <div className="library-search-reset">
+          <button className="secondary-button" type="button" onClick={clearSearch}>查看全部资料</button>
+        </div>
+      ) : <LibraryAssetList revision={revision} onOpenAsset={onOpenAsset} onCapture={onCapture} />}
+
       {loading ? (
         <div className="loading-panel" role="status">
           <LoaderCircle className="spin" size={20} />
@@ -129,14 +154,6 @@ export default function KnowledgePage({
         <div className="error-panel" role="alert">
           <AlertCircle size={18} />
           {error}
-        </div>
-      ) : null}
-
-      {!loading && !error && !searched ? (
-        <div className="knowledge-search-placeholder">
-          <BookOpen size={28} />
-          <h3>从一条关键词开始</h3>
-          <p>例如“队列”“决策树”“老师强调的考点”。</p>
         </div>
       ) : null}
 

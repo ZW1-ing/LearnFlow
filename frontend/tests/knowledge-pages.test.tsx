@@ -100,10 +100,37 @@ test("dashboard shows personal knowledge totals and recent captures", () => {
   expect(screen.getByRole("button", { name: "新建文件夹" })).toBeInTheDocument();
 });
 
+test("knowledge library can browse another page and open textless images before searching", async () => {
+  const photo = {
+    ...asset,
+    id: "photo-1",
+    kind: "image",
+    title: "无文字的课堂照片",
+    status: "ready_image_only",
+    knowledgeCount: 0,
+  };
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: [photo], total: 2 }))
+    .mockResolvedValueOnce(Response.json({ items: [asset], total: 2 }));
+  vi.stubGlobal("fetch", request);
+  const onOpenAsset = vi.fn();
+  render(<KnowledgePage tags={[]} onOpenAsset={onOpenAsset} />);
+
+  const opener = await screen.findByRole("button", { name: `打开资料：${photo.title}` });
+  expect(screen.getByText(/仅原图/)).toBeInTheDocument();
+  fireEvent.click(opener);
+  expect(onOpenAsset).toHaveBeenCalledWith(photo.id, opener);
+  fireEvent.click(screen.getByRole("button", { name: "加载更多资料" }));
+  expect(await screen.findByRole("button", { name: `打开资料：${asset.title}` })).toBeInTheDocument();
+  expect(opener).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "加载更多资料" })).not.toBeInTheDocument();
+  expect(request.mock.calls[1][0]).toContain("offset=1");
+});
+
 test("knowledge search keeps course and asset source with each hit", async () => {
   vi.stubGlobal(
     "fetch",
-    vi.fn().mockResolvedValue(
+    vi.fn().mockResolvedValueOnce(Response.json({ items: [], total: 0 })).mockResolvedValue(
       new Response(JSON.stringify({ items: [chunk] }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
@@ -127,7 +154,7 @@ test("knowledge search keeps course and asset source with each hit", async () =>
 test("knowledge search explains when nothing matches", async () => {
   vi.stubGlobal(
     "fetch",
-    vi.fn().mockResolvedValue(
+    vi.fn().mockResolvedValueOnce(Response.json({ items: [], total: 0 })).mockResolvedValue(
       new Response(JSON.stringify({ items: [] }), {
         status: 200,
         headers: { "Content-Type": "application/json" },

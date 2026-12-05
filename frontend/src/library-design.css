@@ -167,6 +167,58 @@
 
 .knowledge-results-heading h2 { margin: 0; color: var(--lf-ink); font-size: 19px; }
 
+.library-browse { display: grid; min-width: 0; gap: 14px; }
+.library-browse .knowledge-results-heading { flex-wrap: wrap; gap: 6px 16px; }
+.library-browse .knowledge-results-heading p { margin: 5px 0 0; line-height: 1.45; }
+.library-browse-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 285px), 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.library-browse-grid li { min-width: 0; }
+.app-shell .library-browse-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  height: 100%;
+  min-height: 84px;
+  padding: 12px;
+  border: 1px solid var(--lf-line);
+  border-radius: 14px;
+  background: var(--lf-surface);
+  color: var(--lf-ink);
+  text-align: left;
+  cursor: pointer;
+}
+.app-shell .library-browse-card:is(:hover, :focus-visible) {
+  border-color: var(--lf-accent);
+  background: var(--library-inset);
+}
+.library-browse-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--library-focus);
+  color: var(--lf-accent);
+}
+.library-browse-card[data-kind="image"] .library-browse-icon {
+  background: color-mix(in srgb, var(--lf-violet, #8c73c2) 22%, var(--lf-surface));
+}
+.library-browse-copy { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.library-browse-copy strong { font-size: 14px; line-height: 1.4; }
+.library-browse-copy small { color: var(--lf-muted); font-size: 12px; line-height: 1.4; }
+.library-browse-more, .library-search-reset { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.library-browse-more { justify-content: center; color: var(--lf-muted); font-size: 12px; }
+.library-search-reset { justify-content: flex-end; }
+.app-shell :is(.library-browse-more, .library-search-reset) button { min-height: 44px; }
+
 .app-shell :is(.knowledge-result-list article, .course-card, .folder-knowledge-panel, .asset-card, .asset-source-panel, .asset-side-panel > section, .course-create-form) {
   min-width: 0;
   border-color: var(--lf-line);

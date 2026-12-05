@@ -93,22 +93,30 @@ class KnowledgeChunk(CamelModel):
     tags: list[str] = Field(default_factory=list)
 
 
-class KnowledgeAsset(CamelModel):
+class KnowledgeAssetListItem(CamelModel):
     id: str
     course_id: str
     course_title: str
     kind: Literal["file", "image", "note"]
     title: str
-    original_name: str | None = None
-    mime_type: str | None = None
     status: Literal["processing", "ready", "ready_image_only", "failed"]
-    summary: str = ""
-    content: str = ""
     tags: list[str] = Field(default_factory=list)
     knowledge_count: int = 0
+    created_at: str = Field(default_factory=utc_now)
+
+
+class KnowledgeAssetListResponse(CamelModel):
+    items: list[KnowledgeAssetListItem]
+    total: int
+
+
+class KnowledgeAsset(KnowledgeAssetListItem):
+    original_name: str | None = None
+    mime_type: str | None = None
+    summary: str = ""
+    content: str = ""
     size_bytes: int = 0
     error: str | None = None
-    created_at: str = Field(default_factory=utc_now)
     updated_at: str = Field(default_factory=utc_now)
 
 

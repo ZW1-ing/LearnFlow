@@ -28,6 +28,7 @@ from .knowledge_domain import (
     Course,
     CourseCreate,
     CourseUpdate,
+    KnowledgeAssetListResponse,
     KnowledgeOverview,
     KnowledgeSearchResponse,
     NoteCreate,
@@ -305,6 +306,14 @@ def build_knowledge_router(
             ip_address=http_request.client.host if http_request.client else None,
         )
         return asset_detail(created.id, auth.workspace_id)
+
+    @router.get("/assets", response_model=KnowledgeAssetListResponse)
+    def list_workspace_assets(
+        limit: int = Query(24, ge=1, le=100),
+        offset: int = Query(0, ge=0),
+        auth: AuthContext = Depends(auth_manager.require_auth),
+    ) -> KnowledgeAssetListResponse:
+        return store.list_workspace_assets(auth.workspace_id, limit=limit, offset=offset)
 
     @router.get("/assets/{asset_id}", response_model=AssetDetail)
     def get_asset(

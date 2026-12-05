@@ -443,6 +443,7 @@ function App() {
     assetReturn.current = null;
     courseReturn.current = null;
     setActiveCourseId(null);
+    if (target === "knowledge") setKnowledgeSearch({ query: "", tag: null });
     if (target === "home" || target === "knowledge") {
       void loadKnowledge();
     }
@@ -542,8 +543,8 @@ function App() {
   }, []);
 
   const openKnowledgeSearch = (query = "", tag: string | null = null) => {
-    setKnowledgeSearch({ query, tag });
     navigate("knowledge");
+    setKnowledgeSearch({ query, tag });
   };
 
   if (authStatus === "loading") {
@@ -789,6 +790,8 @@ function App() {
             key={`${knowledgeSearch.query}:${knowledgeSearch.tag ?? ""}`}
             tags={overview?.topTags ?? []}
             onOpenAsset={openAsset}
+            onCapture={(opener) => openCapture(undefined, opener)}
+            revision={courseRevision}
             initialQuery={knowledgeSearch.query}
             initialTag={knowledgeSearch.tag}
           />

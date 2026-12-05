@@ -6,6 +6,7 @@ import pytest
 from PIL import Image
 from pypdf import PdfWriter
 
+from app.ingestion import TextExtraction
 from app.main import create_app
 
 
@@ -31,6 +32,126 @@ async def _client_for(tmp_path):
         base_url="http://test",
         headers={"Cookie": cookie},
     )
+
+
+@pytest.mark.asyncio
+async def test_workspace_assets_browse_pages_all_kinds_and_statuses(tmp_path, monkeypatch):
+    app = create_app(data_dir=tmp_path)
+    transport = httpx.ASGITransport(app=app)
+    stamp = "2026-11-22T10:00:00+00:00"
+    monkeypatch.setattr("app.knowledge_store.utc_now", lambda: stamp)
+    monkeypatch.setattr("app.ingestion._ocr_image", lambda _path: "")
+
+    async def register(client: httpx.AsyncClient, label: str) -> str:
+        response = await client.post(
+            "/api/auth/register",
+            json={
+                "name": label,
+                "email": f"{label}@example.com",
+                "password": "EnterprisePass123!",
+            },
+        )
+        assert response.status_code == 201
+        return response.json()["workspace"]["id"]
+
+    async with (
+        httpx.AsyncClient(transport=transport, base_url="http://test") as bootstrap,
+        httpx.AsyncClient(transport=transport, base_url="http://test") as client,
+        httpx.AsyncClient(transport=transport, base_url="http://test") as other,
+    ):
+        assert (await client.get("/api/assets")).status_code == 401
+        await register(bootstrap, "demo-owner")  # keep seeded examples out of both test workspaces
+        workspace_id = await register(client, "browse-owner")
+        assert await register(other, "other-owner") != workspace_id
+        assert (await client.get("/api/assets")).json() == {"items": [], "total": 0}
+        course = (await client.post("/api/courses", json={"title": "实验课"})).json()
+        other_course = (await client.post("/api/courses", json={"title": "课外阅读"})).json()
+        other_workspace_course = (await other.get("/api/courses")).json()["items"][0]
+
+        notes = []
+        for index in range(23):
+            parent_id = (course if index % 2 == 0 else other_course)["id"]
+            note = await client.post(
+                f"/api/courses/{parent_id}/notes",
+                json={"title": f"复习笔记 {index}", "content": "资料正文不应出现在列表中。", "tags": ["复习"]},
+            )
+            assert note.status_code == 201
+            notes.append(note.json())
+
+        # Insert a newer photo before the final tied rows to test both parts of the sort.
+        stamp = "2026-11-22T11:00:00+00:00"
+        picture = BytesIO()
+        Image.new("RGB", (32, 32), "white").save(picture, format="PNG")
+        upload = await client.post(
+            f"/api/courses/{course['id']}/assets",
+            files={"file": ("lab.png", picture.getvalue(), "image/png")},
+            data={"title": "无文字的实验图", "tags": "照片,实验"},
+        )
+        assert upload.status_code == 201
+        photo = upload.json()
+        hidden = await other.post(
+            f"/api/courses/{other_workspace_course['id']}/notes",
+            json={"title": "另一个空间的笔记", "content": "这个空间的数据仅属于该账号。"},
+        )
+        assert hidden.status_code == 201
+
+        stamp = "2026-11-22T10:00:00+00:00"
+        new_files = [
+            app.state.knowledge_store.create_asset(
+                course_id=course["id"],
+                workspace_id=workspace_id,
+                kind="file",
+                title=f"{status}.pdf",
+                original_name=f"{status}.pdf",
+                mime_type="application/pdf",
+                file_relpath=None,
+                extraction=TextExtraction(text="", status=status, error=error),
+                tags=[],
+            )
+            for status, error in (("processing", None), ("failed", "raw extraction error"))
+        ]
+
+        first_page = await client.get("/api/assets")
+        assert first_page.status_code == 200
+        second_page = await client.get("/api/assets", params={"limit": 24, "offset": 24})
+        assert second_page.status_code == 200
+        first, second = first_page.json(), second_page.json()
+        assert first["total"] == second["total"] == 26
+        assert len(first["items"]) == 24
+        assert len(second["items"]) == 2
+        items = first["items"] + second["items"]
+        assert [item["id"] for item in items] == [
+            photo["id"], *[item.id for item in reversed(new_files)], *[item["id"] for item in reversed(notes)]
+        ]
+        assert set(items[0]) == {
+            "id", "courseId", "courseTitle", "kind", "title", "status", "tags", "createdAt", "knowledgeCount",
+        }
+        assert items[0]["courseTitle"] == "实验课"
+        assert items[0]["kind"] == "image"
+        assert items[0]["status"] == "ready_image_only"
+        assert items[0]["tags"] == ["照片", "实验"]
+        assert items[0]["knowledgeCount"] == 0
+        assert [item["status"] for item in items[1:3]] == ["failed", "processing"]
+        assert all(item["knowledgeCount"] == 0 for item in items[1:3])
+        assert items[3]["knowledgeCount"] == notes[-1]["knowledgeCount"] > 0
+        assert items[4]["courseTitle"] == "课外阅读"
+        assert (await client.get("/api/assets", params={"limit": 1, "offset": 1})).json() == {
+            "items": [items[1]],
+            "total": 26,
+        }
+        assert (await client.get("/api/assets", params={"offset": 2**63})).json() == {"items": [], "total": 26}
+        other_page = await other.get("/api/assets")
+        assert other_page.status_code == 200
+        assert other_page.json()["total"] == 1
+        assert [item["id"] for item in other_page.json()["items"]] == [hidden.json()["id"]]
+
+
+@pytest.mark.asyncio
+async def test_workspace_assets_browse_validates_page_parameters(tmp_path):
+    async with await _client_for(tmp_path) as client:
+        for params in ({"limit": 0}, {"limit": 101}, {"limit": "invalid"}, {"offset": -1}):
+            response = await client.get("/api/assets", params=params)
+            assert response.status_code == 422
 
 
 @pytest.mark.asyncio

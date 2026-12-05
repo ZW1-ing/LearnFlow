@@ -23,6 +23,8 @@ from .knowledge_domain import (
     CourseCreate,
     CourseUpdate,
     KnowledgeAsset,
+    KnowledgeAssetListItem,
+    KnowledgeAssetListResponse,
     KnowledgeChunk,
     KnowledgeOverview,
     KnowledgeSearchResponse,
@@ -117,6 +119,8 @@ class KnowledgeStore:
                     ON courses(workspace_id, updated_at);
                 CREATE INDEX IF NOT EXISTS idx_assets_course
                     ON knowledge_assets(course_id, created_at);
+                CREATE INDEX IF NOT EXISTS idx_assets_workspace_recent
+                    ON knowledge_assets(workspace_id, created_at);
                 CREATE INDEX IF NOT EXISTS idx_chunks_asset
                     ON knowledge_chunks(asset_id);
                 CREATE INDEX IF NOT EXISTS idx_chunks_course
@@ -728,6 +732,55 @@ class KnowledgeStore:
                 (course_id, workspace_id),
             ).fetchall()
         return [self._asset_from_row(row) for row in rows]
+
+    def list_workspace_assets(
+        self,
+        workspace_id: str,
+        *,
+        limit: int,
+        offset: int,
+    ) -> KnowledgeAssetListResponse:
+        scope = """
+            FROM knowledge_assets a
+            JOIN courses c ON c.id = a.course_id AND c.workspace_id = a.workspace_id
+            WHERE a.workspace_id = ?
+        """
+        with self._lock:
+            total = self.connection.execute(
+                "SELECT COUNT(*) " + scope,
+                (workspace_id,),
+            ).fetchone()[0]
+            if offset >= total:
+                return KnowledgeAssetListResponse(items=[], total=total)
+            rows = self.connection.execute(
+                """
+                SELECT a.id, a.course_id, c.title AS course_title, a.kind, a.title,
+                       a.status, a.tags_json, a.created_at,
+                       (
+                           SELECT COUNT(*) FROM knowledge_chunks k
+                           WHERE k.asset_id = a.id
+                             AND a.status = 'ready' AND lf_has_body(a.content)
+                       ) AS knowledge_count
+                """
+                + scope
+                + " ORDER BY a.created_at DESC, a.rowid DESC LIMIT ? OFFSET ?",
+                (workspace_id, limit, offset),
+            ).fetchall()
+        items = [
+            KnowledgeAssetListItem(
+                id=row["id"],
+                course_id=row["course_id"],
+                course_title=row["course_title"],
+                kind=row["kind"],
+                title=row["title"],
+                status=row["status"],
+                tags=json.loads(row["tags_json"]),
+                created_at=row["created_at"],
+                knowledge_count=row["knowledge_count"],
+            )
+            for row in rows
+        ]
+        return KnowledgeAssetListResponse(items=items, total=total)
 
     def get_asset(
         self,

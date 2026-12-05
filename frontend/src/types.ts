@@ -222,6 +222,15 @@ export interface KnowledgeList<T> {
   items: T[];
 }
 
+export type KnowledgeAssetListItem = Pick<KnowledgeAsset,
+  "id" | "courseId" | "courseTitle" | "kind" | "title" | "status" | "tags" | "createdAt" | "knowledgeCount"
+>;
+
+export interface KnowledgeAssetPage {
+  items: KnowledgeAssetListItem[];
+  total: number;
+}
+
 export interface KnowledgeSearchResult {
   items: KnowledgeChunk[];
   total?: number;
