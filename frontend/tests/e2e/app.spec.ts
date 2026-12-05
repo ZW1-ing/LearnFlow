@@ -26,7 +26,7 @@ async function navigate(page: import("@playwright/test").Page, name: string) {
   await expect(page.getByRole("navigation", { name: "主要导航", exact: true })).toBeVisible();
   const button = page.getByRole("button", { name, exact: true });
   if (!(await button.isVisible())) {
-    await page.getByRole("button", { name: "更多页面" }).click();
+    await page.getByRole("button", { name: "学习工具", exact: true }).click();
   }
   await page.getByRole("button", { name, exact: true }).click();
 }
@@ -305,10 +305,10 @@ test("mobile folders, uploads, tag search, deletion and learning menu work", asy
   await expect(page.getByText("这个文件夹还没有资料")).toBeVisible();
   await expect(page.locator(".course-detail-meta")).toContainText("0 份资料");
 
-  await page.getByRole("button", { name: "更多页面" }).click();
-  await expect(page.getByRole("dialog", { name: "学习与工具" })).toBeVisible();
+  await page.getByRole("button", { name: "学习工具", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "学习工具" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "更多页面" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "学习工具", exact: true })).toBeFocused();
   for (const name of ["学习画像", "智能生成", "学习计划", "智能辅导", "效果评估", "知识首页"]) {
     await navigate(page, name);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();

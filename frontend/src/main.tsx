@@ -13,6 +13,7 @@ import "./auth-design.css";
 import "./theme.css";
 import "./library-light.css";
 import "./learning-light.css";
+import "./navigation-design.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

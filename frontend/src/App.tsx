@@ -2,20 +2,22 @@ import {
   BookOpenCheck,
   BrainCircuit,
   ChartNoAxesCombined,
+  Check,
+  ChevronRight,
   FolderKanban,
   GraduationCap,
   Home,
+  LayoutGrid,
   LibraryBig,
   LoaderCircle,
   LogOut,
   LockKeyhole,
-  Menu,
   Plus,
   Route,
   Sparkles,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { api, authApi, knowledgeApi, setApiAccount } from "./api";
 import CaptureDialog from "./components/CaptureDialog";
@@ -70,20 +72,57 @@ function rememberPosition(opener?: HTMLElement, openerId?: string): ReturnPositi
   return { scrollY: window.scrollY, opener, openerId };
 }
 
-const navigation = [
+const knowledgeNavigation = [
   { id: "home" as const, label: "知识首页", icon: Home },
   { id: "courses" as const, label: "知识文件夹", icon: FolderKanban },
   { id: "knowledge" as const, label: "知识库", icon: LibraryBig },
-  { id: "profile" as const, label: "学习画像", icon: BrainCircuit },
-  { id: "studio" as const, label: "智能生成", icon: Sparkles },
-  { id: "path" as const, label: "学习计划", icon: Route },
-  { id: "tutor" as const, label: "智能辅导", icon: GraduationCap },
-  {
-    id: "assessment" as const,
-    label: "效果评估",
-    icon: ChartNoAxesCombined,
-  },
 ];
+
+const learningTools = [
+  { id: "profile", label: "学习画像", description: "找到优势和薄弱点", icon: BrainCircuit, tone: "blue" },
+  { id: "studio", label: "智能生成", description: "用资料生成学习内容", icon: Sparkles, tone: "violet" },
+  { id: "path", label: "学习计划", description: "安排下一步怎么学", icon: Route, tone: "green" },
+  { id: "tutor", label: "智能辅导", description: "围绕资料提问", icon: GraduationCap, tone: "teal" },
+  {
+    id: "assessment",
+    label: "效果评估",
+    description: "练习并查看掌握度",
+    icon: ChartNoAxesCombined,
+    tone: "gold",
+  },
+] as const;
+
+function LearningToolLinks({ active, onNavigate }: { active: AppTarget; onNavigate: (target: AppTarget) => void }) {
+  const listId = useId();
+  return (
+    <div className="learning-tools-list">
+      {learningTools.map(({ id, label, description, icon: Icon, tone }) => {
+        const current = active === id;
+        const labelId = `${listId}-${id}`;
+        const Indicator = current ? Check : ChevronRight;
+        return (
+          <button
+            key={id}
+            type="button"
+            className="learning-tool-link"
+            data-tool-tone={tone}
+            aria-labelledby={labelId}
+            aria-describedby={`${labelId}-description`}
+            aria-current={current ? "page" : undefined}
+            onClick={() => onNavigate(id)}
+          >
+            <span className="learning-tool-icon" aria-hidden="true"><Icon size={17} strokeWidth={1.8} /></span>
+            <span className="learning-tool-copy">
+              <span id={labelId} className="learning-tool-title">{label}</span>
+              <span id={`${labelId}-description`} className="learning-tool-description">{description}</span>
+            </span>
+            <span className="learning-tool-indicator" aria-hidden="true"><Indicator size={13} strokeWidth={2} /></span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 const headings: Record<AppTarget, { title: string; subtitle: string }> = {
   home: { title: "个人知识工作台", subtitle: "PERSONAL KNOWLEDGE WORKSPACE" },
@@ -147,6 +186,8 @@ function App() {
   const authUserId = useRef<string | null>(null);
   const knowledgeRequest = useRef(0);
   const menuRef = useRef<HTMLElement>(null);
+  const mobileToolsTrigger = useRef<HTMLButtonElement>(null);
+  const menuNavigating = useRef(false);
   const workspaceHeading = useRef<HTMLHeadingElement>(null);
   const topbarCapture = useRef<HTMLButtonElement>(null);
   const captureOpener = useRef<HTMLElement | null>(null);
@@ -204,8 +245,8 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!menuOpen) return;
-    const previousFocus = document.activeElement as HTMLElement | null;
+    if (!menuOpen || !mobile) return;
+    const trigger = mobileToolsTrigger.current;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     menuRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
@@ -228,9 +269,13 @@ function App() {
     return () => {
       document.body.style.overflow = previousOverflow;
       document.removeEventListener("keydown", handleKey);
-      previousFocus?.focus();
+      const navigating = menuNavigating.current;
+      menuNavigating.current = false;
+      if (navigating) window.scrollTo(0, 0);
+      const destination = navigating || !trigger?.isConnected ? workspaceHeading.current : trigger;
+      destination?.focus({ preventScroll: true });
     };
-  }, [menuOpen]);
+  }, [menuOpen, mobile]);
 
   useEffect(() => {
     let activeRequest = true;
@@ -579,7 +624,7 @@ function App() {
     active !== "home" &&
     active !== "courses" &&
     active !== "knowledge";
-  const learningPage = ["profile", "studio", "path", "tutor", "assessment"].includes(active);
+  const learningPage = learningTools.some(({ id }) => id === active);
   const learningReady = !restoringLearner && !restoreError;
   const onDashboard = active === "home" && !activeAssetId && (Boolean(overview) || (!knowledgeLoading && !knowledgeError));
   const hasLibraryPage = active === "home" || active === "courses" || active === "knowledge";
@@ -599,25 +644,27 @@ function App() {
         </button>
 
         <nav aria-label="主要导航">
-          {[
-            { label: "知识空间", items: navigation.slice(0, 3) },
-            { label: "学习工具", items: navigation.slice(3) },
-          ].map(({ label, items }) => (
-            <div className="nav-group" key={label}>
-              <span className="nav-group-label">{label}</span>
-              {items.map(({ id, label, icon: Icon }) => (
-                <button
-                  className={active === id ? "nav-item active" : "nav-item"}
-                  key={id}
-                  onClick={() => navigate(id)}
-                  aria-current={active === id ? "page" : undefined}
-                >
-                  <Icon size={19} strokeWidth={1.75} />
-                  {label}
-                </button>
-              ))}
+          <div className="nav-group">
+            <span className="nav-group-label">知识空间</span>
+            {knowledgeNavigation.map(({ id, label, icon: Icon }) => (
+              <button
+                className={active === id ? "nav-item active" : "nav-item"}
+                key={id}
+                onClick={() => navigate(id)}
+                aria-current={active === id ? "page" : undefined}
+              >
+                <Icon size={19} strokeWidth={1.75} />
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="sidebar-learning-tools" role="group" aria-labelledby="sidebar-learning-tools-title">
+            <div className="sidebar-tools-heading">
+              <span id="sidebar-learning-tools-title">学习工具</span>
+              <span>{learningTools.length} 个入口</span>
             </div>
-          ))}
+            <LearningToolLinks active={active} onNavigate={navigate} />
+          </div>
         </nav>
 
         <div className="sidebar-note">
@@ -632,7 +679,7 @@ function App() {
         </div>
       </aside> : (
         <nav className="mobile-navigation" aria-label="主要导航">
-          {navigation.slice(0, 3).map((item) => {
+          {knowledgeNavigation.map((item) => {
             const Icon = item.icon;
             return (
               <button key={item.id}
@@ -645,12 +692,12 @@ function App() {
             );
           })}
           <button
-            className={navigation.slice(3).some((item) => item.id === active) ? "active" : ""}
-            aria-label="更多页面"
+            ref={mobileToolsTrigger}
+            className={learningPage ? "active" : ""}
             aria-haspopup="dialog"
             aria-expanded={menuOpen}
             onClick={() => setMenuOpen(true)}>
-            <Menu size={21} /><span>更多</span>
+            <LayoutGrid size={21} aria-hidden="true" /><span>学习工具</span>
           </button>
         </nav>
       )}
@@ -871,16 +918,18 @@ function App() {
             aria-labelledby="mobile-menu-title" ref={menuRef}
             onClick={(event) => event.stopPropagation()}>
             <header>
-              <h2 id="mobile-menu-title">学习与工具</h2>
-              <button className="icon-button" aria-label="关闭全部功能" title="关闭"
+              <div>
+                <h2 id="mobile-menu-title">学习工具</h2>
+                <p>从整理资料到巩固练习</p>
+              </div>
+              <button className="icon-button" aria-label="关闭学习工具" title="关闭"
                 onClick={() => setMenuOpen(false)}><X size={21} /></button>
             </header>
             <nav aria-label="学习功能">
-              {navigation.slice(3).map((item) => {
-                const Icon = item.icon;
-                return <button key={item.id} aria-current={active === item.id ? "page" : undefined}
-                  onClick={() => navigate(item.id)}><Icon size={20} /><span>{item.label}</span></button>;
-              })}
+              <LearningToolLinks active={active} onNavigate={(target) => {
+                menuNavigating.current = true;
+                navigate(target);
+              }} />
             </nav>
             <small>{modelMode === "live" ? "AI 服务已配置" : "离线资料整理模式"}</small>
           </section>
