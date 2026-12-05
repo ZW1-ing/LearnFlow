@@ -9,13 +9,24 @@ import {
   Plus,
   X,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 
 import { knowledgeApi } from "../api";
 import { imageOcrNotice } from "../knowledge-feedback";
 import type { AssetDetail, Course } from "../types";
 
 type CaptureMode = "file" | "image" | "note";
+
+const DOCUMENT_EXTENSIONS = [".pdf", ".pptx", ".docx", ".md", ".txt"];
+const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp"];
+const MATERIAL_EXTENSIONS = [...DOCUMENT_EXTENSIONS, ...IMAGE_EXTENSIONS];
+const MAX_UPLOAD_MB = 25;
+const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
+const DOCUMENT_FORMATS = "PDF、PPTX、DOCX、Markdown、TXT";
+const IMAGE_FORMATS = "PNG、JPG/JPEG、WebP";
+const MATERIAL_ACCEPT = [...MATERIAL_EXTENSIONS, "image/png", "image/jpeg", "image/webp"].join(",");
+const EMPTY_UPLOAD_ERROR = "这个文件是空的，请选择有内容的文件。";
+const UPLOAD_SIZE_ERROR = `单个文件最多 ${MAX_UPLOAD_MB} MB，请压缩后重试。`;
 
 interface Props {
   active?: boolean;
@@ -39,7 +50,13 @@ function parseTags(value: string): string[] {
 }
 
 function messageFor(caught: unknown): string {
-  return caught instanceof Error ? caught.message : "保存失败，请稍后重试";
+  if (!(caught instanceof Error)) return "保存失败，请稍后重试";
+  switch (caught.message) {
+    case "file_too_large": return UPLOAD_SIZE_ERROR;
+    case "empty_file": return EMPTY_UPLOAD_ERROR;
+    case "invalid_file_content": return "无法读取这个文件，请检查文件是否损坏，或重新导出后再上传。";
+    default: return caught.message;
+  }
 }
 
 export default function CaptureDialog({
@@ -64,6 +81,7 @@ export default function CaptureDialog({
   const [tags, setTags] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [image, setImage] = useState<File | null>(null);
+  const [selectionError, setSelectionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const dialogRef = useRef<HTMLElement>(null);
@@ -157,7 +175,39 @@ export default function CaptureDialog({
   const changeMode = (nextMode: CaptureMode) => {
     if (saving.current) return;
     setMode(nextMode);
+    setSelectionError(null);
     setFeedback(null);
+  };
+
+  const chooseFile = (event: ChangeEvent<HTMLInputElement>, imagesOnly = false) => {
+    const input = event.currentTarget;
+    const selected = input.files?.[0] ?? null;
+    const setSelected = imagesOnly ? setImage : setFile;
+    setSelectionError(null);
+    setFeedback(null);
+    if (!selected) {
+      setSelected(null);
+      return;
+    }
+
+    const dot = selected.name.lastIndexOf(".");
+    const extension = dot > 0 ? selected.name.slice(dot).toLowerCase() : "";
+    const allowed = imagesOnly ? IMAGE_EXTENSIONS : MATERIAL_EXTENSIONS;
+    const supported = imagesOnly ? IMAGE_FORMATS : `${DOCUMENT_FORMATS}、${IMAGE_FORMATS}`;
+    const message = !allowed.includes(extension)
+      ? `此格式暂不支持。请选择 ${supported}。`
+      : selected.size === 0
+        ? EMPTY_UPLOAD_ERROR
+        : selected.size > MAX_UPLOAD_BYTES
+          ? UPLOAD_SIZE_ERROR
+          : null;
+    if (message) {
+      input.value = "";
+      setSelected(null);
+      setSelectionError(message);
+      return;
+    }
+    setSelected(selected);
   };
 
   const continueAdding = () => {
@@ -166,6 +216,7 @@ export default function CaptureDialog({
     setTags("");
     setFile(null);
     setImage(null);
+    setSelectionError(null);
     setFeedback(null);
     setSavedAsset(null);
   };
@@ -352,31 +403,46 @@ export default function CaptureDialog({
 
               {mode === "file" ? (
                 <label className="capture-dropzone">
-                  <FileUp size={30} />
-                  <strong>{file ? file.name : "选择学习资料"}</strong>
-                  <span>支持 PDF、PPTX、DOCX、Markdown、TXT，最大 25 MB</span>
+                  <FileUp size={30} aria-hidden="true" />
+                  <strong>{file ? file.name : "选择文件或图片"}</strong>
+                  <span id="capture-file-formats">
+                    {DOCUMENT_FORMATS}、{IMAGE_FORMATS} · 单个文件最多 {MAX_UPLOAD_MB} MB
+                  </span>
                   <input
                     aria-label="选择资料文件"
+                    aria-describedby={selectionError ? "capture-file-formats capture-selection-error" : "capture-file-formats"}
+                    aria-invalid={Boolean(selectionError)}
                     type="file"
-                    accept=".pdf,.pptx,.docx,.md,.txt"
-                    onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+                    accept={MATERIAL_ACCEPT}
+                    onChange={(event) => chooseFile(event)}
                   />
                 </label>
               ) : null}
 
               {mode === "image" ? (
                 <label className="capture-dropzone capture-camera">
-                  <Camera size={30} />
+                  <Camera size={30} aria-hidden="true" />
                   <strong>{image ? image.name : "拍照或从相册选择"}</strong>
-                  <span>图片将保存到所选文件夹，并尝试识别其中的文字</span>
+                  <span id="capture-image-formats">
+                    {IMAGE_FORMATS} · 单张图片最多 {MAX_UPLOAD_MB} MB，上传后尝试识别文字
+                  </span>
                   <input
                     aria-label="拍照或选择图片"
+                    aria-describedby={selectionError ? "capture-image-formats capture-selection-error" : "capture-image-formats"}
+                    aria-invalid={Boolean(selectionError)}
                     type="file"
                     accept="image/*"
                     capture="environment"
-                    onChange={(event) => setImage(event.target.files?.[0] ?? null)}
+                    onChange={(event) => chooseFile(event, true)}
                   />
                 </label>
+              ) : null}
+
+              {selectionError ? (
+                <div className="capture-feedback error" id="capture-selection-error" role="alert">
+                  <AlertCircle size={18} aria-hidden="true" />
+                  {selectionError}
+                </div>
               ) : null}
 
               <div className="capture-fields">

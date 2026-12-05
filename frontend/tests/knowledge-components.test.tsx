@@ -71,6 +71,29 @@ test("capture dialog exposes file, camera and note modes", () => {
   expect(screen.getByRole("tab", { name: "快速笔记" })).toBeInTheDocument();
 });
 
+test("capture explains format and size problems before uploading and lets the user choose again", () => {
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  render(<CaptureDialog courses={[course]} onClose={vi.fn()} onCreated={vi.fn()} />);
+  const picker = screen.getByLabelText("选择资料文件");
+  const upload = screen.getByRole("button", { name: "开始上传" });
+
+  fireEvent.change(picker, { target: { files: [new File(["photo"], "photo.heic")] } });
+  expect(screen.getByRole("alert")).toHaveTextContent("格式暂不支持");
+  expect(upload).toBeDisabled();
+
+  const oversizedPhoto = new File(["photo"], "board.JPG");
+  Object.defineProperty(oversizedPhoto, "size", { value: 25 * 1024 * 1024 + 1 });
+  fireEvent.change(picker, { target: { files: [oversizedPhoto] } });
+  expect(screen.getByRole("alert")).toHaveTextContent("25 MB");
+  expect(upload).toBeDisabled();
+  expect(fetchMock).not.toHaveBeenCalled();
+
+  fireEvent.change(picker, { target: { files: [new File(["photo"], "board.JPG")] } });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(upload).toBeEnabled();
+});
+
 test("quick note reports a successful knowledge extraction", async () => {
   vi.stubGlobal(
     "fetch",
