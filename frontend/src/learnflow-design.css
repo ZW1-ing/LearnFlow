@@ -1,14 +1,9 @@
 /* Brand, application shell, and knowledge dashboard. */
 :root {
   color-scheme: dark;
-  background: #10151e;
-  color: #eef3f9;
+  background: var(--lf-bg);
+  color: var(--lf-ink);
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-}
-
-body { background: #10151e; }
-
-.app-shell, .auth-shell, .auth-loading {
   --lf-bg: #10151e;
   --lf-surface: #151c27;
   --lf-panel: #18202c;
@@ -19,11 +14,17 @@ body { background: #10151e; }
   --lf-on-accent: #142c23;
   --lf-active: #203932;
   --lf-hover: #222e3d;
+  --lf-accent-hover: #c6ffd5;
+}
+
+body { background: var(--lf-bg); }
+
+.app-shell, .auth-shell, .auth-loading {
   --lf-radius: 16px;
   --ui-ink: var(--lf-ink);
   --ui-muted: var(--lf-muted);
   --ui-accent: var(--lf-accent);
-  --ui-accent-hover: #c6ffd5;
+  --ui-accent-hover: var(--lf-accent-hover);
   --ui-tint: var(--lf-active);
   --ui-paper: var(--lf-panel);
   --ui-border: var(--lf-line);
@@ -116,7 +117,7 @@ body { background: #10151e; }
 .app-shell :is(.workspace-brand, .topbar-eyebrow) { margin-bottom: 5px; color: var(--lf-muted); }
 .app-shell .topbar-actions { gap: 8px; }
 .app-shell .primary-button { color: var(--lf-on-accent); background: var(--lf-accent); box-shadow: none; }
-.app-shell .primary-button:hover:not(:disabled) { color: var(--lf-on-accent); background: #c6ffd5; }
+.app-shell .primary-button:hover:not(:disabled) { color: var(--lf-on-accent); background: var(--lf-accent-hover); }
 .app-shell .primary-button:disabled { color: var(--lf-muted); background: #243143; opacity: 1; }
 .app-shell .secondary-button { color: var(--lf-ink); border-color: var(--lf-line); background: var(--lf-panel); }
 .app-shell .secondary-button:hover:not(:disabled) { background: var(--lf-hover); border-color: #506276; }

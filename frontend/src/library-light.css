@@ -1,0 +1,134 @@
+/* Light surfaces for the library and its document workflows. */
+html[data-theme="light"] { --library-edge: #7c9286; }
+
+html[data-theme="light"] .app-shell {
+  --library-inset: #f0f5f0;
+  --library-focus: var(--lf-active);
+  --library-tint-line: #a8c7b5;
+  --library-good: var(--lf-accent);
+  --library-warn: #754712;
+  --library-warning-fill: #fff3da;
+  --library-warning-line: #d9b372;
+  --library-danger: #983b3e;
+  --library-danger-fill: #fff0ee;
+  --library-danger-line: #d8a2a0;
+}
+
+html[data-theme="light"] .app-shell :is(
+  .knowledge-search-hero, .courses-page > .knowledge-section-heading:first-child,
+  .course-detail-hero, .asset-detail-hero
+) {
+  background: radial-gradient(ellipse at top right, #dcece3, transparent 66%), var(--lf-surface);
+}
+
+html[data-theme="light"] .app-shell .library-search-mark {
+  background: linear-gradient(145deg, var(--lf-panel), #d6e9dd);
+}
+
+html[data-theme="light"] .app-shell .library-collection-art { color: #487760; }
+html[data-theme="light"] .app-shell .library-collection-art > g[transform] > path { fill: #d9e8df; }
+html[data-theme="light"] .app-shell .library-collection-front > path:first-child { fill: #bddcc9; }
+
+html[data-theme="light"] .app-shell :is(
+  .knowledge-search-form,
+  :is(.capture-form, .course-create-form, .course-inline-edit) :is(input:not([type="file"]), select, textarea),
+  .learning-mapping-row :is(input, select)
+) {
+  border-color: var(--library-edge);
+  background: var(--lf-panel);
+}
+
+html[data-theme="light"] .app-shell :is(
+  .knowledge-search-form:focus-within,
+  :is(.capture-form, .course-create-form, .course-inline-edit) :is(input:not([type="file"]), select, textarea):focus,
+  .learning-mapping-row :is(input, select):focus
+) {
+  border-color: var(--lf-accent);
+  box-shadow: 0 0 0 3px #14634724;
+}
+
+html[data-theme="light"] .app-shell .knowledge-search-form .primary-button:disabled {
+  background: var(--library-inset);
+}
+
+html[data-theme="light"] .app-shell :is(
+  :is(.course-card, .course-detail-hero) .course-monogram,
+  .asset-detail-icon, .asset-kind-icon, .folder-knowledge-icon,
+  .capture-tabs [aria-selected="true"], .knowledge-notice, .capture-feedback, .learning-privacy-note
+) {
+  border-color: var(--library-tint-line);
+}
+
+html[data-theme="light"] .app-shell :is(
+  .courses-page, .course-detail-page, .knowledge-browser, .asset-detail, .capture-dialog
+) .error-panel,
+html[data-theme="light"] .app-shell :is(.capture-feedback.error, .learning-progress-item.failed) {
+  border-color: var(--library-danger-line);
+  background: var(--library-danger-fill);
+  color: var(--library-danger);
+}
+
+html[data-theme="light"] .app-shell :is(
+  .capture-feedback.warning, .knowledge-inline-warning, .learning-inline-error, .learning-state-icon.warn
+) {
+  border-color: var(--library-warning-line);
+  background: var(--library-warning-fill);
+  color: var(--library-warn);
+}
+
+html[data-theme="light"] .app-shell .learning-state-card .learning-inline-error { color: var(--library-warn); }
+html[data-theme="light"] .app-shell .asset-card-meta [data-status="ready_image_only"] { color: var(--library-warn); }
+
+html[data-theme="light"] .app-shell .learning-qr-instructions .secondary-button {
+  border-color: var(--library-edge);
+  background: var(--lf-panel);
+  color: var(--lf-ink);
+}
+
+html[data-theme="light"] .app-shell .learning-qr-instructions .secondary-button:is(:hover, :focus-visible):not(:disabled) {
+  border-color: var(--lf-accent);
+  background: var(--lf-hover);
+}
+
+/* The native image preview is portaled outside the app shell. */
+html[data-theme="light"] .asset-image-viewer {
+  background: var(--lf-bg);
+  color: var(--lf-ink);
+}
+
+html[data-theme="light"] .asset-image-toolbar {
+  border-color: var(--lf-line);
+  background: var(--lf-surface);
+}
+
+html[data-theme="light"] .asset-image-toolbar button {
+  border-color: var(--library-edge);
+  background: var(--lf-panel);
+  color: var(--lf-ink);
+}
+
+html[data-theme="light"] .asset-image-toolbar button:is(:hover, :focus-visible):not(:disabled) {
+  border-color: var(--lf-accent);
+  background: var(--lf-hover);
+}
+
+html[data-theme="light"] .asset-image-toolbar button:focus-visible {
+  outline: 2px solid var(--lf-accent);
+  outline-offset: 2px;
+}
+
+html[data-theme="light"] .app-shell .capture-backdrop { background: #14282166; }
+html[data-theme="light"] .app-shell .capture-dialog { box-shadow: 0 24px 72px #14282140; }
+html[data-theme="light"] .app-shell .capture-dropzone { border-color: var(--library-edge); }
+html[data-theme="light"] .app-shell .learning-qr-card { background: var(--lf-panel); }
+html[data-theme="light"] .app-shell .learning-qr-card img { border-color: var(--lf-line); }
+html[data-theme="light"] .app-shell .learning-qr-instructions h3 { color: var(--lf-ink); }
+html[data-theme="light"] .app-shell .learning-qr-instructions .text-button { color: var(--lf-accent); }
+html[data-theme="light"] .app-shell .learning-progress-bar { background: #d6e5dc; }
+html[data-theme="light"] .app-shell .learning-progress-item.failed small { color: var(--library-danger); }
+
+@media (hover: hover) and (pointer: fine) {
+  html[data-theme="light"] .app-shell .course-detail-hero .primary-button:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--lf-accent) 84%, #082818);
+  }
+}

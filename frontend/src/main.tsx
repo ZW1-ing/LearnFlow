@@ -10,6 +10,9 @@ import "./library-design.css";
 import "./study-motion.css";
 import "./workspace-motion.css";
 import "./auth-design.css";
+import "./theme.css";
+import "./library-light.css";
+import "./learning-light.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

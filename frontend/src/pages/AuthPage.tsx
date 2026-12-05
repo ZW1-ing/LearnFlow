@@ -11,7 +11,7 @@ import {
   Sparkles,
   UserRound,
 } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { ApiError, authApi } from "../api";
 import AuthFlowArtwork from "../components/AuthFlowArtwork";
@@ -20,6 +20,7 @@ import type { AuthContext } from "../types";
 interface Props {
   onAuthenticated: (context: AuthContext) => void;
   initialError?: string | null;
+  headerAction?: ReactNode;
 }
 
 type Mode = "login" | "register";
@@ -48,6 +49,7 @@ function authErrorMessage(caught: unknown): string {
 export default function AuthPage({
   onAuthenticated,
   initialError = null,
+  headerAction,
 }: Props) {
   const [mode, setMode] = useState<Mode>("login");
   const [name, setName] = useState("");
@@ -113,7 +115,10 @@ export default function AuthPage({
             <span className="brand-mark"><BookOpenCheck size={21} strokeWidth={1.75} aria-hidden="true" /></span>
             <strong>知序 <span>LearnFlow</span></strong>
           </div>
-          <span className="auth-private"><ShieldCheck size={15} aria-hidden="true" /> 私人知识空间</span>
+          <div className="auth-header-actions">
+            <span className="auth-private"><ShieldCheck size={15} aria-hidden="true" /> 私人知识空间</span>
+            {headerAction}
+          </div>
         </header>
 
         <section className="auth-story" aria-labelledby="auth-story-title">

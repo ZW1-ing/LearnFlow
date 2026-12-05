@@ -20,6 +20,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, authApi, knowledgeApi, setApiAccount } from "./api";
 import CaptureDialog from "./components/CaptureDialog";
 import MotionControl from "./components/MotionControl";
+import ThemeControl from "./components/ThemeControl";
 import WorkspaceBar from "./components/WorkspaceBar";
 import AssetDetailPage from "./pages/AssetDetailPage";
 import AssessmentPage from "./pages/AssessmentPage";
@@ -52,6 +53,7 @@ import {
   workspaceStorageKey,
 } from "./workspace";
 import { useMotionPreference } from "./useMotionPreference";
+import { useThemePreference } from "./useThemePreference";
 
 type AppTarget = WorkspaceTarget | "courses" | "knowledge";
 
@@ -93,6 +95,7 @@ function messageFor(caught: unknown, fallback: string): string {
 
 function App() {
   const motion = useMotionPreference();
+  const theme = useThemePreference();
   const [authStatus, setAuthStatus] = useState<
     "loading" | "anonymous" | "authenticated"
   >("loading");
@@ -489,6 +492,7 @@ function App() {
       <AuthPage
         initialError={authError}
         onAuthenticated={handleAuthenticated}
+        headerAction={<ThemeControl {...theme} />}
       />
     );
   }
@@ -591,6 +595,7 @@ function App() {
           </div>
           <div className="topbar-actions">
             {!onDashboard ? <MotionControl className="workspace-motion-control" paused={motion.state === "paused"} onToggle={motion.toggle} /> : null}
+            <ThemeControl {...theme} />
             <button
               className="primary-button topbar-capture"
               aria-label="打开添加知识"

@@ -1,0 +1,129 @@
+/* Learning surfaces already follow the shell tokens. These colors and states are theme-specific. */
+html[data-theme="light"] .app-shell {
+  --study-highlight: var(--lf-active);
+  --study-warning: #80521c;
+  --study-error: #9e3934;
+  --study-control-line: #7b9084;
+}
+
+html[data-theme="light"] .app-shell :is(.chat-composer, .tutor-composer, .studio-controls select, .studio-controls input) {
+  border-color: var(--study-control-line);
+  background: var(--study-interactive);
+}
+
+html[data-theme="light"] .app-shell :is(.chat-composer, .tutor-composer):focus-within {
+  border-color: var(--lf-accent);
+}
+
+html[data-theme="light"] .app-shell :is(.chat-composer, .tutor-composer) .send-button:disabled {
+  color: var(--lf-muted);
+  background: var(--lf-hover);
+  opacity: 1;
+}
+
+html[data-theme="light"] .app-shell .radar :is(polygon[fill="none"], line) {
+  stroke: color-mix(in srgb, var(--lf-muted) 32%, var(--lf-line));
+}
+
+html[data-theme="light"] .app-shell .radar > polygon:not([fill="none"]) {
+  fill: color-mix(in srgb, var(--lf-accent) 17%, transparent);
+}
+
+html[data-theme="light"] .app-shell :is(
+  .workspace-next button, .resource-actions a, .resource-action-button,
+  .quiz-reset, .slide-controls > button, .animation-controls button, .suggestion-list button
+):hover:not(:disabled) {
+  background: var(--lf-hover);
+}
+
+html[data-theme="light"] .app-shell .resource-tabs button:hover:not([aria-selected="true"]) {
+  color: var(--lf-accent);
+  background: var(--lf-hover);
+}
+
+html[data-theme="light"] .app-shell .agent-timeline > li:is([data-status="running"], [data-status="completed"]) .timeline-status {
+  color: var(--lf-accent);
+}
+
+html[data-theme="light"] .app-shell .agent-timeline > li[data-status="failed"] .timeline-status {
+  color: var(--study-error);
+}
+
+html[data-theme="light"] .app-shell .agent-timeline > li[data-status="partial"] :is(.timeline-icon, .timeline-status) {
+  color: var(--study-warning);
+}
+
+html[data-theme="light"] .app-shell .agent-timeline > li[data-status="partial"] .timeline-icon {
+  background: color-mix(in srgb, var(--study-warning) 11%, var(--lf-surface));
+}
+
+html[data-theme="light"] .app-shell .resource-citations span {
+  background: var(--study-interactive);
+}
+
+html[data-theme="light"] .app-shell :is(.resource-body, .tutor-answer) .markdown-body a {
+  text-decoration: underline;
+  text-underline-offset: .16em;
+}
+
+/* The code viewer's original text and controls use pale colors on a dark background. */
+html[data-theme="light"] .app-shell .resource-body .code-block-head {
+  border-bottom: 1px solid var(--lf-line);
+  background: var(--lf-hover);
+}
+
+html[data-theme="light"] .app-shell .resource-body .code-block-head .code-label {
+  color: var(--lf-muted);
+}
+
+html[data-theme="light"] .app-shell .resource-body .code-block-head button {
+  border-color: var(--study-control-line);
+  color: var(--lf-ink);
+  background: var(--study-interactive);
+}
+
+html[data-theme="light"] .app-shell .resource-body .code-block-head button:hover {
+  border-color: var(--lf-accent);
+  color: var(--lf-accent);
+}
+
+html[data-theme="light"] .app-shell .resource-body .code-block pre {
+  color: var(--lf-ink);
+}
+
+html[data-theme="light"] .app-shell :is(.resource-body .lesson-slide small, .mastery-list > div > div:first-child > span) {
+  color: var(--lf-muted);
+  opacity: 1;
+}
+
+html[data-theme="light"] .app-shell .resource-body .animation-frame {
+  background: var(--study-canvas);
+}
+
+html[data-theme="light"] .app-shell :is(.quiz-options, .assessment-options) button:hover:not(:disabled, .selected, .correct, .wrong, .chosen) {
+  border-color: var(--study-control-line);
+  background: var(--lf-hover);
+}
+
+html[data-theme="light"] .app-shell :is(.quiz-options button.correct, .assessment-options button.selected) {
+  border-color: var(--lf-accent);
+}
+
+html[data-theme="light"] .app-shell .quiz-options button:is(.wrong, .chosen:not(.correct)) > span {
+  background: var(--study-error);
+  color: var(--lf-on-accent);
+}
+
+html[data-theme="light"] .app-shell .path-list > li.current article {
+  border-color: var(--study-control-line);
+  background: linear-gradient(110deg, var(--study-highlight), transparent 70%), var(--lf-surface);
+}
+
+html[data-theme="light"] .app-shell .tutor-answer.refused > div {
+  border-color: color-mix(in srgb, var(--study-error) 35%, var(--lf-line));
+  background: color-mix(in srgb, var(--study-error) 5%, var(--lf-surface));
+}
+
+html[data-theme="light"] .app-shell .score-ring strong {
+  color: var(--lf-accent);
+}
