@@ -5,6 +5,7 @@ import {
   BookMarked,
   BookOpen,
   FileText,
+  FolderClosed,
   Image,
   LoaderCircle,
   NotebookPen,
@@ -12,7 +13,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { knowledgeApi } from "../api";
 import type { Course, KnowledgeAsset, KnowledgeChunk } from "../types";
@@ -44,6 +45,39 @@ function AssetIcon({ kind }: { kind: KnowledgeAsset["kind"] }) {
   return <FileText size={20} />;
 }
 
+function useFolderSection<T>(fetchItems: () => Promise<T[]>, fallbackError: string) {
+  const [state, setState] = useState<{ items: T[]; loading: boolean; error: string | null }>({
+    items: [],
+    loading: true,
+    error: null,
+  });
+  const latestRequest = useRef(0);
+
+  const reload = useCallback(async () => {
+    const request = ++latestRequest.current;
+    setState({ items: [], loading: true, error: null });
+    try {
+      const items = await fetchItems();
+      if (request === latestRequest.current) setState({ items, loading: false, error: null });
+    } catch (caught) {
+      if (request === latestRequest.current) {
+        setState({
+          items: [],
+          loading: false,
+          error: caught instanceof Error ? caught.message : fallbackError,
+        });
+      }
+    }
+  }, [fallbackError, fetchItems]);
+
+  useEffect(() => {
+    void reload();
+    return () => { latestRequest.current += 1; };
+  }, [reload]);
+
+  return { ...state, reload };
+}
+
 export default function CourseDetailPage({
   course,
   onBack,
@@ -51,43 +85,26 @@ export default function CourseDetailPage({
   onOpenAsset,
   onAssetsChanged,
 }: Props) {
-  const [assets, setAssets] = useState<KnowledgeAsset[]>([]);
-  const [chunks, setChunks] = useState<KnowledgeChunk[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [nextAssets, nextChunks] = await Promise.all([
-        knowledgeApi.listAssets(course.id),
-        knowledgeApi.search("", undefined, course.id),
-      ]);
-      setAssets(nextAssets);
-      setChunks(nextChunks);
-    } catch (caught) {
-      setError(
-        caught instanceof Error ? caught.message : "文件夹内容加载失败",
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [course.id]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const fetchAssets = useCallback(() => knowledgeApi.listAssets(course.id), [course.id]);
+  const fetchChunks = useCallback(() => knowledgeApi.search("", undefined, course.id), [course.id]);
+  const {
+    items: assets, loading: assetsLoading, error: assetsError, reload: reloadAssets,
+  } = useFolderSection<KnowledgeAsset>(fetchAssets, "文件夹资料加载失败");
+  const {
+    items: chunks, loading: chunksLoading, error: chunksError, reload: reloadChunks,
+  } = useFolderSection<KnowledgeChunk>(fetchChunks, "文件夹知识点加载失败");
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const removeAsset = async (asset: KnowledgeAsset) => {
     if (!window.confirm(`删除资料《${asset.title}》及其知识片段？`)) return;
-    setError(null);
+    setDeleteError(null);
     try {
       await knowledgeApi.deleteAsset(asset.id);
       onAssetsChanged?.();
-      await load();
+      void reloadAssets();
+      void reloadChunks();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "资料删除失败");
+      setDeleteError(caught instanceof Error ? caught.message : "资料删除失败");
     }
   };
 
@@ -101,8 +118,8 @@ export default function CourseDetailPage({
       </button>
 
       <section className="course-detail-hero">
-        <span className="course-monogram large">
-          {course.title.slice(0, 1)}
+        <span className="course-monogram large" aria-hidden="true">
+          <FolderClosed size={30} strokeWidth={1.5} />
         </span>
         <div>
           <span className="eyebrow">PERSONAL KNOWLEDGE FOLDER</span>
@@ -138,7 +155,21 @@ export default function CourseDetailPage({
           </div>
           <span className="soft-badge">{chunks.length} 条</span>
         </div>
-        {chunks.length ? (
+        {chunksLoading ? (
+          <div className="loading-panel" role="status">
+            <LoaderCircle className="spin" size={20} />
+            正在读取知识点
+          </div>
+        ) : chunksError ? (
+          <div className="error-panel" role="alert">
+            <AlertCircle size={18} />
+            <p>{chunksError}</p>
+            <button className="secondary-button" onClick={() => void reloadChunks()}>
+              <RefreshCw size={16} />
+              重新加载知识点
+            </button>
+          </div>
+        ) : chunks.length ? (
           <div className="folder-knowledge-list">
             {chunks.slice(0, 12).map((chunk) => (
               <article key={chunk.id}>
@@ -172,25 +203,32 @@ export default function CourseDetailPage({
         <span className="soft-badge">{assets.length} 项</span>
       </section>
 
-      {loading ? (
-        <div className="loading-panel">
+      {assetsLoading ? (
+        <div className="loading-panel" role="status">
           <LoaderCircle className="spin" size={20} />
           正在读取文件夹内容
         </div>
       ) : null}
 
-      {error ? (
+      {assetsError ? (
         <div className="error-panel" role="alert">
           <AlertCircle size={18} />
-          <p>{error}</p>
-          <button className="secondary-button" onClick={() => void load()}>
+          <p>{assetsError}</p>
+          <button className="secondary-button" onClick={() => void reloadAssets()}>
             <RefreshCw size={16} />
             重新加载资料
           </button>
         </div>
       ) : null}
 
-      {!loading && !error && assets.length === 0 ? (
+      {deleteError ? (
+        <div className="error-panel" role="alert">
+          <AlertCircle size={18} />
+          <p>{deleteError}</p>
+        </div>
+      ) : null}
+
+      {!assetsLoading && !assetsError && assets.length === 0 ? (
         <div className="knowledge-empty-state">
           <span className="knowledge-empty-icon">
             <BookOpen size={28} />

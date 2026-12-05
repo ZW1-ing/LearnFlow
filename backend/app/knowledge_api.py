@@ -85,7 +85,13 @@ def build_knowledge_router(
         course_id: str = Query("", alias="courseId"),
         auth: AuthContext = Depends(auth_manager.require_auth),
     ) -> KnowledgeSearchResponse:
-        return store.search(q, tag, course_id, auth.workspace_id)
+        return store.search(
+            q,
+            tag,
+            course_id,
+            auth.workspace_id,
+            evidence_only=bool(course_id.strip() and not q.strip() and not tag.strip()),
+        )
 
     @router.get("/courses", response_model=dict)
     def list_courses(

@@ -34,6 +34,7 @@ ERROR_STATUS = {
     "source_permission_denied": 403,
     "preview_not_found": 404,
     "preview_course_not_found": 422,
+    "invalid_document_selection": 422,
     "course_not_found": 404,
     "nothing_selected": 422,
     "nothing_to_import": 422,

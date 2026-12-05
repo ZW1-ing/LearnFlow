@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import io
 from datetime import UTC, datetime, timedelta
 from zipfile import ZipFile
@@ -278,6 +279,119 @@ async def test_login_and_job_are_hidden_from_other_users(tmp_path, monkeypatch):
 
     assert foreign_qr.status_code == 404
     assert foreign_status.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_two_users_scan_and_extract_their_own_selected_files(tmp_path, monkeypatch):
+    class SeparateAccounts(FakeLearningAdapter):
+        def qr_image(self, login_id):
+            return super().qr_image(login_id) + login_id.encode()
+
+        def login_status(self, login_id):
+            super().login_status(login_id)
+            return FinishLogin(status="connected", remote_nickname=f"学习通 {login_id}")
+
+        def take_cookies(self, login_id):
+            super().take_cookies(login_id)
+            return {"auth": login_id}
+
+        def catalog(self, cookies):
+            return [
+                PreviewCourse(
+                    id="shared-course-id",
+                    title=f"课程 {cookies['auth']}",
+                    documents=[
+                        PreviewFile(
+                            id=key,
+                            name=f"{key}.md",
+                            extension=".md",
+                            remote_url=f"https://mooc1.chaoxing.com/files/{key}.md",
+                        )
+                        for key in ("notes", "appendix")
+                    ],
+                    video_links=["https://mooc1.chaoxing.com/video"],
+                )
+            ]
+
+        def download(self, cookies, source_url, destination, *, expected_size=0):
+            assert source_url.endswith("/notes.md")
+            text = f"# 课堂笔记\n\n{cookies['auth']} 的私有资料。".encode()
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(text)
+            return hashlib.sha256(text).hexdigest()
+
+    _enable_connector(monkeypatch)
+    app = create_app(tmp_path, learning_adapter=SeparateAccounts())
+    async with await _client_for(app) as first, await _client_for(app) as second:
+        identities = [
+            (await _register(client, f"scan-{number}@example.com")).json()
+            for number, client in enumerate((first, second), start=1)
+        ]
+        base = "/api/learning/chaoxing"
+        tickets = [(await client.post(f"{base}/login")).json()["id"] for client in (first, second)]
+        assert tickets[0] != tickets[1]
+        first_qr, second_qr = [
+            await client.get(f"{base}/login/{ticket}/qr")
+            for client, ticket in zip((first, second), tickets, strict=True)
+        ]
+        assert first_qr.status_code == second_qr.status_code == 200
+        assert first_qr.content != second_qr.content
+        assert (await second.get(f"{base}/login/{tickets[0]}/qr")).status_code == 404
+
+        previews = []
+        for client, ticket in zip((first, second), tickets, strict=True):
+            confirmed = await client.get(f"{base}/login/{ticket}")
+            assert confirmed.status_code == 200
+            assert confirmed.json()["remoteNickname"] == f"学习通 {ticket}"
+            preview = await client.post(f"{base}/previews")
+            assert preview.status_code == 201
+            assert preview.json()["courses"][0]["title"] == f"课程 {ticket}"
+            previews.append(preview.json()["id"])
+
+        asset_ids = []
+        for client, identity, ticket, preview_id, foreign_preview in zip(
+            (first, second), identities, tickets, previews, reversed(previews), strict=True,
+        ):
+            mapping = {
+                "previewCourseId": "shared-course-id",
+                "selectedDocumentIds": ["notes"],
+                "includeVideoLinks": False,
+            }
+            denied = await client.post(
+                "/api/learning/imports",
+                json={"previewId": foreign_preview, "mappings": [mapping]},
+            )
+            assert denied.status_code == 404
+            invalid = await client.post(
+                "/api/learning/imports",
+                json={
+                    "previewId": preview_id,
+                    "mappings": [{**mapping, "selectedDocumentIds": ["not-in-preview"]}],
+                },
+            )
+            assert invalid.status_code == 422
+            assert invalid.json()["detail"] == "invalid_document_selection"
+            created = await client.post(
+                "/api/learning/imports",
+                json={"previewId": preview_id, "mappings": [mapping]},
+            )
+            assert created.status_code == 201
+            job_id = created.json()["id"]
+            result = app.state.learning_worker.run_job(
+                identity["workspace"]["id"], identity["user"]["id"], job_id,
+            )
+            assert result is not None and result.status == "completed"
+            detail = (await client.get(f"/api/learning/imports/{job_id}")).json()
+            assert [item["title"] for item in detail["items"]] == ["notes.md"]
+            asset_id = detail["items"][0]["assetId"]
+            asset_ids.append(asset_id)
+            asset = (await client.get(f"/api/assets/{asset_id}")).json()
+            assert asset["knowledgeCount"] == 1
+            assert f"{ticket} 的私有资料。" in asset["content"]
+
+        assert asset_ids[0] != asset_ids[1]
+        assert (await first.get(f"/api/assets/{asset_ids[1]}/file")).status_code == 404
+        assert (await second.get(f"/api/assets/{asset_ids[0]}/file")).status_code == 404
 
 
 @pytest.mark.asyncio

@@ -58,6 +58,10 @@ class KnowledgeStore:
         self.upload_dir.mkdir(parents=True, exist_ok=True)
         self._connection = sqlite3.connect(self.db_path, check_same_thread=False)
         self._connection.row_factory = sqlite3.Row
+        # Extracted text can contain only newlines or other Unicode whitespace.
+        self._connection.create_function(
+            "lf_has_body", 1, lambda content: bool(content and content.strip()), deterministic=True
+        )
         with self._lock, self.connection:
             self.connection.executescript(
                 """
@@ -741,6 +745,7 @@ class KnowledgeStore:
                 self._chunk_select()
                 + """
                 WHERE c.asset_id = ? AND a.workspace_id = ?
+                  AND a.status = 'ready' AND lf_has_body(a.content)
                 ORDER BY c.rowid
                 """,
                 (asset_id, workspace_id),
@@ -810,6 +815,7 @@ class KnowledgeStore:
                 self._chunk_select()
                 + """
                 WHERE c.course_id = ? AND a.workspace_id = ?
+                  AND a.status = 'ready' AND lf_has_body(a.content)
                 ORDER BY c.created_at DESC, c.rowid DESC
                 """,
                 (course_id, workspace_id),
@@ -822,45 +828,89 @@ class KnowledgeStore:
         tag: str = "",
         course_id: str = "",
         workspace_id: str = DEFAULT_WORKSPACE_ID,
+        *,
+        evidence_only: bool = False,
     ) -> KnowledgeSearchResponse:
-        query_value = " ".join(query.split()).casefold()
-        tag_value = tag.strip().casefold()
-        course_value = course_id.strip()
+        def search_text(value: str) -> str:
+            return " ".join(value.split()).casefold()
+
+        def search_excerpt(content: str, needle: str) -> str | None:
+            text = " ".join(content.split())
+            folded = text.casefold()
+            match = folded.find(needle)
+            if match < 0:
+                return None
+            if len(folded) != len(text):
+                # Unicode case folding can expand a character (e.g. ß to ss).
+                offset = 0
+                for index, character in enumerate(text):
+                    offset += len(character.casefold())
+                    if offset > match:
+                        match = index
+                        break
+            start = max(0, match - 48)
+            end = min(len(text), max(start + 280, match + len(needle)))
+            return f"{'…' if start else ''}{text[start:end]}{'…' if end < len(text) else ''}"
+
+        def has_tag(tags_json: str, needle: str) -> bool:
+            return any(value.casefold() == needle for value in json.loads(tags_json))
+
         with self._lock:
+            self.connection.create_function("lf_search_text", 1, search_text, deterministic=True)
+            self.connection.create_function("lf_search_excerpt", 2, search_excerpt, deterministic=True)
+            self.connection.create_function("lf_has_tag", 2, has_tag, deterministic=True)
+            # Only use the whole asset when no indexed chunk matches. This preserves
+            # matches after the indexing limit or across a chunk boundary.
             rows = self.connection.execute(
-                self._chunk_select()
-                + """
-                WHERE a.workspace_id = ?
-                  AND (? = '' OR c.course_id = ?)
-                  AND (
-                    ? = ''
-                    OR lower(
-                      c.search_text || ' ' || a.title || ' ' ||
-                      a.content || ' ' || co.title || ' ' || a.tags_json
-                    ) LIKE ?
-                  )
-                  AND (? = '' OR lower(a.tags_json) LIKE ?)
-                ORDER BY c.created_at DESC
+                """
+                WITH candidates AS (
+                    SELECT c.id, a.id AS asset_id, a.title AS asset_title,
+                           c.course_id, co.title AS course_title, c.title, c.excerpt,
+                           c.tags_json, c.created_at, c.rowid AS chunk_order,
+                           (:query = ''
+                             OR instr(lf_search_text(c.search_text), :query) > 0
+                             OR instr(lf_search_text(a.title), :query) > 0
+                             OR instr(lf_search_text(co.title), :query) > 0) AS matches_chunk
+                    FROM knowledge_chunks c
+                    JOIN knowledge_assets a ON a.id = c.asset_id
+                    JOIN courses co ON co.id = c.course_id
+                    WHERE a.workspace_id = :workspace
+                      AND (:course = '' OR c.course_id = :course)
+                      AND (:tag = '' OR lf_has_tag(a.tags_json, :tag))
+                      AND (:evidence_only = 0 OR (a.status = 'ready' AND lf_has_body(a.content)))
+                ), fallback AS (
+                    SELECT c.*, lf_search_excerpt(a.content, :query) AS match_excerpt
+                    FROM candidates c
+                    JOIN knowledge_assets a ON a.id = c.asset_id
+                    WHERE :query <> ''
+                      AND c.chunk_order = (
+                          SELECT MIN(rowid) FROM knowledge_chunks WHERE asset_id = c.asset_id
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM candidates hit
+                          WHERE hit.asset_id = c.asset_id AND hit.matches_chunk
+                      )
+                )
+                SELECT id, asset_id, asset_title, course_id, course_title, title,
+                       excerpt, tags_json, created_at, chunk_order
+                FROM candidates WHERE matches_chunk
+                UNION ALL
+                SELECT id, asset_id, asset_title, course_id, course_title, asset_title,
+                       match_excerpt, tags_json, created_at, chunk_order
+                FROM fallback WHERE match_excerpt IS NOT NULL
+                ORDER BY created_at DESC, chunk_order DESC
                 LIMIT 100
                 """,
-                (
-                    workspace_id,
-                    course_value,
-                    course_value,
-                    query_value,
-                    f"%{query_value}%",
-                    tag_value,
-                    f"%{tag_value}%",
-                ),
+                {
+                    "workspace": workspace_id,
+                    "course": course_id.strip(),
+                    "query": search_text(query),
+                    "tag": tag.strip().casefold(),
+                    "evidence_only": int(evidence_only),
+                },
             ).fetchall()
         items = [self._chunk_from_row(row) for row in rows]
-        unique: list[KnowledgeChunk] = []
-        seen: set[str] = set()
-        for item in items:
-            if item.id not in seen:
-                seen.add(item.id)
-                unique.append(item)
-        return KnowledgeSearchResponse(items=unique, total=len(unique))
+        return KnowledgeSearchResponse(items=items, total=len(items))
 
     def overview(
         self,
@@ -878,6 +928,7 @@ class KnowledgeStore:
                 FROM knowledge_chunks c
                 JOIN knowledge_assets a ON a.id = c.asset_id
                 WHERE a.workspace_id = ?
+                  AND a.status = 'ready' AND lf_has_body(a.content)
                 """,
                 (workspace_id,),
             ).fetchone()[0]
@@ -989,8 +1040,13 @@ class KnowledgeStore:
                 c.*,
                 (SELECT COUNT(*) FROM knowledge_assets a WHERE a.course_id = c.id)
                     AS asset_count,
-                (SELECT COUNT(*) FROM knowledge_chunks k WHERE k.course_id = c.id)
-                    AS knowledge_count
+                (
+                    SELECT COUNT(*)
+                    FROM knowledge_chunks k
+                    JOIN knowledge_assets a ON a.id = k.asset_id
+                    WHERE k.course_id = c.id
+                      AND a.status = 'ready' AND lf_has_body(a.content)
+                ) AS knowledge_count
             FROM courses c
         """
 
@@ -1004,6 +1060,7 @@ class KnowledgeStore:
                     SELECT COUNT(*)
                     FROM knowledge_chunks k
                     WHERE k.asset_id = a.id
+                      AND a.status = 'ready' AND lf_has_body(a.content)
                 ) AS knowledge_count
             FROM knowledge_assets a
             JOIN courses c ON c.id = a.course_id

@@ -135,6 +135,8 @@ class FolderMapping(CamelModel):
     mode: Literal["new", "merge", "skip"] = "new"
     target_course_id: str | None = None
     folder_title: str | None = None
+    selected_document_ids: list[str] | None = None
+    include_video_links: bool = True
 
 
 class CreateImportRequest(CamelModel):

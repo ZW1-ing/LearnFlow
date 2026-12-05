@@ -8,7 +8,7 @@ import {
   LibraryBig,
   LoaderCircle,
   LogOut,
-  Map,
+  LockKeyhole,
   Menu,
   Plus,
   Route,
@@ -401,7 +401,7 @@ function App() {
     setActiveState(target);
     setActiveAssetId(null);
     if (target === "courses") setCourseCreateRequested(false);
-    if (target !== "courses") setActiveCourseId(null);
+    setActiveCourseId(null);
     if (target === "home" || target === "knowledge") {
       void loadKnowledge();
     }
@@ -515,29 +515,34 @@ function App() {
           </span>
           <span>
             <strong>知序 LearnFlow</strong>
-            <small>个人知识管理与学习智能体</small>
+            <small>个人学习空间</small>
           </span>
         </button>
 
         <nav aria-label="主要导航">
-          {navigation.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                className={active === item.id ? "nav-item active" : "nav-item"}
-                key={item.id}
-                onClick={() => navigate(item.id)}
-                aria-current={active === item.id ? "page" : undefined}
-              >
-                <Icon size={19} strokeWidth={1.8} />
-                {item.label}
-              </button>
-            );
-          })}
+          {[
+            { label: "知识空间", items: navigation.slice(0, 3) },
+            { label: "学习工具", items: navigation.slice(3) },
+          ].map(({ label, items }) => (
+            <div className="nav-group" key={label}>
+              <span className="nav-group-label">{label}</span>
+              {items.map(({ id, label, icon: Icon }) => (
+                <button
+                  className={active === id ? "nav-item active" : "nav-item"}
+                  key={id}
+                  onClick={() => navigate(id)}
+                  aria-current={active === id ? "page" : undefined}
+                >
+                  <Icon size={19} strokeWidth={1.75} />
+                  {label}
+                </button>
+              ))}
+            </div>
+          ))}
         </nav>
 
         <div className="sidebar-note">
-          <Map size={17} />
+          <LockKeyhole size={17} />
           <div>
             <strong>私有知识空间</strong>
             <span>
@@ -572,7 +577,7 @@ function App() {
       )}
 
       <main className="workspace">
-        <header className="topbar">
+        <header className="topbar" data-home={active === "home" && !activeAssetId}>
           <div>
             <span className="workspace-brand">知序 LearnFlow</span>
             <span className="eyebrow topbar-eyebrow">{currentHeading.subtitle}</span>
@@ -609,7 +614,7 @@ function App() {
             >
               {signingOut ? <LoaderCircle className="spin" size={17} /> : <LogOut size={17} />}
             </button>
-            <div className="mode-chip" title={
+            <div className="mode-chip" data-mode={modelMode} title={
               modelMode === "live" ? "AI 服务已配置；每份资源会标明实际生成方式" :
               modelMode === "mock" ? "当前使用离线资料整理，部分资源需要连接 AI 服务" : "正在检查服务状态"
             }>
@@ -792,7 +797,14 @@ function App() {
       {captureOpen ? (
         <CaptureDialog
           courses={courses}
+          coursesLoading={knowledgeLoading}
+          coursesError={knowledgeError}
           initialCourseId={captureCourseId}
+          onRetryCourses={() => void loadKnowledge()}
+          onCreateCourse={() => {
+            setCaptureOpen(false);
+            openCourseCreate();
+          }}
           onClose={() => {
             setCaptureOpen(false);
             void loadKnowledge();

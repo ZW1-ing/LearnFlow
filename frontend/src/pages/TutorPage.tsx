@@ -106,7 +106,7 @@ export default function TutorPage({
     } catch {
       if (controller.signal.aborted || request.current !== controller) return;
       setTurns((current) => current.slice(0, -1));
-      setQuestion(text);
+      setQuestion((draft) => draft || text);
       setError("提问失败，可能是课程服务暂时不可用。请稍后重试。");
     } finally {
       if (!controller.signal.aborted && request.current === controller) {
@@ -222,7 +222,9 @@ export default function TutorPage({
             value={question}
             onChange={(event) => setQuestion(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) {
+              // Some IMEs report 229 even when the candidate-confirming Enter is no longer composing.
+              const { isComposing, keyCode } = event.nativeEvent;
+              if (event.key === "Enter" && !event.shiftKey && !isComposing && keyCode !== 229) {
                 event.preventDefault();
                 ask();
               }

@@ -16,6 +16,7 @@ from .learning_domain import (
     JobDetail,
     LearningConnection,
     LearningStatus,
+    PreviewFile,
     QrLoginTicket,
 )
 from .learning_store import LearningStore
@@ -97,7 +98,17 @@ class LearningService:
         user_id: str,
     ) -> QrLoginTicket:
         self._authorize_login(login_id, workspace_id, user_id)
-        return self.adapter.refresh_login(login_id)
+        ticket = self.adapter.refresh_login(login_id)
+        with self._login_lock:
+            owner = self._login_owners.get(login_id)
+            if owner is None or owner[:2] != (workspace_id, user_id):
+                raise ValueError("login_not_found")
+            self._login_owners[login_id] = (
+                workspace_id,
+                user_id,
+                max((owner[2], ticket.expires_at), key=datetime.fromisoformat),
+            )
+        return ticket
 
     def finish_login(
         self,
@@ -113,14 +124,18 @@ class LearningService:
                 self._forget_login(login_id)
             return result
         cookies = self.adapter.take_cookies(login_id)
-        self.learning_store.save_connection(
-            workspace_id=workspace_id,
-            user_id=user_id,
-            remote_nickname=result.remote_nickname,
-            cookies=cookies,
-            expires_at=(datetime.now(UTC) + CONNECTION_TTL).isoformat(),
-        )
-        self._forget_login(login_id)
+        with self._login_lock:
+            owner = self._login_owners.get(login_id)
+            if owner is None or owner[:2] != (workspace_id, user_id):
+                raise ValueError("login_not_found")
+            self.learning_store.save_connection(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                remote_nickname=result.remote_nickname,
+                cookies=cookies,
+                expires_at=(datetime.now(UTC) + CONNECTION_TTL).isoformat(),
+            )
+            self._login_owners.pop(login_id)
         return result
 
     def cancel_login(
@@ -130,8 +145,8 @@ class LearningService:
         user_id: str,
     ) -> None:
         self._authorize_login(login_id, workspace_id, user_id)
-        self.adapter.cancel_login(login_id)
         self._forget_login(login_id)
+        self.adapter.cancel_login(login_id)
 
     def sweep_expired_logins(self) -> int:
         removed = 0
@@ -282,6 +297,8 @@ class LearningService:
             raise ValueError("preview_not_found")
         if not mappings:
             raise ValueError("nothing_selected")
+        if not preview.archive_relpath:
+            self.require_preview_cookies(workspace_id, user_id, preview)
         courses = {course.id: course for course in preview.courses}
         mapping_by_course: dict[str, FolderMapping] = {}
         for mapping in mappings:
@@ -291,21 +308,35 @@ class LearningService:
                 raise ValueError("duplicate_mapping")
             mapping_by_course[mapping.preview_course_id] = mapping
 
-        selected_counts: dict[str, int] = {}
+        selected_documents: dict[str, list[PreviewFile]] = {}
+        selected_videos: set[str] = set()
         for course_id, mapping in mapping_by_course.items():
-            if mapping.mode == "skip":
-                selected_counts[course_id] = 0
-                continue
             course = courses[course_id]
-            selected_counts[course_id] = sum(
-                1 for file in course.documents if file.supported
-            ) + (1 if course.video_links else 0)
-        if not any(selected_counts.values()):
+            supported = {file.id: file for file in course.documents if file.supported}
+            requested = (
+                set(mapping.selected_document_ids)
+                if mapping.selected_document_ids is not None
+                else None
+            )
+            if requested is not None and not requested.issubset(supported):
+                raise ValueError("invalid_document_selection")
+            if mapping.mode == "skip":
+                continue
+            selected_documents[course_id] = [
+                file for file_id, file in supported.items()
+                if requested is None or file_id in requested
+            ]
+            if course.video_links and mapping.include_video_links:
+                selected_videos.add(course_id)
+        selected_courses = {
+            course_id for course_id, files in selected_documents.items() if files
+        } | selected_videos
+        if not selected_courses:
             raise ValueError("nothing_to_import")
 
         merge_targets: dict[str, str] = {}
         for course_id, mapping in mapping_by_course.items():
-            if mapping.mode != "merge" or selected_counts[course_id] == 0:
+            if mapping.mode != "merge" or course_id not in selected_courses:
                 continue
             if not mapping.target_course_id:
                 raise ValueError("target_course_required")
@@ -321,11 +352,7 @@ class LearningService:
         created_course_ids: list[str] = []
         try:
             for course_id, mapping in mapping_by_course.items():
-                if (
-                    mapping.mode == "skip"
-                    or mapping.mode == "merge"
-                    or selected_counts[course_id] == 0
-                ):
+                if mapping.mode != "new" or course_id not in selected_courses:
                     continue
                 course = courses[course_id]
                 created = self.knowledge_store.create_course(
@@ -342,9 +369,7 @@ class LearningService:
             items: list[ImportJobItem] = []
             for course_id, target_course_id in target_by_course.items():
                 course = courses[course_id]
-                for file in course.documents:
-                    if not file.supported:
-                        continue
+                for file in selected_documents[course_id]:
                     items.append(
                         ImportJobItem(
                             id=uuid4().hex,
@@ -359,7 +384,7 @@ class LearningService:
                             size_bytes=file.size_bytes,
                         )
                     )
-                if course.video_links:
+                if course_id in selected_videos:
                     items.append(
                         ImportJobItem(
                             id=uuid4().hex,
@@ -388,6 +413,20 @@ class LearningService:
                 except KeyError:
                     pass
             raise
+
+    def require_preview_cookies(
+        self, workspace_id: str, user_id: str, preview: ImportPreview
+    ) -> dict[str, str]:
+        connection = self.learning_store.load_connection(workspace_id, user_id)
+        if (
+            connection is None
+            or connection.status != "connected"
+            or not connection.cookies
+            or not preview.connection_generation
+            or preview.connection_generation != connection.connection_generation
+        ):
+            raise ValueError("session_expired")
+        return connection.cookies
 
     def is_zip_preview(
         self,
@@ -468,6 +507,11 @@ class LearningService:
             return None
         if job.status not in {"partial_failed", "session_expired"}:
             raise ValueError("invalid_job_state")
+        if not self.is_zip_preview(workspace_id, user_id, job.preview_id):
+            preview = self.learning_store.get_preview(workspace_id, user_id, job.preview_id)
+            if preview is None:
+                raise ValueError("preview_not_found")
+            self.require_preview_cookies(workspace_id, user_id, preview)
         for item in self.learning_store.list_job_items(
             workspace_id,
             user_id,
@@ -532,6 +576,7 @@ class LearningService:
                 )
                 if datetime.fromisoformat(expires_at) <= now
             ]
+            for login_id in expired:
+                self._login_owners.pop(login_id)
         for login_id in expired:
             self.adapter.cancel_login(login_id)
-            self._forget_login(login_id)

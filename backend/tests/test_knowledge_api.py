@@ -1,5 +1,10 @@
+import asyncio
+from io import BytesIO
+
 import httpx
 import pytest
+from PIL import Image
+from pypdf import PdfWriter
 
 from app.main import create_app
 
@@ -110,6 +115,83 @@ async def test_notes_course_update_and_delete_flow(tmp_path):
         deleted_course = await client.delete(f"/api/courses/{course['id']}")
         assert deleted_course.status_code == 204
         assert (await client.get(f"/api/courses/{course['id']}")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_photo_without_text_stays_findable_but_is_not_learning_evidence(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.ingestion._ocr_image", lambda _path: "")
+    picture = BytesIO()
+    Image.new("RGB", (32, 32), "white").save(picture, format="PNG")
+
+    async with await _client_for(tmp_path) as client:
+        course = (await client.post("/api/courses", json={"title": "光学实验"})).json()
+        course_url = f"/api/courses/{course['id']}"
+        upload = await client.post(
+            f"{course_url}/assets",
+            files={"file": ("spectrum.png", picture.getvalue(), "image/png")},
+            data={"title": "波谱课堂照片"},
+        )
+        assert upload.status_code == 201
+        photo = upload.json()
+        assert photo["status"] == "ready_image_only"
+        assert photo["knowledgeCount"] == 0
+        assert photo["chunks"] == []
+        assert (await client.get(f"/api/assets/{photo['id']}/file")).content == picture.getvalue()
+        assert (await client.get(course_url)).json()["knowledgeCount"] == 0
+
+        hits = await client.get("/api/knowledge/search", params={"q": "波谱课堂照片"})
+        assert [item["assetId"] for item in hits.json()["items"]] == [photo["id"]]
+        extracted = await client.get("/api/knowledge/search", params={"courseId": course["id"]})
+        assert extracted.json()["items"] == []
+
+        learner = await client.post("/api/learners", json={"name": "光学学习者"})
+        generation = await client.post(
+            f"/api/learners/{learner.json()['id']}/runs",
+            json={"courseId": course["id"], "topic": "波谱"},
+        )
+        assert generation.status_code == 202
+        run_url = f"/api/runs/{generation.json()['id']}"
+        assert (await asyncio.wait_for(client.get(f"{run_url}/stream"), timeout=2)).status_code == 200
+        run = (await client.get(run_url)).json()
+        assert run["status"] == "failed"
+        assert run["resources"] == []
+
+        note = await client.post(
+            f"{course_url}/notes",
+            json={"title": "实验笔记", "content": "光谱仪通过分光测量不同波长的强度。"},
+        )
+        extracted = await client.get("/api/knowledge/search", params={"courseId": course["id"]})
+        assert [item["assetId"] for item in extracted.json()["items"]] == [note.json()["id"]]
+        assert (await client.get(course_url)).json()["knowledgeCount"] == 1
+
+
+@pytest.mark.asyncio
+async def test_two_page_blank_pdf_is_not_learning_evidence(tmp_path):
+    pdf = BytesIO()
+    writer = PdfWriter()
+    for _ in range(2):
+        writer.add_blank_page(width=200, height=200)
+    writer.write(pdf)
+
+    async with await _client_for(tmp_path) as client:
+        course = (await client.post("/api/courses", json={"title": "档案整理"})).json()
+        course_url = f"/api/courses/{course['id']}"
+        upload = await client.post(
+            f"{course_url}/assets",
+            files={"file": ("blank.pdf", pdf.getvalue(), "application/pdf")},
+            data={"title": "两页扫描件"},
+        )
+        assert upload.status_code == 201
+        asset = upload.json()
+        assert asset["knowledgeCount"] == 0
+        assert asset["chunks"] == []
+        assert (await client.get(course_url)).json()["knowledgeCount"] == 0
+
+        evidence = await client.get(
+            "/api/knowledge/search", params={"courseId": course["id"]}
+        )
+        assert evidence.status_code == 200
+        assert evidence.json()["items"] == []
 
 
 @pytest.mark.asyncio

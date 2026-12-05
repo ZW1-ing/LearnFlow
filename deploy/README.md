@@ -63,13 +63,13 @@ http://124.223.49.44/
 - SQLite 数据不随 release 更新。
 - systemd 环境文件：`/etc/learnflow/learnflow.env`。
 - 模型密钥只写入服务器环境文件，不进入发布包。
-- 启用学习通连接器：
+- 在已配置 HTTPS 的站点启用学习通连接器：用 `sudoedit /etc/learnflow/learnflow.env` 将 `LEARNFLOW_CHAOXING_ENABLED` 改为 `true`。如果尚无 `LEARNFLOW_CONNECTOR_KEY`，用 `openssl rand -base64 32` 生成密钥并填入该文件；已有密钥应继续使用。保存后重启服务：
 
 ```bash
-sudo sh -c 'printf "LEARNFLOW_CHAOXING_ENABLED=true\nLEARNFLOW_CONNECTOR_KEY=%s\n" "$(openssl rand -base64 32)" >> /etc/learnflow/learnflow.env'
 sudo systemctl restart learnflow
 ```
 
+- 启用后，所有已登录的知序用户均可生成自己的二维码，用本人学习通账号授权，无需配置账号名单。
 - 连接器密钥必须保留在服务器密钥管理或备份中；修改密钥会使旧的学习通会话失效，但已导入资料不受影响。
 - Nginx 仅对 ZIP 预览接口放宽到 260 MB；普通资料上传仍受 30 MB 请求上限和 25 MB 业务上限约束。
 - `learnflow-backup.timer` 每日执行 SQLite 在线备份并检查完整性。

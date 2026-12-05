@@ -30,167 +30,6 @@ button {
   color: inherit;
 }
 
-.auth-shell {
-  min-height: 100vh;
-  display: grid;
-  grid-template-columns: minmax(420px, 1.05fr) minmax(420px, 0.95fr);
-  background:
-    radial-gradient(circle at 78% 12%, rgba(226, 93, 63, 0.12), transparent 28%),
-    radial-gradient(circle at 35% 92%, rgba(127, 156, 120, 0.16), transparent 34%),
-    #f5f0e7;
-}
-
-.auth-story {
-  min-height: 100vh;
-  padding: clamp(34px, 6vw, 78px);
-  display: flex;
-  flex-direction: column;
-  color: #fffaf0;
-  background:
-    linear-gradient(145deg, rgba(255, 255, 255, 0.07), transparent 54%),
-    #15324a;
-}
-
-.auth-brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.auth-brand strong,
-.auth-brand small {
-  display: block;
-}
-
-.auth-brand strong {
-  font-size: 18px;
-}
-
-.auth-brand small {
-  margin-top: 3px;
-  color: rgba(255, 250, 240, 0.62);
-  font-size: 10px;
-}
-
-.auth-story-copy {
-  max-width: 700px;
-  margin: auto 0;
-  padding: 70px 0;
-}
-
-.auth-story-copy h1 {
-  max-width: 640px;
-  font-size: clamp(42px, 5.6vw, 78px);
-  line-height: 1.03;
-  letter-spacing: -0.055em;
-}
-
-.auth-story-copy p {
-  max-width: 610px;
-  margin: 24px 0 0;
-  color: rgba(255, 250, 240, 0.68);
-  line-height: 1.85;
-  font-size: 14px;
-}
-
-.auth-trust-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 9px;
-}
-
-.auth-trust-list div {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 11px;
-  border: 1px solid rgba(255, 250, 240, 0.14);
-  border-radius: 999px;
-  color: rgba(255, 250, 240, 0.72);
-  font-size: 9px;
-}
-
-.auth-panel {
-  width: min(520px, calc(100% - 48px));
-  margin: auto;
-  padding: 42px;
-  border: 1px solid rgba(21, 50, 74, 0.12);
-  border-radius: 26px;
-  background: rgba(255, 252, 246, 0.88);
-  box-shadow: 0 28px 70px rgba(21, 50, 74, 0.12);
-}
-
-.auth-panel-header h2 {
-  margin-bottom: 10px;
-  font-size: clamp(30px, 3.6vw, 43px);
-  line-height: 1.05;
-  letter-spacing: -0.045em;
-}
-
-.auth-panel-header p {
-  color: #68777d;
-  line-height: 1.7;
-  font-size: 12px;
-}
-
-.auth-form {
-  display: grid;
-  gap: 14px;
-  margin-top: 24px;
-}
-
-.auth-form label {
-  display: grid;
-  gap: 7px;
-  color: #64757d;
-  font-size: 10px;
-  font-weight: 700;
-}
-
-.auth-form input {
-  width: 100%;
-  border: 1px solid rgba(21, 50, 74, 0.15);
-  border-radius: 12px;
-  padding: 12px 13px;
-  outline: none;
-  color: #15324a;
-  background: #fffaf0;
-}
-
-.auth-form input:focus {
-  border-color: rgba(226, 93, 63, 0.5);
-  box-shadow: 0 0 0 3px rgba(226, 93, 63, 0.08);
-}
-
-.auth-submit {
-  width: 100%;
-  min-height: 46px;
-  margin-top: 4px;
-}
-
-.auth-error {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 10px 12px;
-  border: 1px solid rgba(226, 93, 63, 0.2);
-  border-radius: 10px;
-  color: #9b3d28;
-  background: rgba(226, 93, 63, 0.07);
-  font-size: 11px;
-}
-
-.auth-switch {
-  width: 100%;
-  margin-top: 18px;
-  border: 0;
-  color: #e25d3f;
-  background: transparent;
-  cursor: pointer;
-  font-size: 11px;
-  font-weight: 700;
-}
-
 .auth-loading {
   min-height: 100vh;
   display: flex;
@@ -2396,27 +2235,6 @@ h1 {
 }
 
 @media (max-width: 900px) {
-  .auth-shell {
-    grid-template-columns: 1fr;
-  }
-
-  .auth-story {
-    min-height: auto;
-    padding: 26px 22px 38px;
-  }
-
-  .auth-story-copy {
-    padding: 48px 0 34px;
-  }
-
-  .auth-story-copy h1 {
-    font-size: 42px;
-  }
-
-  .auth-panel {
-    margin: -18px auto 40px;
-  }
-
   .app-shell {
     grid-template-columns: 1fr;
     padding-bottom: calc(78px + env(safe-area-inset-bottom));
@@ -2540,24 +2358,6 @@ h1 {
 }
 
 @media (max-width: 560px) {
-  .auth-story-copy h1 {
-    font-size: 34px;
-  }
-
-  .auth-trust-list {
-    display: grid;
-  }
-
-  .auth-trust-list div {
-    justify-content: flex-start;
-  }
-
-  .auth-panel {
-    width: calc(100% - 24px);
-    padding: 26px 18px;
-    border-radius: 22px;
-  }
-
   .workspace {
     padding: 22px 14px 30px;
   }
@@ -2768,10 +2568,6 @@ h1 {
   gap: 9px;
   padding: 18px;
   border-right: 1px solid rgba(21, 50, 74, 0.1);
-}
-
-.knowledge-stats article:last-child {
-  border-right: 0;
 }
 
 .knowledge-stats svg {
@@ -3863,14 +3659,6 @@ h1 {
 
   .knowledge-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .knowledge-stats article:nth-child(2) {
-    border-right: 0;
-  }
-
-  .knowledge-stats article:nth-child(-n + 2) {
-    border-bottom: 1px solid rgba(21, 50, 74, 0.1);
   }
 
   .course-card-grid {

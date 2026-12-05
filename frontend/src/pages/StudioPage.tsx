@@ -96,16 +96,16 @@ export default function StudioPage({
   const [recoverable, setRecoverable] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const topicField = useRef<HTMLInputElement>(null);
+  const editedTopicFor = useRef<string | null>(null);
   const viewingLegacyRun = Boolean(workspace.latestRunId && !workspace.sourceCourseId);
 
   useEffect(() => {
     setTopic(workspace.activeTopic);
   }, [workspace.activeTopic, learner?.id]);
 
-  // With no explicit topic yet, follow the profile instead of a fixed default.
+  // Offer a starting topic, but respect a deliberate edit to the field, including clearing it.
   useEffect(() => {
-    if (workspace.activeTopic) return;
-    if (!learner) return;
+    if (!learner || workspace.activeTopic || editedTopicFor.current === learner.id) return;
     const derived = topicFromProfile(learner);
     if (derived) {
       setTopic(derived);
@@ -453,6 +453,7 @@ export default function StudioPage({
               value={topic}
               disabled={generating}
               onChange={(event) => {
+                editedTopicFor.current = learner.id;
                 const nextTopic = event.target.value;
                 setTopic(nextTopic);
                 changeContext({ activeTopic: nextTopic });

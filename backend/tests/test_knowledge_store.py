@@ -59,6 +59,59 @@ def test_course_note_and_search_round_trip(tmp_path):
     assert results.total == 1
 
 
+def test_search_returns_only_chunks_containing_the_query(tmp_path):
+    store = _store(tmp_path)
+    course = store.create_course(CourseCreate(title="天文课"))
+    note = store.create_note(
+        course.id,
+        NoteCreate(
+            title="课堂讲义",
+            content=f"第一段：赤道星图。{'甲' * 340}\n\n第二段：潮汐演算。{'乙' * 370}",
+        ),
+    )
+
+    result = store.search("潮汐演算")
+
+    assert result.total == 1
+    assert result.items[0].asset_id == note.id
+    assert "潮汐演算" in result.items[0].excerpt
+    assert store.search("课堂讲义").total == 2
+    assert store.search("天文课", course_id=course.id).total == 2
+
+
+def test_search_tag_filter_uses_exact_case_insensitive_tag(tmp_path):
+    store = _store(tmp_path)
+    course = store.create_course(CourseCreate(title="计算基础"))
+    network = store.create_note(
+        course.id, NoteCreate(title="路由", content="地址解析协议。", tags=["网络", "Café"])
+    )
+    store.create_note(
+        course.id, NoteCreate(title="分类器", content="梯度下降。", tags=["神经网络", "Café讲义"])
+    )
+
+    assert [item.asset_id for item in store.search("", tag="网络").items] == [network.id]
+    assert [item.asset_id for item in store.search("", tag=" CAFÉ ").items] == [network.id]
+    assert [item.asset_id for item in store.search("地址", tag="网络").items] == [network.id]
+    assert not store.search("梯度", tag="网络").items
+
+
+def test_search_finds_matching_excerpt_past_the_chunk_limit(tmp_path):
+    store = _store(tmp_path)
+    course = store.create_course(CourseCreate(title="课程逐字稿"))
+    note = store.create_note(
+        course.id,
+        NoteCreate(title="讲义", content="甲" * (60 * 700 + 100) + "\n\n海岸退缩 20%。"),
+    )
+
+    assert note.knowledge_count == 60
+    result = store.search("海岸退缩 20%")
+
+    assert result.total == 1
+    assert result.items[0].asset_id == note.id
+    assert "海岸退缩 20%" in result.items[0].excerpt
+    assert not store.search("海岸退缩 20_").items
+
+
 def test_delete_course_removes_assets_chunks_and_files(tmp_path):
     store = _store(tmp_path)
     course = store.create_course(CourseCreate(title="操作系统"))

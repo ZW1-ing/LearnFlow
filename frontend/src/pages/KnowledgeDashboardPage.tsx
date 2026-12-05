@@ -2,17 +2,25 @@ import {
   ArrowRight,
   BookOpen,
   Boxes,
+  FileText,
   FilePlus2,
+  FolderClosed,
   FolderPlus,
+  Image,
   LibraryBig,
   LoaderCircle,
+  NotebookPen,
   Search,
   Sparkles,
   Tags,
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
+import KnowledgeAtlas from "../components/KnowledgeAtlas";
 import type { KnowledgeOverview } from "../types";
+
+const folderColors = ["mint", "violet", "blue", "gold"] as const;
+const assetIcons = { file: FileText, image: Image, note: NotebookPen };
 
 interface Props {
   overview: KnowledgeOverview | null;
@@ -87,14 +95,24 @@ export default function KnowledgeDashboardPage({
 
   return (
     <div className="page-stack knowledge-dashboard">
-      <section className="dashboard-command-bar">
-        <form role="search" aria-label="搜索个人资料" onSubmit={submitSearch}>
-          <Search size={20} />
-          <input aria-label="搜索个人资料" value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索资料、笔记或知识点" />
-          <button type="submit" disabled={!query.trim()}>搜索</button>
-        </form>
+      <section className="dashboard-hero" aria-labelledby="dashboard-intro">
+        <KnowledgeAtlas />
+        <div className="dashboard-hero-content">
+          <span className="dashboard-hero-kicker"><span /> 知识管理 · 学习工作台</span>
+          <h2 id="dashboard-intro">把零散资料变成<br /><em>自己的知识库</em></h2>
+          <p>把课程资料和学习笔记收在一处，想复习时随时找得到。</p>
+          <div className="dashboard-command-bar">
+            <form role="search" aria-label="搜索个人资料" onSubmit={submitSearch}>
+              <Search size={19} aria-hidden="true" />
+              <input aria-label="搜索个人资料" value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="搜索资料、笔记或知识点" />
+              <button className="primary-button" type="submit" disabled={!query.trim()}>
+                搜索 <ArrowRight size={15} aria-hidden="true" />
+              </button>
+            </form>
+          </div>
+        </div>
       </section>
 
       {error ? (
@@ -110,23 +128,23 @@ export default function KnowledgeDashboardPage({
 
       <section className="knowledge-stats" aria-label="知识库统计">
         <article>
-          <BookOpen size={20} />
-          <span>知识文件夹</span>
+          <span className="knowledge-stat-icon" aria-hidden="true"><BookOpen size={19} /></span>
+          <span className="knowledge-stat-label">知识文件夹</span>
           <strong>{data.courseCount}</strong>
         </article>
         <article>
-          <LibraryBig size={20} />
-          <span>个人资料</span>
+          <span className="knowledge-stat-icon" aria-hidden="true"><LibraryBig size={19} /></span>
+          <span className="knowledge-stat-label">个人资料</span>
           <strong>{data.assetCount}</strong>
         </article>
         <article>
-          <Sparkles size={20} />
-          <span>知识片段</span>
+          <span className="knowledge-stat-icon" aria-hidden="true"><Sparkles size={19} /></span>
+          <span className="knowledge-stat-label">知识片段</span>
           <strong>{data.knowledgeCount}</strong>
         </article>
         <article>
-          <Boxes size={20} />
-          <span>待整理</span>
+          <span className="knowledge-stat-icon" aria-hidden="true"><Boxes size={19} /></span>
+          <span className="knowledge-stat-label">待整理</span>
           <strong>{data.pendingCount}</strong>
         </article>
       </section>
@@ -149,7 +167,7 @@ export default function KnowledgeDashboardPage({
               <div className="knowledge-panel-heading">
                 <div>
                   <h2>我的文件夹</h2>
-                  <small>{data.courseCount} 个文件夹</small>
+                  <small>按课程或主题归档资料</small>
                 </div>
                 <button className="text-button" onClick={onCreateCourse}>
                   <FolderPlus size={16} />
@@ -157,18 +175,14 @@ export default function KnowledgeDashboardPage({
                 </button>
               </div>
               <div className="knowledge-course-list">
-                {data.courses.slice(0, 6).map((course) => (
+                {data.courses.slice(0, 6).map((course, index) => (
                   <button
                     className="knowledge-course-row"
+                    data-tone={folderColors[index % folderColors.length]}
                     key={course.id}
                     onClick={() => onOpenCourse(course.id)}
                   >
-                    <span
-                      className="course-monogram"
-                      style={{ background: course.color }}
-                    >
-                      {course.title.slice(0, 1)}
-                    </span>
+                    <span className="dashboard-folder-icon" aria-hidden="true"><FolderClosed size={21} /></span>
                     <div>
                       <strong>{course.title}</strong>
                       <small>
@@ -190,6 +204,7 @@ export default function KnowledgeDashboardPage({
               <div className="knowledge-panel-heading">
                 <div>
                   <h2>最近添加</h2>
+                  <small>按添加时间排序</small>
                 </div>
                 <button className="text-button" onClick={onOpenKnowledge}>
                   查看知识库
@@ -197,26 +212,30 @@ export default function KnowledgeDashboardPage({
               </div>
               {data.recentAssets.length ? (
                 <div className="recent-asset-list">
-                  {data.recentAssets.slice(0, 6).map((asset) => (
-                    <button
-                      key={asset.id}
-                      onClick={() => onOpenAsset(asset.id)}
-                    >
-                      <span>
-                        <FilePlus2 size={17} />
-                      </span>
-                      <div>
-                        <strong>{asset.title}</strong>
-                        <small>
-                          {asset.courseTitle}
-                          {formatDate(asset.createdAt)
-                            ? ` · ${formatDate(asset.createdAt)}`
-                            : ""}
-                        </small>
-                      </div>
-                      <ArrowRight size={15} />
-                    </button>
-                  ))}
+                  {data.recentAssets.slice(0, 6).map((asset) => {
+                    const Icon = assetIcons[asset.kind] ?? FileText;
+                    return (
+                      <button
+                        key={asset.id}
+                        data-kind={asset.kind}
+                        onClick={() => onOpenAsset(asset.id)}
+                      >
+                        <span aria-hidden="true">
+                          <Icon size={17} />
+                        </span>
+                        <div>
+                          <strong>{asset.title}</strong>
+                          <small>
+                            {asset.courseTitle}
+                            {formatDate(asset.createdAt)
+                              ? ` · ${formatDate(asset.createdAt)}`
+                              : ""}
+                          </small>
+                        </div>
+                        <ArrowRight size={15} />
+                      </button>
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="recent-empty">

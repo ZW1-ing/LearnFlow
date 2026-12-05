@@ -4,9 +4,16 @@ from threading import Event
 
 import pytest
 
+import app.learning_service as learning_service_module
 from app.knowledge_domain import CourseCreate
 from app.knowledge_store import KnowledgeStore
-from app.learning_domain import FolderMapping, PreviewCourse, PreviewFile
+from app.learning_domain import (
+    FinishLogin,
+    FolderMapping,
+    PreviewCourse,
+    PreviewFile,
+    QrLoginTicket,
+)
 from app.learning_service import LearningService
 from app.learning_store import LearningStore
 
@@ -114,6 +121,81 @@ def test_import_creates_folder_and_only_supported_items(tmp_path):
     assert job.total_items == 2
     assert [item.kind for item in items] == ["file", "video_links"]
     assert items[0].source_url == "https://mooc1.chaoxing.com/files/1.pdf"
+
+
+def test_import_only_queues_selected_documents_and_video_links(tmp_path):
+    _knowledge, learning, adapter, service = _services(tmp_path)
+    adapter.courses[0].documents.append(
+        PreviewFile(
+            id="file-3",
+            name="第二章.pdf",
+            extension=".pdf",
+            remote_url="https://mooc1.chaoxing.com/files/3.pdf",
+        )
+    )
+    preview = service.create_preview("w1", "u1")
+
+    for document_ids, include_video, expected in [
+        (["file-3"], False, [("file", "file-3")]),
+        ([], True, [("video_links", None)]),
+    ]:
+        job = service.create_import(
+            "w1", "u1", preview.id,
+            [FolderMapping.model_validate({
+                "previewCourseId": "remote-course-1",
+                "selectedDocumentIds": document_ids,
+                "includeVideoLinks": include_video,
+            })],
+        )
+        items = learning.list_job_items("w1", "u1", job.id)
+        assert [(item.kind, item.external_file_id) for item in items] == expected
+
+
+@pytest.mark.parametrize("document_id", ["other-course-file", "file-2"])
+def test_import_rejects_unavailable_document_before_creating_folder(tmp_path, document_id):
+    knowledge, _learning, adapter, service = _services(tmp_path)
+    adapter.courses.append(
+        PreviewCourse(
+            id="remote-course-2",
+            title="其他课程",
+            documents=[PreviewFile(id="other-course-file", name="资料.pdf", extension=".pdf")],
+        )
+    )
+    preview = service.create_preview("w1", "u1")
+
+    with pytest.raises(ValueError, match="^invalid_document_selection$"):
+        service.create_import(
+            "w1", "u1", preview.id,
+            [FolderMapping.model_validate({
+                "previewCourseId": "remote-course-1",
+                "selectedDocumentIds": [document_id],
+            })],
+        )
+
+    assert knowledge.list_courses("w1") == []
+
+
+def test_import_and_retry_reject_preview_after_reconnecting(tmp_path):
+    knowledge, learning, _adapter, service = _services(tmp_path)
+    preview = service.create_preview("w1", "u1")
+    mappings = [FolderMapping(preview_course_id="remote-course-1")]
+    job = service.create_import("w1", "u1", preview.id, mappings)
+    service.disconnect("w1", "u1")
+    learning.save_connection(
+        workspace_id="w1",
+        user_id="u1",
+        remote_nickname="另一位",
+        cookies={"auth": "replacement-session"},
+        expires_at=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+    )
+
+    with pytest.raises(ValueError, match="^session_expired$"):
+        service.create_import("w1", "u1", preview.id, mappings)
+    with pytest.raises(ValueError, match="^session_expired$"):
+        service.retry_failed("w1", "u1", job.id)
+
+    assert len(knowledge.list_courses("w1")) == 1
+    assert learning.get_job("w1", "u1", job.id).status == "session_expired"
 
 
 def test_mapping_can_merge_into_owned_folder(tmp_path):
@@ -279,8 +361,6 @@ class LoginAdapter:
         self.counter = 0
 
     def start_login(self):
-        from app.learning_domain import QrLoginTicket
-
         self.counter += 1
         return QrLoginTicket(
             id=f"login-{self.counter}",
@@ -293,6 +373,98 @@ class LoginAdapter:
 
     def qr_image(self, login_id):
         return b"\x89PNG"
+
+
+def test_refreshed_qr_is_valid_past_original_expiry(tmp_path, monkeypatch):
+    initial_time = datetime(2026, 12, 5, tzinfo=UTC)
+
+    class Clock(datetime):
+        current = initial_time
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current.astimezone(tz)
+
+    class RefreshAdapter(LoginAdapter):
+        def start_login(self):
+            return super().start_login().model_copy(
+                update={"expires_at": (Clock.now(UTC) + timedelta(minutes=5)).isoformat()}
+            )
+
+        def refresh_login(self, login_id):
+            return QrLoginTicket(
+                id=login_id,
+                qr_png=b"\x89PNG",
+                expires_at=(Clock.now(UTC) + timedelta(minutes=5)).isoformat(),
+                revision=1,
+            )
+
+    knowledge, learning, _adapter, _service = _services(tmp_path)
+    service = LearningService(learning, RefreshAdapter(), knowledge)
+    monkeypatch.setattr(learning_service_module, "datetime", Clock)
+    original = service.begin_login("w1", "u1")
+    Clock.current += timedelta(minutes=4)
+    refreshed = service.refresh_login(original.id, "w1", "u1")
+    Clock.current += timedelta(minutes=2)
+
+    assert service.qr_image(refreshed.id, "w1", "u1") == b"\x89PNG"
+
+
+def test_refresh_does_not_restore_cancelled_login(tmp_path):
+    entered = Event()
+    release = Event()
+
+    class BlockingRefreshAdapter(LoginAdapter):
+        def refresh_login(self, login_id):
+            entered.set()
+            assert release.wait(timeout=2)
+            return QrLoginTicket(
+                id=login_id,
+                qr_png=b"\x89PNG",
+                expires_at=(datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
+                revision=1,
+            )
+
+    knowledge, learning, _adapter, _service = _services(tmp_path)
+    service = LearningService(learning, BlockingRefreshAdapter(), knowledge)
+    login = service.begin_login("w1", "u1")
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        refreshing = executor.submit(service.refresh_login, login.id, "w1", "u1")
+        assert entered.wait(timeout=1)
+        service.cancel_login(login.id, "w1", "u1")
+        release.set()
+        with pytest.raises(ValueError, match="^login_not_found$"):
+            refreshing.result(timeout=2)
+    with pytest.raises(ValueError, match="^login_not_found$"):
+        service.qr_image(login.id, "w1", "u1")
+
+
+def test_old_login_cannot_replace_newer_confirmed_account(tmp_path):
+    taking_old_session = Event()
+    release_old = Event()
+
+    class OverlappingLoginAdapter(LoginAdapter):
+        def login_status(self, login_id):
+            return FinishLogin(status="connected", remote_nickname=login_id)
+
+        def take_cookies(self, login_id):
+            if login_id == "login-1":
+                taking_old_session.set()
+                assert release_old.wait(timeout=2)
+            return {"auth": login_id}
+
+    knowledge, learning, _adapter, _service = _services(tmp_path)
+    service = LearningService(learning, OverlappingLoginAdapter(), knowledge)
+    old = service.begin_login("w1", "u1")
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        old_poll = executor.submit(service.finish_login, old.id, "w1", "u1")
+        assert taking_old_session.wait(timeout=1)
+        new = service.begin_login("w1", "u1")
+        assert service.finish_login(new.id, "w1", "u1").status == "connected"
+        release_old.set()
+        with pytest.raises(ValueError, match="^login_not_found$"):
+            old_poll.result(timeout=2)
+    assert learning.load_connection("w1", "u1").remote_nickname == new.id
 
 
 def test_one_active_qr_login_per_user(tmp_path):

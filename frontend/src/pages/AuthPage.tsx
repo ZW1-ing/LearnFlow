@@ -2,14 +2,19 @@ import {
   AlertCircle,
   ArrowRight,
   BookOpenCheck,
+  Files,
+  LibraryBig,
   LoaderCircle,
   LockKeyhole,
+  Mail,
   ShieldCheck,
   Sparkles,
+  UserRound,
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { ApiError, authApi } from "../api";
+import AuthFlowArtwork from "../components/AuthFlowArtwork";
 import type { AuthContext } from "../types";
 
 interface Props {
@@ -19,7 +24,16 @@ interface Props {
 
 type Mode = "login" | "register";
 
+const flow = [
+  { icon: Files, title: "收集资料" },
+  { icon: LibraryBig, title: "整理知识" },
+  { icon: Sparkles, title: "生成学习资源" },
+];
+
 function authErrorMessage(caught: unknown): string {
+  if (caught instanceof ApiError && caught.status === 429) {
+    return "请求过于频繁，请稍后重试";
+  }
   if (caught instanceof ApiError && caught.status === 401) {
     return "邮箱或密码不正确";
   }
@@ -40,10 +54,20 @@ export default function AuthPage({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [remember, setRemember] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const panelTitle = useRef<HTMLHeadingElement>(null);
+  const focusOnModeChange = useRef(false);
+
+  useEffect(() => {
+    if (!focusOnModeChange.current) return;
+    focusOnModeChange.current = false;
+    panelTitle.current?.focus();
+  }, [mode]);
 
   const switchMode = (nextMode: Mode) => {
+    focusOnModeChange.current = true;
     setMode(nextMode);
     setError(null);
   };
@@ -71,7 +95,7 @@ export default function AuthPage({
     try {
       const context =
         mode === "login"
-          ? await authApi.login(email.trim(), password)
+          ? await authApi.login(email.trim(), password, remember)
           : await authApi.register(name.trim(), email.trim(), password);
       onAuthenticated(context);
     } catch (caught) {
@@ -83,149 +107,151 @@ export default function AuthPage({
 
   return (
     <main className="auth-shell">
-      <section className="auth-story">
-        <div className="auth-brand">
-          <span className="brand-mark">
-            <BookOpenCheck size={25} strokeWidth={1.8} />
-          </span>
-          <div>
-            <strong>知序 LearnFlow</strong>
-            <small>个人知识管理与学习智能体</small>
+      <div className="auth-frame">
+        <header className="auth-header">
+          <div className="auth-brand">
+            <span className="brand-mark"><BookOpenCheck size={21} strokeWidth={1.75} aria-hidden="true" /></span>
+            <strong>知序 <span>LearnFlow</span></strong>
           </div>
-        </div>
-        <div className="auth-story-copy">
-          <span className="eyebrow">PRIVATE KNOWLEDGE WORKSPACE</span>
-          <h1>让你的资料，真正成为自己的学习系统。</h1>
-          <p>
-            每个账号拥有独立知识文件夹。课程资料、照片、笔记和生成内容只在当前工作空间内可见。
-          </p>
-        </div>
-        <div className="auth-trust-list">
-          <div>
-            <ShieldCheck size={18} />
-            <span>会话使用 HttpOnly Cookie</span>
-          </div>
-          <div>
-            <LockKeyhole size={18} />
-            <span>资料按用户工作空间隔离</span>
-          </div>
-          <div>
-            <Sparkles size={18} />
-            <span>智能体只使用你选择的资料</span>
-          </div>
-        </div>
-      </section>
+          <span className="auth-private"><ShieldCheck size={15} aria-hidden="true" /> 私人知识空间</span>
+        </header>
 
-      <section className="auth-panel">
-        <div className="auth-panel-header">
-          <span className="eyebrow">
-            {mode === "login" ? "WELCOME BACK" : "CREATE WORKSPACE"}
-          </span>
-          <h2>{mode === "login" ? "登录你的知识空间" : "创建个人账号"}</h2>
-          <p>
-            {mode === "login"
-              ? "继续整理资料、生成资源并跟踪学习进度。"
-              : "首次注册会建立独立的知识空间和启动文件夹。"}
-          </p>
-        </div>
+        <section className="auth-story" aria-labelledby="auth-story-title">
+          <div className="auth-story-copy">
+            <span className="auth-kicker">从资料到知识</span>
+            <h1 id="auth-story-title">
+              把资料理清。<br /><em>把知识留下。</em>
+            </h1>
+            <p>收好课件、笔记和照片，再用它们生成讲解、导图和练习。</p>
+          </div>
+          <div className="auth-showcase">
+            <AuthFlowArtwork className="auth-flow-art" />
+            <ol className="auth-flow" aria-label="学习流程">
+              {flow.map(({ icon: Icon, title }) => (
+                <li key={title}><Icon size={15} strokeWidth={1.75} aria-hidden="true" />{title}</li>
+              ))}
+            </ol>
+          </div>
+        </section>
 
-        <form className="auth-form" onSubmit={submit}>
-          {mode === "register" ? (
-            <label>
-              姓名
-              <input
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                autoComplete="name"
-                required
-                maxLength={80}
-              />
-            </label>
-          ) : null}
-          <label>
-            邮箱
-            <input
-              type="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              autoComplete="email"
-              required
-              maxLength={254}
-            />
-          </label>
-          <label>
-            密码
-            <input
-              type="password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              autoComplete={
-                mode === "login" ? "current-password" : "new-password"
-              }
-              required
-              minLength={mode === "register" ? 10 : 1}
-              maxLength={128}
-            />
-          </label>
-          {mode === "register" ? (
-            <>
-              <label>
-                确认密码
-                <input
-                  type="password"
-                  value={confirmPassword}
-                  onChange={(event) => setConfirmPassword(event.target.value)}
-                  autoComplete="new-password"
-                  required
-                  minLength={10}
-                  maxLength={128}
-                />
-              </label>
-            </>
-          ) : null}
-
-          {error ?? initialError ? (
-            <div className="auth-error" role="alert">
-              <AlertCircle size={17} />
-              {error ?? initialError}
+        <section className="auth-entry" aria-labelledby="auth-panel-title">
+          <div className="auth-panel">
+            <div className="auth-panel-header">
+              <span className="auth-panel-icon">
+                {mode === "login" ? <LockKeyhole size={21} aria-hidden="true" /> : <UserRound size={21} aria-hidden="true" />}
+              </span>
+              <h2 id="auth-panel-title" ref={panelTitle} tabIndex={-1}>
+                {mode === "login" ? "登录你的知识空间" : "创建个人账号"}
+              </h2>
+              <p>{mode === "login" ? "用邮箱登录，继续整理资料和学习。" : "注册后即可收藏资料，并生成自己的学习资源。"}</p>
             </div>
-          ) : null}
 
-          <button
-            className="primary-button auth-submit"
-            type="submit"
-            disabled={
-              busy ||
-              !email.trim() ||
-              !password ||
-              (mode === "register" && !name.trim())
-            }
-          >
-            {busy ? (
-              <LoaderCircle className="spin" size={17} />
-            ) : null}
-            {busy
-              ? "正在验证"
-              : mode === "login"
-                ? "登录"
-                : "注册并进入"}
-            {!busy ? <ArrowRight size={16} /> : null}
-          </button>
-        </form>
+            <form className="auth-form" onSubmit={submit} aria-busy={busy}>
+              {mode === "register" ? (
+                <label>
+                  姓名
+                  <span className="auth-field">
+                    <UserRound size={16} aria-hidden="true" />
+                    <input
+                      value={name}
+                      onChange={(event) => setName(event.target.value)}
+                      autoComplete="name"
+                      placeholder="输入你的姓名"
+                      required
+                      maxLength={80}
+                    />
+                  </span>
+                </label>
+              ) : null}
+              <label>
+                邮箱
+                <span className="auth-field">
+                  <Mail size={16} aria-hidden="true" />
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    autoComplete="email"
+                    placeholder="输入邮箱地址"
+                    required
+                    maxLength={254}
+                  />
+                </span>
+              </label>
+              <label>
+                密码
+                <span className="auth-field">
+                  <LockKeyhole size={16} aria-hidden="true" />
+                  <input
+                    type="password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    autoComplete={mode === "login" ? "current-password" : "new-password"}
+                    placeholder={mode === "login" ? "输入密码" : "至少 10 个字符"}
+                    required
+                    minLength={mode === "register" ? 10 : 1}
+                    maxLength={128}
+                  />
+                </span>
+              </label>
+              {mode === "register" ? (
+                <label>
+                  确认密码
+                  <span className="auth-field">
+                    <LockKeyhole size={16} aria-hidden="true" />
+                    <input
+                      type="password"
+                      value={confirmPassword}
+                      onChange={(event) => setConfirmPassword(event.target.value)}
+                      autoComplete="new-password"
+                      placeholder="再输入一次密码"
+                      required
+                      minLength={10}
+                      maxLength={128}
+                    />
+                  </span>
+                </label>
+              ) : (
+                <label className="auth-remember">
+                  <input
+                    type="checkbox"
+                    checked={remember}
+                    onChange={(event) => setRemember(event.target.checked)}
+                  />
+                  <span>记住我，下次自动登录</span>
+                </label>
+              )}
 
-        <button
-          className="auth-switch"
-          type="button"
-          aria-label={mode === "login" ? "创建账号" : "返回登录"}
-          onClick={() =>
-            switchMode(mode === "login" ? "register" : "login")
-          }
-        >
-          {mode === "login"
-            ? "没有账号？创建账号"
-            : "已有账号？返回登录"}
-        </button>
-      </section>
+              {error ?? initialError ? (
+                <div className="auth-error" role="alert"><AlertCircle size={17} aria-hidden="true" />{error ?? initialError}</div>
+              ) : null}
+
+              <button
+                className="primary-button auth-submit"
+                type="submit"
+                disabled={busy || !email.trim() || !password || (mode === "register" && !name.trim())}
+              >
+                {busy ? <LoaderCircle className="spin" size={17} aria-hidden="true" /> : null}
+                <span>{busy ? "正在验证" : mode === "login" ? "登录" : "注册并进入"}</span>
+                {!busy ? <ArrowRight className="auth-submit-arrow" size={17} aria-hidden="true" /> : null}
+              </button>
+            </form>
+
+            <div className="auth-panel-footer">
+              <span>{mode === "login" ? "还没有账号？" : "已有账号？"}</span>
+              <button
+                className="auth-switch"
+                type="button"
+                onClick={() => switchMode(mode === "login" ? "register" : "login")}
+              >
+                {mode === "login" ? "创建账号" : "返回登录"}
+                <ArrowRight size={14} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+          <p className="auth-privacy"><LockKeyhole size={13} aria-hidden="true" />资料仅在你的个人空间内可见</p>
+        </section>
+      </div>
     </main>
   );
 }

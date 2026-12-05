@@ -25,17 +25,19 @@ def _set_session_cookie(
     response: Response,
     request: Request,
     token: str,
-    max_age: int,
+    max_age: int | None,
 ) -> None:
-    response.set_cookie(
-        key=SESSION_COOKIE,
-        value=token,
-        max_age=max_age,
-        httponly=True,
-        secure=request.url.scheme == "https",
-        samesite="lax",
-        path="/",
-    )
+    options = {
+        "key": SESSION_COOKIE,
+        "value": token,
+        "httponly": True,
+        "secure": request.url.scheme == "https",
+        "samesite": "lax",
+        "path": "/",
+    }
+    if max_age is not None:
+        options["max_age"] = max_age
+    response.set_cookie(**options)
 
 
 def build_auth_router(
@@ -43,6 +45,7 @@ def build_auth_router(
     knowledge_store: KnowledgeStore,
     *,
     session_max_age: int,
+    remember_session_max_age: int,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -54,7 +57,8 @@ def build_auth_router(
     ) -> AuthIdentity:
         enforce_same_origin(request)
         ip = _client_ip(request)
-        manager.register_limiter.check(ip)
+        manager.register_limiter.check(f"{ip}:{payload.email.casefold()}")
+        manager.register_ip_limiter.check(ip)
         try:
             result = manager.register(payload, ip_address=ip)
         except ValueError as exc:
@@ -97,7 +101,7 @@ def build_auth_router(
             response,
             request,
             result.token,
-            session_max_age,
+            remember_session_max_age if payload.remember else None,
         )
         return result.identity
 

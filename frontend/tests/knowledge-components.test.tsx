@@ -302,8 +302,53 @@ test("knowledge folder shows extracted knowledge points", async () => {
   );
 
   expect(await screen.findByText("文件夹知识点")).toBeInTheDocument();
-  expect(screen.getByText("广度优先搜索")).toBeInTheDocument();
+  expect(await screen.findByText("广度优先搜索")).toBeInTheDocument();
 });
+
+test.each([
+  ["chunks", "重新加载知识点", "打开资料", "查看来源"],
+  ["assets", "重新加载资料", "查看来源", "打开资料"],
+] as const)(
+  "a folder keeps its available section and retries only the failed %s request",
+  async (failingSection, retryLabel, availableAction, recoveredAction) => {
+    let assetsRequests = 0;
+    let chunksRequests = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes(`/courses/${course.id}/assets`)) {
+        assetsRequests += 1;
+        if (failingSection === "assets" && assetsRequests === 1) {
+          return Response.json({ detail: "资料暂不可用" }, { status: 503 });
+        }
+        return Response.json({ items: [asset] });
+      }
+      if (url.includes("/knowledge/search")) {
+        chunksRequests += 1;
+        if (failingSection === "chunks" && chunksRequests === 1) {
+          return Response.json({ detail: "知识点暂不可用" }, { status: 503 });
+        }
+        return Response.json({ items: [chunk] });
+      }
+      return Response.json({ detail: "not_found" }, { status: 404 });
+    }));
+    const onOpenAsset = vi.fn();
+    render(
+      <CourseDetailPage
+        course={course}
+        onBack={vi.fn()}
+        onCapture={vi.fn()}
+        onOpenAsset={onOpenAsset}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: availableAction }));
+    expect(onOpenAsset).toHaveBeenCalledWith(asset.id);
+    fireEvent.click(await screen.findByRole("button", { name: retryLabel }));
+    expect(await screen.findByRole("button", { name: recoveredAction })).toBeEnabled();
+    expect(assetsRequests).toBe(failingSection === "assets" ? 2 : 1);
+    expect(chunksRequests).toBe(failingSection === "chunks" ? 2 : 1);
+  },
+);
 
 test("knowledge folder can be renamed by the user", async () => {
   const onUpdate = vi.fn().mockResolvedValue(undefined);

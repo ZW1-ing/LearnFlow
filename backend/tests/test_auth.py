@@ -140,6 +140,61 @@ async def test_logout_invalidates_session_and_login_can_start_a_new_one(tmp_path
 
 
 @pytest.mark.asyncio
+async def test_remember_me_login_sets_a_long_lived_cookie(tmp_path):
+    app = create_app(data_dir=tmp_path)
+    async with await _client_for(app) as client:
+        await _register(client, "remember@example.com")
+        await client.post("/api/auth/logout")
+
+        response = await client.post(
+            "/api/auth/login",
+            json={
+                "email": "remember@example.com",
+                "password": "EnterprisePass123!",
+                "remember": True,
+            },
+        )
+
+        assert response.status_code == 200
+        cookie = response.headers["set-cookie"].lower()
+        assert "max-age=2592000" in cookie
+        assert "httponly" in cookie
+        assert (await client.get("/api/auth/me")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_regular_login_keeps_a_browser_session_cookie(tmp_path):
+    app = create_app(data_dir=tmp_path)
+    async with await _client_for(app) as client:
+        await _register(client, "session@example.com")
+        await client.post("/api/auth/logout")
+
+        response = await client.post(
+            "/api/auth/login",
+            json={
+                "email": "session@example.com",
+                "password": "EnterprisePass123!",
+                "remember": False,
+            },
+        )
+
+        assert response.status_code == 200
+        assert "max-age=" not in response.headers["set-cookie"].lower()
+
+
+@pytest.mark.asyncio
+async def test_registration_limit_does_not_penalize_different_emails_on_one_ip(tmp_path):
+    app = create_app(data_dir=tmp_path)
+    async with await _client_for(app) as client:
+        responses = [
+            await _register(client, f"user-{index}@example.com")
+            for index in range(21)
+        ]
+
+    assert [response.status_code for response in responses] == [201] * 21
+
+
+@pytest.mark.asyncio
 async def test_duplicate_email_and_bad_password_have_stable_errors(tmp_path):
     app = create_app(data_dir=tmp_path)
     async with await _client_for(app) as client:

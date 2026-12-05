@@ -434,12 +434,14 @@ def build_router(
                 request.topic,
                 course_id=request.course_id,
                 workspace_id=auth.workspace_id,
+                evidence_only=True,
             ).items
             if not personal_sources:
                 personal_sources = knowledge_store.search(
                     "",
                     course_id=request.course_id,
                     workspace_id=auth.workspace_id,
+                    evidence_only=True,
                 ).items[:6]
         run = GenerationRun(
             id=uuid4().hex,

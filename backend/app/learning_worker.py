@@ -154,24 +154,7 @@ class LearningWorker:
                 error_code="preview_expired",
                 error_message="导入预览已过期，请重新生成预览。",
             )
-        connection = store.load_connection(workspace_id, user_id)
-        if not preview.archive_relpath and (
-            connection is None
-            or connection.status != "connected"
-            or not connection.cookies
-        ):
-            self._cleanup_job_temp(workspace_id, job_id)
-            return store.update_job(
-                workspace_id=workspace_id,
-                user_id=user_id,
-                job_id=job_id,
-                status="session_expired",
-                finished_at=datetime.now(UTC).isoformat(),
-                error_code="session_expired",
-                error_message="请重新扫码连接学习通后重试。",
-            )
         preview_courses = {course.id: course for course in preview.courses}
-        cookies = connection.cookies if connection and connection.cookies else {}
         for item in store.list_job_items(workspace_id, user_id, job_id):
             current = store.get_job(workspace_id, user_id, job_id)
             if current is None:
@@ -190,32 +173,30 @@ class LearningWorker:
                 return current
             if item.status != "queued":
                 continue
+            cookies: dict[str, str] = {}
+            if not preview.archive_relpath:
+                try:
+                    cookies = self.service.require_preview_cookies(
+                        workspace_id, user_id, preview
+                    )
+                except ValueError:
+                    self._cleanup_job_temp(workspace_id, job_id)
+                    return store.update_job(
+                        workspace_id=workspace_id,
+                        user_id=user_id,
+                        job_id=job_id,
+                        status="session_expired",
+                        finished_at=datetime.now(UTC).isoformat(),
+                        error_code="session_expired",
+                        error_message="学习通会话已失效，请重新连接并读取课程资料。",
+                    )
             try:
                 if item.kind in {"file", "zip_file"}:
-                    item_cookies = cookies
-                    if item.kind == "file" and not preview.archive_relpath:
-                        refreshed_connection = store.load_connection(
-                            workspace_id,
-                            user_id,
-                        )
-                        if (
-                            refreshed_connection is None
-                            or refreshed_connection.status != "connected"
-                            or not refreshed_connection.cookies
-                        ):
-                            return self._finish_job(
-                                workspace_id,
-                                user_id,
-                                job_id,
-                                forced_status="session_expired",
-                                error_code="session_expired",
-                            )
-                        item_cookies = refreshed_connection.cookies
                     archive_relpath = preview.archive_relpath
                     self._import_file(
                         workspace_id,
                         user_id,
-                        item_cookies,
+                        cookies,
                         job_id,
                         item,
                         archive_path=(

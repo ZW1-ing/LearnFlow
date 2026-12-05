@@ -6,6 +6,7 @@ import {
   Info,
   LoaderCircle,
   NotebookPen,
+  Plus,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -18,7 +19,11 @@ type CaptureMode = "file" | "image" | "note";
 
 interface Props {
   courses: Course[];
+  coursesLoading?: boolean;
+  coursesError?: string | null;
   initialCourseId?: string;
+  onRetryCourses?: () => void;
+  onCreateCourse?: () => void;
   onClose: () => void;
   onCreated: (asset: AssetDetail) => void;
   onViewAsset?: (assetId: string) => void;
@@ -37,7 +42,11 @@ function messageFor(caught: unknown): string {
 
 export default function CaptureDialog({
   courses,
+  coursesLoading = false,
+  coursesError = null,
   initialCourseId,
+  onRetryCourses,
+  onCreateCourse,
   onClose,
   onCreated,
   onViewAsset,
@@ -53,6 +62,7 @@ export default function CaptureDialog({
   const [image, setImage] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
+  const dialogRef = useRef<HTMLElement>(null);
   const resultRef = useRef<HTMLDivElement>(null);
   const folderRef = useRef<HTMLSelectElement>(null);
   const [savedAsset, setSavedAsset] = useState<AssetDetail | null>(null);
@@ -62,16 +72,69 @@ export default function CaptureDialog({
   } | null>(null);
 
   useEffect(() => {
+    const opener = document.activeElement;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      if (opener instanceof HTMLElement && opener.isConnected) {
+        opener.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     if (savedAsset) resultRef.current?.focus();
-    else folderRef.current?.focus();
+    else if (folderRef.current && !folderRef.current.disabled) folderRef.current.focus();
+    else dialogRef.current?.focus();
   }, [savedAsset]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      if (event.key === "Escape") {
+        if (!saving.current) {
+          event.preventDefault();
+          onClose();
+        }
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const controls = Array.from(dialog.querySelectorAll<HTMLElement>(
+        "button, input, select, textarea, a[href]",
+      )).filter((control) => !control.matches(":disabled") && control.tabIndex >= 0);
+      if (!controls.length) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      const activeElement = document.activeElement;
+      if (!controls.some((control) => control === activeElement) ||
+        (event.shiftKey ? activeElement === first : activeElement === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
 
   const selectedCourse = useMemo(
     () => courses.find((course) => course.id === courseId) ?? null,
     [courseId, courses],
   );
+
+  useEffect(() => {
+    // The capture dialog can open before the first folder request resolves.
+    // Keep an explicit selection if it disappears so the user can pick again.
+    if (!courseId && courses[0]) setCourseId(courses[0].id);
+  }, [courseId, courses]);
+
   const canSubmit =
-    Boolean(courseId) &&
+    Boolean(selectedCourse) &&
     !busy &&
     !savedAsset &&
     (mode === "note"
@@ -128,6 +191,13 @@ export default function CaptureDialog({
     }
   };
 
+  const createDestination = () => {
+    const hasDraft = title.trim() || content.trim() || tags.trim() || file || image;
+    if (!hasDraft || window.confirm("当前内容尚未保存。要离开并创建文件夹吗？")) {
+      onCreateCourse?.();
+    }
+  };
+
   return (
     <div className="capture-backdrop" role="presentation">
       <section
@@ -136,16 +206,21 @@ export default function CaptureDialog({
         aria-modal="true"
         aria-labelledby="capture-title"
         aria-busy={busy}
+        ref={dialogRef}
+        tabIndex={-1}
       >
         <header className="capture-header">
-          <div>
-            <span className="eyebrow">ADD TO PERSONAL KNOWLEDGE</span>
-            <h2 id="capture-title">添加知识</h2>
-            <p>
-              {savedAsset
-                ? "资料已存入你的知识文件夹，可继续添加或打开查看。"
-                : "文件、课堂照片和临时想法，都可以归入自己的知识文件夹。"}
-            </p>
+          <div className="capture-header-main">
+            <span className="capture-header-icon" aria-hidden="true"><Plus size={25} /></span>
+            <div>
+              <span className="eyebrow">QUICK CAPTURE</span>
+              <h2 id="capture-title">添加知识</h2>
+              <p>
+                {savedAsset
+                  ? "资料已存入你的知识文件夹，可继续添加或打开查看。"
+                  : "把文件、课堂照片或临时想法收进知识文件夹。"}
+              </p>
+            </div>
           </div>
           <button
             className="capture-close"
@@ -241,11 +316,14 @@ export default function CaptureDialog({
                   存放文件夹
                   <select
                     ref={folderRef}
-                    value={courseId}
+                    value={selectedCourse?.id ?? ""}
                     onChange={(event) => setCourseId(event.target.value)}
                     disabled={!courses.length}
                   >
-                    {!courses.length ? <option value="">请先创建文件夹</option> : null}
+                    {!selectedCourse ? <option value="" disabled>
+                      {courses.length ? "请选择文件夹" : coursesLoading ? "正在加载文件夹…" :
+                        coursesError ? "文件夹加载失败" : "请先创建文件夹"}
+                    </option> : null}
                     {courses.map((course) => (
                       <option value={course.id} key={course.id}>
                         {course.title}
@@ -257,6 +335,14 @@ export default function CaptureDialog({
                   <p>
                     将保存到 <strong>{selectedCourse.title}</strong>
                   </p>
+                ) : !coursesLoading && !courses.length && coursesError && onRetryCourses ? (
+                  <button className="secondary-button" type="button" onClick={onRetryCourses}>
+                    重新加载文件夹
+                  </button>
+                ) : !coursesLoading && !courses.length && onCreateCourse ? (
+                  <button className="secondary-button" type="button" onClick={createDestination}>
+                    新建知识文件夹
+                  </button>
                 ) : null}
               </div>
 

@@ -135,10 +135,10 @@ export const authApi = {
     return response.json() as Promise<AuthContext>;
   },
 
-  login(email: string, password: string): Promise<AuthContext> {
+  login(email: string, password: string, remember = false): Promise<AuthContext> {
     return request("/auth/login", {
       method: "POST",
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, remember }),
     });
   },
 

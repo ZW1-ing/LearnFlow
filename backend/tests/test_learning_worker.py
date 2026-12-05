@@ -166,6 +166,37 @@ def test_disconnect_prevents_remaining_online_downloads(tmp_path):
     assert items[2].status == "queued"
 
 
+def test_worker_does_not_mix_sessions_if_account_changes_during_import(tmp_path):
+    knowledge, learning, adapter, _service, job, worker = _worker(tmp_path)
+    downloads = []
+    original_download = adapter.download
+
+    def download(cookies, source_url, destination, *, expected_size):
+        downloads.append(cookies)
+        checksum = original_download(
+            cookies, source_url, destination, expected_size=expected_size,
+        )
+        if len(downloads) == 1:
+            learning.save_connection(
+                workspace_id="w1",
+                user_id="u1",
+                remote_nickname="另一位",
+                cookies={"auth": "replacement-session"},
+                expires_at=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+            )
+        return checksum
+
+    adapter.download = download
+    worker.run_once(job_id=job.id)
+
+    assert downloads == [{"auth": "session-token"}]
+    result = learning.get_job("w1", "u1", job.id)
+    assert result.status == "session_expired"
+    items = learning.list_job_items("w1", "u1", job.id)
+    assert [item.status for item in items] == ["completed", "queued", "queued"]
+    assert knowledge.get_asset(items[0].asset_id, "w1") is not None
+
+
 def test_worker_exposes_downloading_and_parsing_states(tmp_path, monkeypatch):
     knowledge, learning, adapter, _service, job, worker = _worker(tmp_path)
     observed: list[str] = []

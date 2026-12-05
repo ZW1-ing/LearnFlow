@@ -83,7 +83,7 @@ export default function ProfilePage({
         { role: "assistant", text: update.assistant_message },
       ]);
     } catch (caught) {
-      setDraft(message);
+      setDraft((nextDraft) => nextDraft || message);
       setMessages((current) => current.slice(0, -1));
       setError(caught instanceof Error ? caught.message : "画像更新失败");
     } finally {
@@ -134,7 +134,11 @@ export default function ProfilePage({
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) send();
+              const { isComposing, keyCode } = event.nativeEvent;
+              if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !isComposing && keyCode !== 229) {
+                event.preventDefault();
+                void send();
+              }
             }}
             placeholder="描述你的学习情况"
             rows={3}

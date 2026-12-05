@@ -2,6 +2,7 @@ import {
   AlertCircle,
   ArrowRight,
   BookOpen,
+  LibraryBig,
   LoaderCircle,
   Search,
   Tags,
@@ -75,6 +76,14 @@ export default function KnowledgePage({
   return (
     <div className="page-stack knowledge-browser">
       <section className="knowledge-search-hero">
+        <div className="library-search-copy">
+          <span className="eyebrow">KNOWLEDGE LIBRARY</span>
+          <h2>从资料里找到答案</h2>
+          <p>按关键词查找笔记和正文，也可以用标签缩小范围。</p>
+        </div>
+        <div className="library-search-mark" aria-hidden="true">
+          <LibraryBig size={38} strokeWidth={1.45} />
+        </div>
         <form className="knowledge-search-form" role="search" onSubmit={submit}>
           <Search size={20} />
           <input
@@ -110,7 +119,7 @@ export default function KnowledgePage({
       ) : null}
 
       {loading ? (
-        <div className="loading-panel">
+        <div className="loading-panel" role="status">
           <LoaderCircle className="spin" size={20} />
           正在检索你的个人知识库
         </div>
@@ -138,8 +147,12 @@ export default function KnowledgePage({
         </div>
       ) : null}
 
-      {results.length ? (
-        <section className="knowledge-result-list">
+      {!loading && results.length ? (
+        <section className="knowledge-result-list" aria-labelledby="knowledge-results-heading">
+          <div className="knowledge-results-heading">
+            <h2 id="knowledge-results-heading">搜索结果</h2>
+            <span>{results.length} 条知识片段</span>
+          </div>
           {results.map((chunk) => (
             <article key={chunk.id}>
               <div className="knowledge-result-source">

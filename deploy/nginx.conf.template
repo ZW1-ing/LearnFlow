@@ -1,5 +1,5 @@
 limit_req_zone $binary_remote_addr zone=learnflow_api:10m rate=20r/s;
-limit_req_zone $binary_remote_addr zone=learnflow_auth:10m rate=10r/m;
+limit_req_zone $binary_remote_addr zone=learnflow_auth:10m rate=60r/m;
 limit_conn_zone $binary_remote_addr zone=learnflow_conn:10m;
 
 server {
@@ -31,14 +31,14 @@ server {
     }
 
     location = /api/auth/login {
-        limit_req zone=learnflow_auth burst=5 nodelay;
+        limit_req zone=learnflow_auth burst=30 nodelay;
         limit_conn learnflow_conn 10;
         proxy_pass http://127.0.0.1:8000;
         include /opt/learnflow/current/deploy/nginx-proxy.conf;
     }
 
     location = /api/auth/register {
-        limit_req zone=learnflow_auth burst=3 nodelay;
+        limit_req zone=learnflow_auth burst=20 nodelay;
         limit_conn learnflow_conn 10;
         proxy_pass http://127.0.0.1:8000;
         include /opt/learnflow/current/deploy/nginx-proxy.conf;

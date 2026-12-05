@@ -128,6 +128,9 @@ def create_app(
             auth_manager,
             knowledge_store,
             session_max_age=int(auth_manager.session_ttl.total_seconds()),
+            remember_session_max_age=int(
+                auth_manager.remember_session_ttl.total_seconds()
+            ),
         )
     )
     app.include_router(build_knowledge_router(knowledge_store, auth_manager))

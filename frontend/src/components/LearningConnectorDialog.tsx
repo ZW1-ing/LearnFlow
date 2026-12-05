@@ -74,14 +74,15 @@ const ERROR_MESSAGES: Record<string, string> = {
   login_expired: "二维码已过期，请重新生成。",
   login_cancelled: "本次扫码已取消。",
   login_not_found: "扫码会话不存在，请重新生成二维码。",
-  session_expired: "学习通会话已过期，请重新扫码连接。",
-  verification_required: "学习通要求额外身份验证，请重新扫码确认。",
+  session_expired: "学习通会话已过期或账号已切换，请重新读取课程，或重新扫码连接。",
+  verification_required: "学习通要求额外身份验证。请在学习通 App 完成验证，再重新扫码。",
   upstream_unavailable: "暂时无法访问学习通，请稍后重试。",
   upstream_timeout: "读取学习通资料超时，请稍后重试。",
   catalog_budget_exceeded: "课程资料较多，本次读取未完成，请稍后重试或使用 ZIP 导入。",
   upstream_changed: "学习通页面结构发生变化，请稍后重试或使用 ZIP 导入。",
   preview_not_found: "课程预览已过期，请重新读取。",
   invalid_preview: "读取结果与当前课程不一致，请重新读取课程。",
+  invalid_document_selection: "选中的文件已不在可导入清单中，请重新读取课程并选择文件。",
   rate_limited: "课程资料读取过于频繁，请稍后重试。",
   rate_limit_exceeded: "学习通读取次数已达上限，请稍后重试。",
   course_not_found: "目标知识文件夹不存在或无权访问。",
@@ -110,6 +111,17 @@ function contentsLoaded(course: LearningPreviewCourse): boolean {
 
 function hasImportableContents(course: LearningPreviewCourse): boolean {
   return course.documents.some((file) => file.supported) || course.videoLinks.length > 0;
+}
+
+function selectedDocumentIds(course: LearningPreviewCourse, mapping?: LearningFolderMapping): string[] {
+  const selection = mapping?.selectedDocumentIds;
+  return course.documents
+    .filter((file) => file.supported && (selection === undefined || selection.includes(file.id)))
+    .map((file) => file.id);
+}
+
+function includesVideoLinks(course: LearningPreviewCourse, mapping?: LearningFolderMapping): boolean {
+  return course.videoLinks.length > 0 && mapping?.includeVideoLinks !== false;
 }
 
 function courseReadLabel(course: LearningPreviewCourse, read?: CourseReadState): string {
@@ -163,7 +175,9 @@ export default function LearningConnectorDialog({
 }: Props) {
   const dialogRef = useRef<HTMLElement>(null);
   const zipInputRef = useRef<HTMLInputElement>(null);
-  const pollingRef = useRef(false);
+  const activeLoginRef = useRef<LearningLogin | null>(null);
+  const pollingRef = useRef<symbol | null>(null);
+  const refreshingLoginRef = useRef(false);
   const completedNoticeRef = useRef<string | null>(null);
   const courseReadRef = useRef<string | null>(null);
   const courseReadQueueRef = useRef<string[]>([]);
@@ -189,6 +203,11 @@ export default function LearningConnectorDialog({
   >({});
   const [jobDetail, setJobDetail] = useState<LearningImportDetail | null>(null);
 
+  const updateLogin = useCallback((ticket: LearningLogin | null) => {
+    activeLoginRef.current = ticket;
+    setLogin(ticket);
+  }, []);
+
   const stopCourseReads = useCallback(() => {
     previewSessionRef.current = null;
     courseReadRef.current = null;
@@ -203,7 +222,7 @@ export default function LearningConnectorDialog({
     setError(null);
     setNotice(null);
     setRemoteNickname(null);
-    setLogin(null);
+    updateLogin(null);
     setPreview(null);
     previewRef.current = null;
     setPreviewSource(null);
@@ -212,9 +231,10 @@ export default function LearningConnectorDialog({
     setSelectedCourses(new Set());
     setMappings({});
     setJobDetail(null);
-    pollingRef.current = false;
+    pollingRef.current = null;
+    refreshingLoginRef.current = false;
     completedNoticeRef.current = null;
-  }, [stopCourseReads]);
+  }, [stopCourseReads, updateLogin]);
 
   const loadStatus = useCallback(async () => {
     const generation = dialogGenerationRef.current;
@@ -252,6 +272,7 @@ export default function LearningConnectorDialog({
     void loadStatus();
     return () => {
       dialogGenerationRef.current += 1;
+      activeLoginRef.current = null;
       stopCourseReads();
     };
   }, [open, reset, loadStatus, stopCourseReads]);
@@ -397,20 +418,24 @@ export default function LearningConnectorDialog({
   }, [openPreview]);
 
   const pollLogin = useCallback(async () => {
-    if (!login || pollingRef.current) return;
+    if (!login || activeLoginRef.current !== login || pollingRef.current || refreshingLoginRef.current) return;
     const generation = dialogGenerationRef.current;
-    pollingRef.current = true;
+    const request = Symbol();
+    pollingRef.current = request;
+    const isCurrent = () =>
+      dialogGenerationRef.current === generation && pollingRef.current === request;
     try {
       const result = await learningConnectorApi.pollLogin(login.id);
-      if (dialogGenerationRef.current !== generation) return;
+      if (!isCurrent()) return;
       if (result.status === "connected") {
         setRemoteNickname(result.remoteNickname);
-        setLogin(null);
+        updateLogin(null);
         setNotice("学习通连接成功，正在读取课程…");
         await loadPreview();
         return;
       }
       if (result.status === "confirming") {
+        setError(null);
         setNotice(
           result.remoteNickname
             ? `${result.remoteNickname} 已在学习通确认，等待登录完成…`
@@ -419,6 +444,7 @@ export default function LearningConnectorDialog({
         return;
       }
       if (result.status === "pending") {
+        setError(result.message ? ERROR_MESSAGES[result.message] ?? null : null);
         setNotice("等待使用学习通 App 扫码…");
         return;
       }
@@ -426,22 +452,23 @@ export default function LearningConnectorDialog({
       // runtime data was reset). Reset to a usable state instead of leaving
       // the user on a screen whose only button can never succeed.
       const reason = result.message ?? result.status;
-      setLogin(null);
+      updateLogin(null);
       setPhase("disconnected");
       if (reason === "login_not_found" || reason === "login_expired") {
         setNotice("二维码已失效，请重新生成。");
         setError(null);
       } else {
+        setNotice(null);
         setError(
           ERROR_MESSAGES[reason] ?? "扫码未完成，请重新生成二维码。",
         );
       }
     } catch (caught) {
-      if (dialogGenerationRef.current !== generation) return;
+      if (!isCurrent()) return;
       // A vanished login surfaces as a thrown ApiError, not as a status field.
       const code = caught instanceof ApiError ? caught.message : null;
       if (code === "login_not_found" || code === "login_expired") {
-        setLogin(null);
+        updateLogin(null);
         setPhase("disconnected");
         setNotice("二维码已失效，请重新生成。");
         setError(null);
@@ -449,9 +476,9 @@ export default function LearningConnectorDialog({
         setError(errorMessage(caught));
       }
     } finally {
-      if (dialogGenerationRef.current === generation) pollingRef.current = false;
+      if (isCurrent()) pollingRef.current = null;
     }
-  }, [loadPreview, login]);
+  }, [loadPreview, login, updateLogin]);
 
   useEffect(() => {
     if (!open || phase !== "qr" || !login) return;
@@ -499,20 +526,23 @@ export default function LearningConnectorDialog({
 
   const startLogin = async () => {
     if (busy) return;
+    const generation = dialogGenerationRef.current;
     setBusy("login");
     setError(null);
     setNotice("正在向学习通申请一次性登录二维码…");
     try {
       const started = await learningConnectorApi.startLogin();
-      setLogin(started);
+      if (dialogGenerationRef.current !== generation) return;
+      updateLogin(started);
       setPhase("qr");
       setNow(Date.now());
       setNotice("请使用学习通 App 扫描二维码。");
     } catch (caught) {
+      if (dialogGenerationRef.current !== generation) return;
       setError(errorMessage(caught));
       setNotice(null);
     } finally {
-      setBusy(null);
+      if (dialogGenerationRef.current === generation) setBusy(null);
     }
   };
 
@@ -538,18 +568,32 @@ export default function LearningConnectorDialog({
   };
 
   const refreshLogin = async () => {
-    if (!login || busy) return;
+    if (!login || busy || refreshingLoginRef.current) return;
+    const generation = dialogGenerationRef.current;
+    refreshingLoginRef.current = true;
+    pollingRef.current = null;
     setBusy("login-refresh");
     setError(null);
     try {
       const refreshed = await learningConnectorApi.refreshLogin(login.id);
-      setLogin(refreshed);
+      if (dialogGenerationRef.current !== generation) return;
+      updateLogin(refreshed);
       setNow(Date.now());
       setNotice("二维码已刷新，旧二维码立即失效。");
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (dialogGenerationRef.current !== generation) return;
+      if (caught instanceof ApiError && ["login_expired", "login_not_found"].includes(caught.message)) {
+        updateLogin(null);
+        setPhase("disconnected");
+        setNotice("二维码已失效，请重新生成。");
+      } else {
+        setError(errorMessage(caught));
+      }
     } finally {
-      setBusy(null);
+      if (dialogGenerationRef.current === generation) {
+        refreshingLoginRef.current = false;
+        setBusy(null);
+      }
     }
   };
 
@@ -575,6 +619,7 @@ export default function LearningConnectorDialog({
   const close = async () => {
     if (busy) return;
     dialogGenerationRef.current += 1;
+    activeLoginRef.current = null;
     stopCourseReads();
     if (login && phase === "qr") {
       setBusy("close");
@@ -634,11 +679,28 @@ export default function LearningConnectorDialog({
     }));
   };
 
+  const toggleDocument = (course: LearningPreviewCourse, fileId: string) => {
+    setMappings((current) => {
+      const mapping = current[course.id];
+      const selected = new Set(selectedDocumentIds(course, mapping));
+      if (selected.has(fileId)) selected.delete(fileId);
+      else selected.add(fileId);
+      return { ...current, [course.id]: { ...mapping, selectedDocumentIds: [...selected] } };
+    });
+    setError(null);
+  };
+
   const startImport = async () => {
     if (!preview || busy || courseReadRef.current || courseReadQueueRef.current.length || courseReadBlocked || importSelectionError) return;
+    const generation = dialogGenerationRef.current;
     const selectedMappings = preview.courses
       .filter((course) => selectedCourses.has(course.id))
-      .map((course) => mappings[course.id])
+      .map((course) => {
+        const mapping = mappings[course.id];
+        return mapping?.selectedDocumentIds === undefined
+          ? mapping
+          : { ...mapping, selectedDocumentIds: selectedDocumentIds(course, mapping) };
+      })
       .filter(Boolean);
     if (
       selectedMappings.some(
@@ -657,14 +719,21 @@ export default function LearningConnectorDialog({
         preview.id,
         selectedMappings,
       );
+      if (dialogGenerationRef.current !== generation) return;
       setJobDetail({ job, items: [] });
       setPhase("progress");
       setNotice(`同步任务已启动，共 ${job.totalItems} 项。`);
     } catch (caught) {
+      if (dialogGenerationRef.current !== generation) return;
+      if (previewSource === "remote" && caught instanceof ApiError && caught.message === "session_expired") {
+        stopCourseReads();
+        await loadStatus();
+        if (dialogGenerationRef.current !== generation) return;
+      }
       setError(errorMessage(caught));
       setNotice(null);
     } finally {
-      setBusy(null);
+      if (dialogGenerationRef.current === generation) setBusy(null);
     }
   };
 
@@ -716,16 +785,25 @@ export default function LearningConnectorDialog({
   });
   const selectionHasImportableData = selectedPreviewCourses.some((course) => {
     const mapping = mappings[course.id];
-    return mapping && mapping.mode !== "skip" && hasImportableContents(course);
+    return mapping && mapping.mode !== "skip" &&
+      (selectedDocumentIds(course, mapping).length > 0 || includesVideoLinks(course, mapping));
   });
+  const selectionHasAvailableData = selectedPreviewCourses.some((course) =>
+    mappings[course.id]?.mode !== "skip" && hasImportableContents(course),
+  );
   const importSelectionError = selectionNeedsRefresh
     ? "所选课程尚未取得最新资料，请重试，或返回上一步取消选择。"
     : !selectionHasImportableData
-      ? "所选课程当前没有可导入的文档或视频链接，请刷新资料，或返回上一步调整选择。"
+      ? selectionHasAvailableData
+        ? "没有选中可导入的文档或视频链接，请返回上一步调整选择。"
+        : "所选课程当前没有可导入的文档或视频链接，请返回上一步重新选择。"
       : null;
   const job = jobDetail?.job ?? null;
   const readStates = Object.values(courseReadStates);
   const readSuccessCount = readStates.filter((read) => read.status === "empty" || read.status === "resources").length;
+  const importableDocumentCount = preview?.courses.reduce(
+    (total, course) => total + course.documents.filter((file) => file.supported).length, 0,
+  ) ?? 0;
   const failedCourseIds = preview?.courses
     .filter((course) => courseReadStates[course.id]?.status === "failed")
     .map((course) => course.id) ?? [];
@@ -778,7 +856,7 @@ export default function LearningConnectorDialog({
           <div>
             <span className="eyebrow">LEARNING PLATFORM CONNECTOR</span>
             <h2 id="learning-connector-title">从学习通导入课程资料</h2>
-            <p>使用学习通 App 扫码授权。知序不会获取或保存你的学习通密码。</p>
+            <p>使用你自己的学习通账号，在学习通 App 扫码确认。知序不会获取或保存你的学习通密码。</p>
           </div>
           <button
             className="capture-close"
@@ -794,7 +872,7 @@ export default function LearningConnectorDialog({
         <div className="learning-privacy-note">
           <ShieldCheck size={18} />
           <span>
-            仅导入本人可见课程；会话最多保留 24 小时，可随时断开。
+            仅导入本人有权限下载的资料；会话最多保留 24 小时，可随时断开。
           </span>
         </div>
 
@@ -1032,7 +1110,7 @@ export default function LearningConnectorDialog({
               <h3>打开学习通 App</h3>
               <ol>
                 <li>点击首页右上角扫一扫</li>
-                <li>扫描左侧二维码</li>
+                <li>扫描此处的二维码；若知序在同一部手机上打开，可用电脑打开知序来显示二维码。</li>
                 <li>在手机上确认登录</li>
               </ol>
               <p>二维码仅绑定当前知序账号，不会在其他账号间复用。</p>
@@ -1052,7 +1130,7 @@ export default function LearningConnectorDialog({
                 <button
                   className="text-button"
                   onClick={() => void pollLogin()}
-                  disabled={pollingRef.current}
+                  disabled={Boolean(busy) || Boolean(pollingRef.current)}
                 >
                   {pollingRef.current ? (
                     <LoaderCircle className="spin" size={16} />
@@ -1072,9 +1150,10 @@ export default function LearningConnectorDialog({
                 <h3>选择要导入的课程</h3>
                 <p>
                   {readSuccessCount} / {preview.courses.length} 门资料已读取 ·{" "}
-                  {preview.totalDocuments} 份可导入文档 · {preview.totalVideoLinks}{" "}
+                  {importableDocumentCount} 份可导入文档 · {preview.totalVideoLinks}{" "}
                   个视频链接 · 预计 {formatBytes(preview.totalBytes)}
                 </p>
+                <p>选中课程后可展开文件清单，取消勾选不需要的文档。视频只能保存链接笔记。</p>
               </div>
               <button
                 className="text-button"
@@ -1089,6 +1168,9 @@ export default function LearningConnectorDialog({
                 const importable = hasImportableContents(course);
                 const read = courseReadStates[course.id];
                 const loaded = read?.status === "empty" || read?.status === "resources";
+                const selected = selectedCourses.has(course.id);
+                const mapping = mappings[course.id];
+                const selectedFiles = new Set(selectedDocumentIds(course, mapping));
                 return (
                   <article
                     className="learning-course-option"
@@ -1097,8 +1179,9 @@ export default function LearningConnectorDialog({
                     <label>
                       <input
                         type="checkbox"
-                        checked={selectedCourses.has(course.id)}
-                        disabled={!importable && !selectedCourses.has(course.id)}
+                        aria-label={`选择课程 ${course.title}`}
+                        checked={selected}
+                        disabled={!importable && !selected}
                         onChange={() => toggleCourse(course.id)}
                       />
                       <span>
@@ -1124,7 +1207,17 @@ export default function LearningConnectorDialog({
                       <ul>
                         {course.documents.map((file) => (
                           <li key={file.id}>
-                            <span>{file.name}</span>
+                            {selected && file.supported ? (
+                              <label className="learning-file-option">
+                                <input
+                                  type="checkbox"
+                                  aria-label={`导入文件 ${file.name}`}
+                                  checked={selectedFiles.has(file.id)}
+                                  onChange={() => toggleDocument(course, file.id)}
+                                />
+                                <span>{file.name}</span>
+                              </label>
+                            ) : <span>{file.name}</span>}
                             <small>
                               {file.supported
                                 ? formatBytes(file.sizeBytes)
@@ -1132,6 +1225,20 @@ export default function LearningConnectorDialog({
                             </small>
                           </li>
                         ))}
+                        {selected && course.videoLinks.length > 0 ? (
+                          <li>
+                            <label className="learning-file-option">
+                              <input
+                                type="checkbox"
+                                checked={includesVideoLinks(course, mapping)}
+                                onChange={(event) => updateMapping(course.id, {
+                                  includeVideoLinks: event.target.checked,
+                                })}
+                              />
+                              <span>保留视频链接笔记</span>
+                            </label>
+                          </li>
+                        ) : null}
                         {course.videoLinks.map((link) => (
                           <li key={link}>
                             <span>视频链接（不下载）</span>
@@ -1173,8 +1280,9 @@ export default function LearningConnectorDialog({
                 className="text-button"
                 onClick={() => {
                   stopCourseReads();
-                  setPhase("connected");
                   setNotice(null);
+                  if (previewSource === "zip" || courseReadBlocked) void loadStatus();
+                  else setPhase("connected");
                 }}
                 type="button"
               >
@@ -1213,6 +1321,9 @@ export default function LearningConnectorDialog({
                     <div>
                       <strong>{course.title}</strong>
                       <div role="status"><small>{courseReadLabel(course, read)}</small></div>
+                      {mapping?.mode !== "skip" ? (
+                        <small>已选 {selectedDocumentIds(course, mapping).length} 份文档{includesVideoLinks(course, mapping) ? " · 保留视频链接笔记" : ""}</small>
+                      ) : null}
                       {read?.error ? (
                         <p className="learning-inline-error" role="alert">{read.error}</p>
                       ) : null}

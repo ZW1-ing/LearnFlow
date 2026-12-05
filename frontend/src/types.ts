@@ -305,6 +305,8 @@ export interface LearningFolderMapping {
   mode: "new" | "merge" | "skip";
   targetCourseId?: string | null;
   folderTitle?: string | null;
+  selectedDocumentIds?: string[];
+  includeVideoLinks?: boolean;
 }
 
 export type LearningJobStatus =

@@ -6,7 +6,7 @@ import {
   Play,
   ShieldCheck,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -19,6 +19,8 @@ interface Props {
   resources: LearningResource[];
   incomplete?: boolean;
 }
+
+type DownloadStatus = "loading" | "success" | "error";
 
 const typeLabels: Record<string, string> = {
   document: "讲解文档",
@@ -79,15 +81,14 @@ export default function ResourcePanel({ resources, incomplete = false }: Props) 
     [resources],
   );
   const [activeType, setActiveType] = useState(availableTypes[0] ?? "document");
-  const [downloadState, setDownloadState] = useState<{
-    kind: "idle" | "loading" | "success" | "error";
-    message: string;
-  }>({ kind: "idle", message: "" });
+  const [downloads, setDownloads] = useState(() => new Map<string, DownloadStatus>());
+  const inFlightDownloads = useRef(new Set<string>());
   const selectedType = availableTypes.includes(activeType)
     ? activeType
     : availableTypes[0] ?? "document";
   const resource =
     resources.find((item) => item.type === selectedType) ?? resources[0] ?? null;
+  const downloadStatus = resource?.id ? downloads.get(resource.id) : undefined;
   const sources =
     (resource?.metadata.sources as ResourceSource[] | undefined) ?? [];
   const missingTypes = order.filter((type) => !availableTypes.includes(type));
@@ -95,10 +96,13 @@ export default function ResourcePanel({ resources, incomplete = false }: Props) 
   const provenance = provenanceLabels[String(resource?.metadata.generated_by)] ?? "来源未标注";
 
   const downloadResource = async (item: LearningResource) => {
-    if (!item.id || item.status !== "verified" || downloadState.kind === "loading") return;
-    setDownloadState({ kind: "loading", message: "正在准备下载…" });
+    const id = item.id;
+    if (!id || item.status !== "verified" || inFlightDownloads.current.has(id)) return;
+    const setStatus = (status: DownloadStatus) => setDownloads((current) => new Map(current).set(id, status));
+    inFlightDownloads.current.add(id);
+    setStatus("loading");
     try {
-      const response = await fetch(api.resourceDownloadUrl(item.id), {
+      const response = await fetch(api.resourceDownloadUrl(id), {
         credentials: "include",
       });
       if (!response.ok) throw new Error(`download_failed_${response.status}`);
@@ -111,12 +115,11 @@ export default function ResourcePanel({ resources, incomplete = false }: Props) 
       anchor.click();
       anchor.remove();
       URL.revokeObjectURL(objectUrl);
-      setDownloadState({ kind: "success", message: "已开始下载" });
+      setStatus("success");
     } catch {
-      setDownloadState({
-        kind: "error",
-        message: "下载失败，请确认后端服务正常后重试。",
-      });
+      setStatus("error");
+    } finally {
+      inFlightDownloads.current.delete(id);
     }
   };
 
@@ -149,10 +152,7 @@ export default function ResourcePanel({ resources, incomplete = false }: Props) 
             role="tab"
             aria-selected={type === selectedType}
             key={type}
-            onClick={() => {
-              setActiveType(type);
-              setDownloadState({ kind: "idle", message: "" });
-            }}
+            onClick={() => setActiveType(type)}
           >
             {typeLabels[type]}
           </button>
@@ -174,10 +174,10 @@ export default function ResourcePanel({ resources, incomplete = false }: Props) 
               {resource.id && verified ? (
                 <button
                   className="resource-action-button"
-                  disabled={downloadState.kind === "loading"}
+                  disabled={downloadStatus === "loading"}
                   onClick={() => downloadResource(resource)}
                 >
-                  {downloadState.kind === "loading" ? (
+                  {downloadStatus === "loading" ? (
                     <LoaderCircle className="spin" size={15} />
                   ) : (
                     <Download size={15} />
@@ -188,16 +188,16 @@ export default function ResourcePanel({ resources, incomplete = false }: Props) 
             </div>
           </div>
 
-          {downloadState.kind === "success" ? (
+          {downloadStatus === "success" ? (
             <p className="resource-download-feedback" role="status">
               <Check size={15} />
-              {downloadState.message}
+              已开始下载
             </p>
           ) : null}
-          {downloadState.kind === "error" ? (
+          {downloadStatus === "error" ? (
             <p className="resource-download-error" role="alert">
               <AlertCircle size={15} />
-              {downloadState.message}
+              下载失败，请确认后端服务正常后重试。
             </p>
           ) : null}
 

@@ -1,0 +1,655 @@
+/* Learning views share the same surfaces as the knowledge workspace. */
+.app-shell {
+  --study-canvas: var(--lf-bg);
+  --study-interactive: var(--lf-panel);
+  --study-highlight: color-mix(in srgb, var(--lf-accent) 12%, var(--lf-surface));
+  --study-highlight-line: color-mix(in srgb, var(--lf-accent) 45%, var(--lf-line));
+  --study-warning: #ffcb81;
+  --study-error: #ffaaa6;
+}
+
+.app-shell :is(
+  .chat-panel, .radar-card, .dimension-list, .studio-toolbar, .timeline-panel,
+  .resource-workspace, .path-intro, .path-summary, .assessment-header,
+  .assessment-list article, .mastery-panel, .tutor-main, .tutor-aside
+) {
+  min-width: 0;
+  border: 1px solid var(--lf-line);
+  border-radius: 18px;
+  background: var(--lf-surface);
+}
+
+.app-shell :is(.chat-panel, .radar-card, .timeline-panel, .tutor-main, .tutor-aside) {
+  padding: clamp(16px, 2.1vw, 28px);
+}
+
+.app-shell :is(.workspace-bar, .profile-layout, .tutor-layout, .studio-layout, .result-layout) {
+  min-width: 0;
+}
+
+.app-shell :is(.panel-heading, .mini-heading, .section-heading) > div {
+  min-width: 0;
+}
+
+.app-shell :is(.profile-layout, .studio-layout, .tutor-layout) .eyebrow,
+.app-shell :is(.studio-toolbar, .path-intro, .path-summary, .assessment-header, .result-layout) .eyebrow {
+  color: var(--lf-accent);
+}
+
+.app-shell :is(.chat-panel, .tutor-main) .panel-heading h2,
+.app-shell :is(.studio-toolbar, .path-intro, .assessment-header, .result-hero) h2 {
+  color: var(--lf-ink);
+  font-size: clamp(21px, 2.8vw, 32px);
+  line-height: 1.2;
+  letter-spacing: -0.035em;
+}
+
+.app-shell :is(.chat-panel, .tutor-main) .panel-heading p,
+.app-shell :is(.studio-toolbar, .path-intro, .assessment-header, .result-hero, .path-summary) p,
+.app-shell :is(.tutor-aside, .tutor-welcome) p {
+  color: var(--lf-muted);
+  font-size: 14px;
+}
+
+.app-shell :is(.chat-panel, .tutor-main) .panel-heading {
+  align-items: flex-start;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--lf-line);
+}
+
+.app-shell .workspace-bar {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.8fr) minmax(0, 1.4fr);
+  margin: 0 0 24px;
+  padding: 14px 18px;
+  border-color: var(--lf-line);
+  border-radius: 14px;
+  background: var(--lf-surface);
+}
+
+.app-shell .workspace-context span {
+  color: var(--lf-ink);
+  overflow-wrap: anywhere;
+}
+
+.app-shell :is(.workspace-context, .workspace-next) small {
+  color: var(--lf-muted);
+  font-size: 11px;
+}
+
+.app-shell .workspace-next span {
+  color: var(--lf-accent);
+  font-size: 11px;
+}
+
+.app-shell .workspace-next button {
+  flex-shrink: 0;
+  min-height: 36px;
+  border: 1px solid var(--study-highlight-line);
+  background: var(--study-highlight);
+  color: var(--lf-accent);
+  font-size: 12px;
+}
+
+.app-shell :is(.workspace-statuses button, .soft-badge, .verified, .topic-pill, .resource-chips span, .resource-provenance) {
+  max-width: 100%;
+  border: 1px solid var(--lf-line);
+  background: var(--study-interactive);
+  color: var(--lf-muted);
+  font-size: 11px;
+}
+
+.app-shell .workspace-statuses button:is(:hover, [data-active="true"], [data-ready="true"]),
+.app-shell .verified {
+  border-color: var(--study-highlight-line);
+  background: var(--study-highlight);
+  color: var(--lf-accent);
+  box-shadow: none;
+}
+
+.app-shell .workspace-statuses button[data-active="true"] {
+  border-color: var(--lf-accent);
+}
+
+.app-shell :is(.empty-page, .timeline-empty, .radar-empty, .loading-panel, .resource-empty) {
+  border-color: var(--lf-line);
+  background: var(--study-canvas);
+  color: var(--lf-muted);
+}
+
+.app-shell .empty-page {
+  min-height: clamp(300px, 55vh, 520px);
+  padding: 26px;
+  background: radial-gradient(ellipse at 50% 0, var(--study-highlight), transparent 62%), var(--lf-surface);
+}
+
+.app-shell :is(.empty-page h2, .resource-empty strong) {
+  color: var(--lf-ink);
+}
+
+.app-shell .empty-page > svg,
+.app-shell .resource-empty > svg {
+  color: var(--lf-accent);
+}
+
+.app-shell .empty-page p {
+  color: var(--lf-muted);
+  line-height: 1.7;
+}
+
+.app-shell :is(.chat-message > span, .student-question span, .composer-footer, .profile-next-action span, .dimension-list span,
+  .dimension-list small, .timeline-agent, .timeline-status, .timeline-state-label, .agent-history-list time, .agent-history-list li > span) {
+  color: var(--lf-muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.app-shell :is(.chat-message.assistant p, .tutor-answer > div, .chat-composer, .tutor-composer) {
+  color: var(--lf-ink);
+  border: 1px solid var(--lf-line);
+  background: var(--study-canvas);
+}
+
+.app-shell :is(.chat-message.student p, .student-question p) {
+  color: var(--lf-ink);
+  border: 1px solid var(--study-highlight-line);
+  background: var(--study-highlight);
+}
+
+.app-shell :is(.chat-message p, .student-question p) {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.app-shell :is(.chat-composer, .tutor-composer):focus-within {
+  border-color: var(--study-highlight-line);
+}
+
+.app-shell :is(.chat-composer, .tutor-composer) textarea {
+  color: var(--lf-ink);
+  font-size: 16px;
+}
+
+.app-shell :is(.chat-composer, .tutor-composer) textarea:focus-visible {
+  outline-offset: -3px;
+}
+
+.app-shell :is(.chat-composer, .tutor-composer) textarea::placeholder {
+  color: var(--lf-muted);
+  opacity: 1;
+}
+
+.app-shell .send-button {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  background: var(--lf-accent);
+  color: var(--lf-on-accent);
+}
+
+.app-shell :is(.profile-next-action, .dimension-list article, .page-next-actions, .assessment-submit, .source-list, .tutor-aside ul,
+  .agent-history, .agent-history-list li, .resource-tabs) {
+  border-color: var(--lf-line);
+}
+
+.app-shell :is(.dimension-list strong, .profile-next-action strong) {
+  font-size: 13px;
+}
+
+.app-shell .radar-label {
+  fill: var(--lf-muted);
+  opacity: 1;
+}
+
+.app-shell .radar :is(polygon[fill="none"], line) {
+  stroke: var(--lf-line);
+}
+
+.app-shell .radar polygon:not([fill="none"]) {
+  fill: var(--study-highlight);
+  stroke: var(--lf-accent);
+}
+
+.app-shell .radar circle {
+  fill: var(--lf-accent);
+}
+
+.app-shell :is(.studio-toolbar, .path-intro, .assessment-header) {
+  padding: clamp(18px, 2.7vw, 30px);
+  background: linear-gradient(115deg, var(--study-highlight) -65%, transparent 70%), var(--lf-surface);
+}
+
+.app-shell .studio-toolbar {
+  flex-wrap: wrap;
+}
+
+.app-shell .studio-controls {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.app-shell .studio-controls label {
+  color: var(--lf-muted);
+  font-size: 12px;
+}
+
+.app-shell .studio-controls :is(select, input) {
+  min-height: 44px;
+  border-color: var(--lf-line);
+  background: var(--study-canvas);
+  color: var(--lf-ink);
+  font-size: 16px;
+}
+
+.app-shell .studio-knowledge-context {
+  padding: 12px 16px;
+  font-size: 12px;
+  border-color: var(--study-highlight-line);
+  background: var(--study-highlight);
+  color: var(--lf-accent);
+}
+
+.app-shell .studio-knowledge-context[data-ready="false"],
+.app-shell .resource-unavailable {
+  border-color: color-mix(in srgb, var(--study-warning) 33%, var(--lf-line));
+  background: color-mix(in srgb, var(--study-warning) 9%, var(--lf-surface));
+  color: var(--study-warning);
+}
+
+.app-shell .generation-overview {
+  padding: 14px 16px;
+  border: 1px solid var(--lf-line);
+  border-radius: 12px;
+  background: var(--lf-surface);
+}
+
+.app-shell :is(.progress-track, .mastery-track, .path-progress-bar, .quiz-progress-bar) {
+  height: 6px;
+  background: var(--lf-line);
+}
+
+.app-shell :is(.progress-track span, .mastery-track span, .path-progress-bar > div, .quiz-progress-bar > div) {
+  background: var(--lf-accent);
+}
+
+.app-shell :is(.page-next-actions span, .time-note, .agent-history summary) {
+  color: var(--lf-muted);
+  font-size: 12px;
+}
+
+.app-shell .agent-history summary {
+  color: var(--lf-accent);
+}
+
+.app-shell .agent-timeline li {
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+}
+
+.app-shell .agent-timeline li::before,
+.app-shell .path-list > li::before {
+  background: var(--lf-line);
+}
+
+.app-shell .agent-timeline p {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.app-shell :is(.timeline-icon, .answer-mark, .route-glyph, .spark-badge) {
+  background: var(--study-highlight);
+  color: var(--lf-accent);
+  box-shadow: none;
+}
+
+.app-shell :is(.agent-timeline li[data-status="failed"] .timeline-icon, .tutor-answer.refused .answer-mark) {
+  background: color-mix(in srgb, var(--study-error) 12%, var(--lf-surface));
+  color: var(--study-error);
+}
+
+.app-shell .run-dot {
+  background: var(--lf-accent);
+  box-shadow: 0 0 0 4px var(--study-highlight);
+}
+
+.app-shell :is(.resource-workspace, .resource-empty) {
+  min-height: 380px;
+}
+
+.app-shell .resource-workspace .resource-empty {
+  background: radial-gradient(ellipse at 50% 0, var(--study-highlight), transparent 65%), var(--lf-surface);
+}
+
+.app-shell .resource-tabs button {
+  min-height: 44px;
+  color: var(--lf-muted);
+  font-size: 13px;
+}
+
+.app-shell .resource-tabs button[aria-selected="true"] {
+  color: var(--lf-accent);
+  border-bottom-color: var(--lf-accent);
+}
+
+.app-shell .resource-tabs button:focus-visible {
+  outline-offset: -4px;
+}
+
+.app-shell :is(.resource-heading > div, .resource-actions, .resource-citations > div, .tutor-answer > div) {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.app-shell :is(.resource-actions a, .resource-action-button, .quiz-reset, .slide-controls > button, .animation-controls button,
+  .suggestion-list button, .path-complete-toggle) {
+  min-height: 36px;
+  border-color: var(--lf-line);
+  background: var(--study-interactive);
+  color: var(--lf-ink);
+  font-size: 12px;
+}
+
+.app-shell :is(.resource-actions a, .resource-action-button, .quiz-reset, .slide-controls > button, .animation-controls button,
+  .suggestion-list button, .path-complete-toggle):hover:not(:disabled) {
+  border-color: var(--study-highlight-line);
+  color: var(--lf-accent);
+}
+
+.app-shell :is(.resource-citations, .quiz-summary, .source-list span) {
+  border-color: var(--study-highlight-line);
+  background: var(--study-highlight);
+  color: var(--lf-accent);
+}
+
+.app-shell :is(.resource-citations > strong, .resource-download-feedback, .resource-kicker, .path-resource-action,
+  .path-progress-percent, .quiz-score, .mindmap-index, .question-meta strong, .lesson-slide > span) {
+  color: var(--lf-accent);
+}
+
+.app-shell :is(.resource-citations span, .mindmap-count, .quiz-options button > span, .assessment-options button > span) {
+  background: var(--lf-line);
+  color: var(--lf-ink);
+}
+
+.app-shell :is(.resource-citations span, .source-list span) {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.app-shell :is(.inline-error, .resource-download-error, .tutor-error, .error-panel) {
+  border-color: color-mix(in srgb, var(--study-error) 35%, var(--lf-line));
+  background: color-mix(in srgb, var(--study-error) 9%, var(--lf-surface));
+  color: var(--study-error);
+}
+
+.app-shell :is(.resource-body, .tutor-answer) .markdown-body {
+  color: var(--lf-ink);
+  overflow-wrap: anywhere;
+}
+
+.app-shell :is(.resource-body, .tutor-answer) .markdown-body a {
+  color: var(--lf-accent);
+}
+
+.app-shell :is(.resource-body, .tutor-answer) .markdown-body code {
+  background: var(--lf-line);
+}
+
+.app-shell :is(.resource-body, .tutor-answer) .markdown-body pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.app-shell :is(.mindmap-root, .mindmap-detail, .mindmap-branches button, .quiz-card, .quiz-progress, .path-progress,
+  .tutor-answer > div, .animation-frame-wrap, .code-block) {
+  background: var(--study-canvas);
+  border: 1px solid var(--lf-line);
+  color: var(--lf-ink);
+}
+
+.app-shell .mindmap-branches button:is(:hover, .active) {
+  background: var(--study-highlight);
+  border-color: var(--study-highlight-line);
+  box-shadow: none;
+  transform: none;
+}
+
+.app-shell :is(.mindmap-detail h4, .quiz-progress-text strong, .path-progress-copy strong, .animation-launch) {
+  color: var(--lf-ink);
+}
+
+.app-shell :is(.mindmap-root small, .mindmap-detail li, .mindmap-empty, .mindmap-detail-empty, .quiz-progress-text span,
+  .quiz-explanation, .slide-counter, .slide-empty, .codelab-explanation, .animation-launch span, .path-progress-copy span,
+  .path-list p, .path-node-top, .path-list article > small, .tutor-aside ul, .question-meta, .assessment-submit > div) {
+  color: var(--lf-muted);
+}
+
+.app-shell .mindmap-detail li::before,
+.app-shell .slide-dots button.active {
+  background: var(--lf-accent);
+}
+
+.app-shell .slide-dots button:not(.active) {
+  background: var(--lf-muted);
+}
+
+.app-shell :is(.quiz-options, .assessment-options) button {
+  min-height: 44px;
+  border-color: var(--lf-line);
+  background: var(--study-interactive);
+  color: var(--lf-ink);
+  font-size: 14px;
+}
+
+.app-shell :is(.quiz-options button.correct, .assessment-options button.selected, .quiz-card.is-right) {
+  border-color: var(--study-highlight-line);
+  background: var(--study-highlight);
+}
+
+.app-shell :is(.quiz-options button.correct, .assessment-options button.selected) > span {
+  background: var(--lf-accent);
+  color: var(--lf-on-accent);
+}
+
+.app-shell :is(.quiz-options button.wrong, .quiz-options button.chosen:not(.correct), .quiz-card.is-wrong) {
+  border-color: color-mix(in srgb, var(--study-error) 55%, var(--lf-line));
+  background: color-mix(in srgb, var(--study-error) 8%, var(--lf-surface));
+}
+
+.app-shell .quiz-card.is-right .quiz-explanation {
+  background: var(--study-highlight);
+  color: var(--lf-accent);
+}
+
+.app-shell .quiz-card.is-wrong .quiz-explanation {
+  background: color-mix(in srgb, var(--study-error) 9%, var(--lf-surface));
+  color: var(--study-error);
+}
+
+.app-shell .lesson-slide {
+  border: 1px solid var(--lf-line);
+  background: radial-gradient(ellipse at top right, var(--study-highlight), transparent 75%), var(--study-canvas);
+  color: var(--lf-ink);
+}
+
+.app-shell :is(.codelab-toggle, .animation-launch:hover) {
+  border-color: var(--study-highlight-line);
+  background: var(--study-highlight);
+  color: var(--lf-accent);
+}
+
+.app-shell .path-list > li article {
+  min-width: 0;
+  border-color: var(--lf-line);
+  background: var(--lf-surface);
+}
+
+.app-shell .path-list > li.current article {
+  border-color: var(--study-highlight-line);
+}
+
+.app-shell .path-marker {
+  border: 1px solid var(--lf-line);
+  background: var(--study-interactive);
+  color: var(--lf-muted);
+}
+
+.app-shell .path-list > li.current .path-marker {
+  border-color: var(--lf-accent);
+  background: var(--lf-accent);
+  color: var(--lf-on-accent);
+  box-shadow: 0 0 0 5px var(--study-highlight);
+}
+
+.app-shell .path-list li.completed .path-marker,
+.app-shell .path-complete-toggle.done {
+  border-color: var(--study-highlight-line);
+  color: var(--lf-accent);
+  background: var(--study-highlight);
+}
+
+.app-shell .path-list li.completed article h3 {
+  color: var(--lf-muted);
+  text-decoration-color: var(--lf-muted);
+}
+
+.app-shell .path-node-top strong {
+  color: var(--lf-muted);
+}
+
+.app-shell .path-list > li:is(.current, .completed) .path-node-top strong,
+.app-shell .tutor-aside li::before {
+  color: var(--lf-accent);
+}
+
+.app-shell .path-resource-action {
+  min-height: 36px;
+  margin-top: 0;
+  font-size: 12px;
+}
+
+.app-shell .tutor-log {
+  min-height: 380px;
+}
+
+.app-shell .tutor-welcome {
+  margin: 40px auto;
+}
+
+.app-shell .result-hero {
+  grid-template-columns: minmax(120px, 200px) minmax(0, 1fr);
+  border: 1px solid var(--lf-line);
+  border-radius: 18px;
+  color: var(--lf-ink);
+  background: linear-gradient(105deg, var(--study-highlight) -10%, transparent 65%), var(--lf-surface);
+}
+
+.app-shell .result-hero .secondary-button {
+  margin-top: 0;
+  border-color: var(--lf-line);
+  background: var(--study-interactive);
+  color: var(--lf-ink);
+}
+
+.app-shell .score-ring {
+  background: conic-gradient(var(--lf-accent) var(--score), var(--lf-line) 0);
+}
+
+.app-shell .score-ring > div {
+  width: 84%;
+  background: var(--study-canvas);
+}
+
+.app-shell .score-ring span {
+  color: var(--lf-muted);
+  opacity: 1;
+}
+
+@media (max-width: 1120px) {
+  .app-shell .workspace-bar {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  }
+
+  .app-shell .workspace-next {
+    grid-column: 1 / -1;
+    justify-content: space-between;
+  }
+}
+
+@media (max-width: 900px) {
+  .app-shell .timeline-empty {
+    min-height: 92px;
+  }
+
+  .app-shell .resource-tabs button,
+  .app-shell :is(.suggestion-list button, .path-complete-toggle, .path-resource-action) {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 560px) {
+  .app-shell .chat-log {
+    height: auto;
+    max-height: 35dvh;
+    padding-block: 16px;
+  }
+
+  .app-shell .tutor-main .panel-heading {
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .app-shell .tutor-log {
+    min-height: 0;
+    padding-block: 14px;
+  }
+
+  .app-shell .tutor-welcome {
+    margin-block: 10px;
+  }
+
+  .app-shell .workspace-bar,
+  .app-shell .result-hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-shell :is(.profile-layout, .tutor-layout, .studio-layout) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-shell .workspace-statuses {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+
+  .app-shell .studio-controls select,
+  .app-shell .studio-controls input {
+    min-width: 0;
+  }
+
+  .app-shell .tutor-answer,
+  .app-shell .student-question {
+    max-width: 100%;
+  }
+
+  .app-shell .path-list > li {
+    grid-template-columns: 32px minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .app-shell .path-marker {
+    width: 32px;
+    height: 32px;
+  }
+
+  .app-shell .path-list > li::before {
+    left: 15px;
+    top: 32px;
+  }
+
+  .app-shell .path-list > li article {
+    padding: 16px;
+  }
+
+  .app-shell :is(.resource-workspace, .resource-empty) {
+    min-height: 300px;
+  }
+}

@@ -192,6 +192,55 @@ test("global capture button opens the personal knowledge composer", async () => 
   expect(screen.getByRole("tab", { name: "快速笔记" })).toBeInTheDocument();
 });
 
+test("capture opened before folders load can save a draft once the destination arrives", async () => {
+  installApi();
+  const fallbackFetch = fetch;
+  let finishCourses!: (result: Response) => void;
+  const pendingCourses = new Promise<Response>((resolve) => { finishCourses = resolve; });
+  const nextAsset = { ...asset, id: "saved-draft", chunks: [], fileAvailable: false };
+  const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/courses") && !init?.method) return pendingCourses;
+    if (url.endsWith(`/courses/${course.id}/notes`)) return Promise.resolve(response(nextAsset, 201));
+    return fallbackFetch(input, init);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "打开添加知识" }));
+  fireEvent.click(screen.getByRole("tab", { name: "快速笔记" }));
+  fireEvent.change(screen.getByLabelText("资料标题"), { target: { value: asset.title } });
+  fireEvent.change(screen.getByLabelText("资料内容"), { target: { value: asset.content } });
+  const save = screen.getByRole("button", { name: "保存笔记" });
+  expect(save).toBeDisabled();
+  await act(async () => { finishCourses(response({ items: [course] })); });
+
+  expect(screen.getByRole("combobox")).toHaveValue(course.id);
+  expect(screen.getByLabelText("资料内容")).toHaveValue(asset.content);
+  expect(save).toBeEnabled();
+  fireEvent.click(save);
+  expect(await screen.findByRole("status")).toHaveTextContent("已入库");
+  expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/notes"))).toHaveLength(1);
+});
+
+test("the capture dialog can open folder creation when there are no folders", async () => {
+  installApi({ ...overview, courseCount: 0, assetCount: 0, knowledgeCount: 0, recentAssets: [], courses: [], topTags: [] }, []);
+  render(<App />);
+  await screen.findByRole("button", { name: "创建第一个文件夹" });
+  fireEvent.click(screen.getByRole("button", { name: "打开添加知识" }));
+  fireEvent.click(screen.getByRole("button", { name: "新建知识文件夹" }));
+  expect(screen.queryByRole("dialog", { name: "添加知识" })).not.toBeInTheDocument();
+  expect(await screen.findByText("创建知识文件夹")).toBeVisible();
+});
+
+test("using the main folder navigation from a folder detail returns to the directory", async () => {
+  installApi();
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: /数据结构.*份资料/ }));
+  await screen.findByText("文件夹资料");
+  fireEvent.click(screen.getByRole("button", { name: "知识文件夹" }));
+  expect(await screen.findByRole("button", { name: "打开文件夹" })).toBeVisible();
+});
+
 test("viewing a just-saved asset ignores a late response from the previous asset", async () => {
   installApi();
   const fallbackFetch = fetch;

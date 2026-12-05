@@ -2,6 +2,7 @@ import {
   AlertCircle,
   ArrowRight,
   BookOpen,
+  FolderClosed,
   FolderPlus,
   LoaderCircle,
   Pencil,
@@ -136,7 +137,7 @@ export default function CoursesPage({
     <div className="page-stack courses-page">
       <section className="knowledge-section-heading">
         <div>
-          <span className="eyebrow">COURSE SPACES</span>
+          <span className="eyebrow">PERSONAL COLLECTIONS</span>
           <h2>建立自己的知识文件夹</h2>
           <p>每个文件夹独立存放资料、照片、笔记和提取出的知识点。</p>
         </div>
@@ -261,13 +262,9 @@ export default function CoursesPage({
         <section className="course-card-grid">
           {courses.map((course) => (
             <article className="course-card" key={course.id}>
-              <span
-                className="course-color"
-                style={{ background: course.color }}
-              />
               <div className="course-card-top">
-                <span className="course-monogram">
-                  {course.title.slice(0, 1)}
+                <span className="course-monogram" aria-hidden="true">
+                  <FolderClosed size={22} strokeWidth={1.6} />
                 </span>
                 <span>{formatDate(course.updatedAt)}</span>
               </div>

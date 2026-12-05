@@ -24,6 +24,7 @@ from .tenancy import DEFAULT_WORKSPACE_ID
 
 SESSION_COOKIE = "learnflow_session"
 SESSION_TTL = timedelta(days=7)
+REMEMBER_SESSION_TTL = timedelta(days=30)
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -78,6 +79,7 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=128)
+    remember: bool = False
 
     @field_validator("email", mode="before")
     @classmethod
@@ -209,13 +211,16 @@ class AuthManager:
         db_path: Path,
         *,
         session_ttl: timedelta = SESSION_TTL,
+        remember_session_ttl: timedelta = REMEMBER_SESSION_TTL,
     ):
         self.db_path = db_path
         self.session_ttl = session_ttl
+        self.remember_session_ttl = remember_session_ttl
         self._lock = RLock()
         self._connection: sqlite3.Connection | None = None
         self.login_limiter = LoginRateLimiter()
         self.register_limiter = LoginRateLimiter(limit=20, window_seconds=3600)
+        self.register_ip_limiter = LoginRateLimiter(limit=100, window_seconds=3600)
 
     def initialize(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -416,6 +421,7 @@ class AuthManager:
             user_id=row["id"],
             workspace_id=row["workspace_id"],
             ip_address=ip_address,
+            remember=request.remember,
         )
         self.audit(
             workspace_id=row["workspace_id"],
@@ -432,11 +438,13 @@ class AuthManager:
         user_id: str,
         workspace_id: str,
         ip_address: str | None,
+        remember: bool = False,
     ) -> SessionResult:
         token = secrets.token_urlsafe(32)
         token_hash = _token_hash(token)
         now_dt = datetime.now(UTC)
-        expires_dt = now_dt + self.session_ttl
+        session_ttl = self.remember_session_ttl if remember else self.session_ttl
+        expires_dt = now_dt + session_ttl
         now = now_dt.isoformat()
         expires_at = expires_dt.isoformat()
         with self._lock, self.connection:

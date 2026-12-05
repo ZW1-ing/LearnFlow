@@ -147,6 +147,23 @@ test("knowledge search explains when nothing matches", async () => {
   ).toBeInTheDocument();
 });
 
+test("changing the tag immediately hides links from the previous search", async () => {
+  let resolveFiltered!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: [chunk] }))
+    .mockImplementationOnce(() => new Promise<Response>((resolve) => {
+      resolveFiltered = resolve;
+    })));
+  render(<KnowledgePage initialQuery="队列" tags={["机器学习"]} onOpenAsset={vi.fn()} />);
+
+  expect(await screen.findByRole("button", { name: "打开来源" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "机器学习" }));
+  expect(screen.getByRole("button", { name: "机器学习" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByRole("button", { name: "打开来源" })).not.toBeInTheDocument();
+  resolveFiltered(Response.json({ items: [] }));
+  expect(await screen.findByText("没有找到匹配内容，试试更短的关键词或更换标签。")).toBeInTheDocument();
+});
+
 test("asset detail fetches and shows original content plus extracted chunks", async () => {
   const fetchMock = vi.fn().mockResolvedValue(
     new Response(JSON.stringify(asset), {

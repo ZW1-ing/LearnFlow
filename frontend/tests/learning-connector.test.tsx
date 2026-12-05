@@ -80,6 +80,72 @@ async function expandCourse(article: HTMLElement) {
   });
 }
 
+test("import submits only the files and link note the user selected", async () => {
+  const document = { id: "one", name: "复习资料.pdf", extension: ".pdf", sizeBytes: 2048, supported: true, excludedReason: null };
+  const course: LearningPreviewCourse = {
+    id: "selective", title: "附件选择课程", teacher: "",
+    documents: [
+      document,
+      { ...document, id: "two", name: "不需要的讲义.pdf" },
+      { ...document, id: "unavailable", name: "未开放下载.docx", extension: ".docx", supported: false, excludedReason: "download_not_allowed" },
+    ],
+    videoLinks: ["https://mooc1.chaoxing.com/course/1"],
+  };
+  let submitted: unknown;
+  await openMaterialsPreview([course], async (url, preview, init) => {
+    if (url.endsWith("/documents")) return json({ ...preview, totalDocuments: 3, totalVideoLinks: 1, totalBytes: 4096 });
+    if (url.endsWith("/learning/imports")) {
+      submitted = JSON.parse(String(init?.body));
+      return json({ detail: "stop_after_payload" }, 422);
+    }
+    return json({ detail: "not_found" }, 404);
+  });
+  const article = articleFor(course.title);
+  expect(await screen.findByText(/1 \/ 1 门资料已读取 · 2 份可导入文档/)).toBeVisible();
+  fireEvent.click(within(article).getByRole("checkbox", { name: `选择课程 ${course.title}` }));
+  await expandCourse(article);
+  expect(within(article).getByRole("checkbox", { name: "导入文件 复习资料.pdf" })).toBeChecked();
+  expect(within(article).queryByRole("checkbox", { name: /未开放下载/ })).not.toBeInTheDocument();
+  fireEvent.click(within(article).getByRole("checkbox", { name: "导入文件 复习资料.pdf" }));
+  fireEvent.click(within(article).getByRole("checkbox", { name: "导入文件 不需要的讲义.pdf" }));
+  fireEvent.click(within(article).getByRole("checkbox", { name: "保留视频链接笔记" }));
+  fireEvent.click(screen.getByRole("button", { name: "下一步：设置文件夹" }));
+  expect(screen.getByRole("button", { name: "确认导入" })).toBeDisabled();
+  expect(screen.getByText(/没有选中可导入的文档或视频链接/)).toBeVisible();
+  expect(submitted).toBeUndefined();
+  fireEvent.click(screen.getByRole("button", { name: "上一步" }));
+  const returnedArticle = articleFor(course.title);
+  await expandCourse(returnedArticle);
+  fireEvent.click(within(returnedArticle).getByRole("checkbox", { name: "导入文件 复习资料.pdf" }));
+  fireEvent.click(screen.getByRole("button", { name: "下一步：设置文件夹" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认导入" }));
+  await waitFor(() => expect(submitted).toEqual({
+    previewId: "queued-preview",
+    mappings: [{
+      previewCourseId: course.id, mode: "new", folderTitle: course.title,
+      selectedDocumentIds: ["one"], includeVideoLinks: false,
+    }],
+  }));
+});
+
+test("an expired preview at import prompts the user to read the current account's courses", async () => {
+  const course: LearningPreviewCourse = {
+    id: "old-course", title: "旧会话课程", teacher: "", videoLinks: [],
+    documents: [{ id: "handout", name: "讲义.pdf", extension: ".pdf", sizeBytes: 1024, supported: true, excludedReason: null }],
+  };
+  await openMaterialsPreview([course], async (url, preview) => {
+    if (url.endsWith("/documents")) return json(preview);
+    return json({ detail: "session_expired" }, 403);
+  });
+  await screen.findByText(/1 \/ 1 门资料已读取/);
+  fireEvent.click(screen.getByRole("checkbox", { name: `选择课程 ${course.title}` }));
+  fireEvent.click(screen.getByRole("button", { name: "下一步：设置文件夹" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认导入" }));
+  expect(await screen.findByText(/学习通会话已过期/)).toBeVisible();
+  expect(await screen.findByRole("button", { name: "读取课程资料" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "确认导入" })).not.toBeInTheDocument();
+});
+
 test("automatically reads every course sequentially, keeps failures visible, and retries only failed courses on request", async () => {
   const empty: LearningPreviewCourse = { id: "empty", title: "空目录课程", teacher: "", documents: [], videoLinks: [], contentsLoaded: false };
   const failed: LearningPreviewCourse = { ...empty, id: "failed", title: "暂时失败课程" };
@@ -104,7 +170,7 @@ test("automatically reads every course sequentially, keeps failures visible, and
   await waitFor(() => expect(requested).toEqual(["empty"]));
   expect(articleFor(empty.title)).toHaveTextContent("正在读取课程资料");
   expect(articleFor(failed.title)).toHaveTextContent("等待读取");
-  expect(within(articleFor(empty.title)).getByRole("checkbox")).toBeDisabled();
+  expect(within(articleFor(empty.title)).getByRole("checkbox", { name: /^选择课程 / })).toBeDisabled();
 
   await act(async () => {
     firstRead.resolve(json({ ...preview, courses: [{ ...empty, contentsLoaded: true }, failed, populated] }));
@@ -124,7 +190,7 @@ test("automatically reads every course sequentially, keeps failures visible, and
   await expandCourse(articleFor(populated.title));
   expect(within(articleFor(populated.title)).getByText(document.name)).toBeVisible();
   expect(screen.getByText(/已处理 3 \/ 3 门/)).toHaveTextContent("失败 1 门");
-  expect(within(articleFor(populated.title)).getByRole("checkbox")).not.toBeChecked();
+  expect(within(articleFor(populated.title)).getByRole("checkbox", { name: /^选择课程 / })).not.toBeChecked();
   await expandCourse(articleFor(failed.title));
   expect(requested).toEqual(["empty", "failed", "populated"]);
   expect(within(articleFor(failed.title)).getByRole("alert")).toBeVisible();
@@ -209,10 +275,10 @@ test("automatically refreshes cached Materials and preserves selections and edit
   const newCourse = articleFor(unread.title);
   await waitFor(() => expect(requested).toHaveLength(1));
   expect(requested[0]).toContain("/remote-existing/documents");
-  fireEvent.click(within(oldCourse).getByRole("checkbox"));
+  fireEvent.click(within(oldCourse).getByRole("checkbox", { name: /^选择课程 / }));
   expect(within(newCourse).getByText(/资料尚未读取/)).toBeInTheDocument();
   expect(newCourse.textContent).not.toMatch(/0\s*份可导入文档/);
-  expect(within(oldCourse).getByRole("checkbox")).toBeChecked();
+  expect(within(oldCourse).getByRole("checkbox", { name: /^选择课程 / })).toBeChecked();
   await expandCourse(newCourse);
   fireEvent.click(screen.getByRole("button", { name: "下一步：设置文件夹" }));
   fireEvent.change(screen.getByRole("combobox", { name: "高等数学 导入方式" }), { target: { value: "new" } });
@@ -246,8 +312,8 @@ test("automatically refreshes cached Materials and preserves selections and edit
   await expandCourse(articleFor(previous.title));
   expect(within(articleFor(previous.title)).getByText("最新高数.pdf")).toBeVisible();
   expect(within(articleFor(previous.title)).queryByText("高数.pdf")).not.toBeInTheDocument();
-  expect(within(articleFor(previous.title)).getByRole("checkbox")).toBeChecked();
-  expect(within(updatedCourse).getByRole("checkbox")).not.toBeChecked();
+  expect(within(articleFor(previous.title)).getByRole("checkbox", { name: /^选择课程 / })).toBeChecked();
+  expect(within(updatedCourse).getByRole("checkbox", { name: /^选择课程 / })).not.toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: "下一步：设置文件夹" }));
   expect(screen.getByRole("textbox", { name: "高等数学 新文件夹名称" })).toHaveValue("我的最新高数资料");
   expect(requested).toHaveLength(2);
@@ -350,20 +416,20 @@ test("a failed cached refresh keeps the original resources and selection visible
     });
   });
   await waitFor(() => expect(requested).toEqual(["cached"]));
-  fireEvent.click(within(articleFor(cached.title)).getByRole("checkbox"));
+  fireEvent.click(within(articleFor(cached.title)).getByRole("checkbox", { name: /^选择课程 / }));
   await act(async () => { cachedRead.resolve(json({ detail: "upstream_timeout" }, 504)); });
   await waitFor(() => expect(requested).toEqual(["cached", "next"]));
   await expandCourse(articleFor(cached.title));
   expect(articleFor(cached.title)).toHaveTextContent("刷新失败，缓存资料可能已过期");
   expect(within(articleFor(cached.title)).getByRole("alert")).toHaveTextContent("读取学习通资料超时");
   expect(within(articleFor(cached.title)).getByText("上次的课件.pdf")).toBeVisible();
-  expect(within(articleFor(cached.title)).getByRole("checkbox")).toBeChecked();
+  expect(within(articleFor(cached.title)).getByRole("checkbox", { name: /^选择课程 / })).toBeChecked();
   expect(props.onImported).not.toHaveBeenCalled();
   fireEvent.click(within(articleFor(cached.title)).getByRole("button", { name: "重试读取" }));
   expect(await within(articleFor(cached.title)).findByText("最新课件.pdf")).toBeVisible();
   expect(articleFor(cached.title)).not.toHaveTextContent("可能已过期");
   expect(within(articleFor(cached.title)).queryByRole("alert")).not.toBeInTheDocument();
-  expect(within(articleFor(cached.title)).getByRole("checkbox")).toBeChecked();
+  expect(within(articleFor(cached.title)).getByRole("checkbox", { name: /^选择课程 / })).toBeChecked();
   expect(requested).toEqual(["cached", "next", "cached"]);
 });
 
@@ -392,8 +458,8 @@ test.each([false, true])("mapping blocks a selected failed cached refresh until 
     requested.push(id);
     return id === "other" ? otherRead.promise : requested.length === 1 ? firstRead.promise : retryRead.promise;
   }, [existingCourse]);
-  fireEvent.click(within(articleFor(cached.title)).getByRole("checkbox"));
-  if (selectOther) fireEvent.click(within(articleFor(other.title)).getByRole("checkbox"));
+  fireEvent.click(within(articleFor(cached.title)).getByRole("checkbox", { name: /^选择课程 / }));
+  if (selectOther) fireEvent.click(within(articleFor(other.title)).getByRole("checkbox", { name: /^选择课程 / }));
   fireEvent.click(screen.getByRole("button", { name: "下一步：设置文件夹" }));
   expect(mappingFor(cached.title)).toHaveTextContent("正在读取课程资料");
   if (selectOther) expect(mappingFor(other.title)).toHaveTextContent("等待读取");
@@ -463,7 +529,7 @@ test.each([
     }
     return url.includes("/selected-cache/") ? selectedRead.promise : otherRead.promise;
   });
-  fireEvent.click(within(articleFor(cached.title)).getByRole("checkbox"));
+  fireEvent.click(within(articleFor(cached.title)).getByRole("checkbox", { name: /^选择课程 / }));
   fireEvent.click(screen.getByRole("button", { name: "下一步：设置文件夹" }));
   fireEvent.change(screen.getByRole("textbox", { name: "所选课程 新文件夹名称" }), { target: { value: "保留的文件夹名称" } });
   await act(async () => { selectedRead.resolve(json({ ...preview, totalDocuments: 1, courses: [refreshed, other] })); });
@@ -483,15 +549,15 @@ test.each([
     expect(imports).toEqual([]);
   }
   fireEvent.click(screen.getByRole("button", { name: "上一步" }));
-  const checkbox = within(articleFor(cached.title)).getByRole("checkbox");
+  const checkbox = within(articleFor(cached.title)).getByRole("checkbox", { name: /^选择课程 / });
   expect(checkbox).toBeChecked();
   expect(checkbox).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "下一步：设置文件夹" }));
   expect(screen.getByRole("textbox", { name: "所选课程 新文件夹名称" })).toHaveValue("保留的文件夹名称");
   fireEvent.click(screen.getByRole("button", { name: "上一步" }));
-  fireEvent.click(within(articleFor(cached.title)).getByRole("checkbox"));
-  expect(within(articleFor(cached.title)).getByRole("checkbox")).not.toBeChecked();
-  fireEvent.click(within(articleFor(other.title)).getByRole("checkbox"));
+  fireEvent.click(within(articleFor(cached.title)).getByRole("checkbox", { name: /^选择课程 / }));
+  expect(within(articleFor(cached.title)).getByRole("checkbox", { name: /^选择课程 / })).not.toBeChecked();
+  fireEvent.click(within(articleFor(other.title)).getByRole("checkbox", { name: /^选择课程 / }));
   fireEvent.click(screen.getByRole("button", { name: "下一步：设置文件夹" }));
   expect(screen.queryByRole("textbox", { name: "所选课程 新文件夹名称" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "确认导入" })).toBeEnabled();
@@ -514,8 +580,8 @@ test("mapping counts only non-skipped current importable selections before enabl
     }
     return url.includes("/empty-after-refresh/") ? selectedRead.promise : json({ ...original, courses: [emptied, other] });
   });
-  fireEvent.click(within(articleFor(cached.title)).getByRole("checkbox"));
-  fireEvent.click(within(articleFor(other.title)).getByRole("checkbox"));
+  fireEvent.click(within(articleFor(cached.title)).getByRole("checkbox", { name: /^选择课程 / }));
+  fireEvent.click(within(articleFor(other.title)).getByRole("checkbox", { name: /^选择课程 / }));
   fireEvent.click(screen.getByRole("button", { name: "下一步：设置文件夹" }));
   await act(async () => { selectedRead.resolve(json({ ...preview, courses: [emptied, other] })); });
   await screen.findByText(/已处理 2 \/ 2 门/);
@@ -540,8 +606,8 @@ test("skipping a failed cached course allows the other freshly read course to be
   await openMaterialsPreview([cached, available], async (url, original) =>
     url.includes("/failed-cache/") ? failedRead.promise : json(original)
   );
-  fireEvent.click(within(articleFor(cached.title)).getByRole("checkbox"));
-  fireEvent.click(within(articleFor(available.title)).getByRole("checkbox"));
+  fireEvent.click(within(articleFor(cached.title)).getByRole("checkbox", { name: /^选择课程 / }));
+  fireEvent.click(within(articleFor(available.title)).getByRole("checkbox", { name: /^选择课程 / }));
   fireEvent.click(screen.getByRole("button", { name: "下一步：设置文件夹" }));
   await act(async () => { failedRead.resolve(json({ detail: "upstream_timeout" }, 504)); });
   await screen.findByText(/已处理 2 \/ 2 门/);
@@ -813,11 +879,12 @@ test("disabled connector explains why the action is unavailable", async () => {
   ).toBeInTheDocument();
 });
 
-test("ZIP fallback opens a preview even when the connector is disabled", async () => {
+test("ZIP fallback can import chosen files and correctly returns to the disabled state", async () => {
   const remoteReads: string[] = [];
+  let submitted: unknown;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith("/learning/chaoxing/status")) {
         return json({ enabled: false, connection: null });
@@ -840,6 +907,14 @@ test("ZIP fallback opens a preview even when the connector is disabled", async (
                     supported: true,
                     excludedReason: null,
                   },
+                  {
+                    id: "zip-notes",
+                    name: "图论.md",
+                    extension: ".md",
+                    sizeBytes: 20,
+                    supported: true,
+                    excludedReason: null,
+                  },
                 ],
                 videoLinks: [],
               },
@@ -852,14 +927,18 @@ test("ZIP fallback opens a preview even when the connector is disabled", async (
                 contentsLoaded: false,
               },
             ],
-            totalDocuments: 1,
+            totalDocuments: 2,
             totalVideoLinks: 0,
-            totalBytes: 20,
+            totalBytes: 40,
             generatedAt: "2026-11-22T10:00:00Z",
             expiresAt: "2026-11-22T10:30:00Z",
           },
           201,
         );
+      }
+      if (url.endsWith("/learning/imports")) {
+        submitted = JSON.parse(String(init?.body));
+        return json({ detail: "stop_after_payload" }, 422);
       }
       remoteReads.push(url);
       return json({ detail: "not_found" }, 404);
@@ -888,8 +967,22 @@ test("ZIP fallback opens a preview even when the connector is disabled", async (
   expect(within(articleFor("离散数学")).getByText("集合.md")).toBeVisible();
   expect(within(articleFor("离线空目录")).getByText("此课程的资料目录为空")).toBeVisible();
   expect(screen.queryByRole("button", { name: /^(读取资料|刷新资料|刷新全部资料|重试读取)$/ })).not.toBeInTheDocument();
-  fireEvent.click(within(articleFor("离散数学")).getByRole("checkbox"));
+  fireEvent.click(within(articleFor("离散数学")).getByRole("checkbox", { name: /^选择课程 / }));
+  fireEvent.click(within(articleFor("离散数学")).getByRole("checkbox", { name: "导入文件 图论.md" }));
   fireEvent.click(screen.getByRole("button", { name: "下一步：设置文件夹" }));
   expect(screen.getByRole("textbox", { name: "离散数学 新文件夹名称" })).toHaveValue("离散数学");
+  fireEvent.click(screen.getByRole("button", { name: "确认导入" }));
+  await waitFor(() => expect(submitted).toEqual({
+    previewId: "zip-preview",
+    mappings: [{
+      previewCourseId: "zip-course", mode: "new", folderTitle: "离散数学",
+      selectedDocumentIds: ["zip-file"],
+    }],
+  }));
+  await screen.findByText(/stop_after_payload/);
+  fireEvent.click(screen.getByRole("button", { name: "上一步" }));
+  fireEvent.click(screen.getByRole("button", { name: "返回" }));
+  expect(await screen.findByText("学习通在线连接未开启")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "读取课程资料" })).not.toBeInTheDocument();
   expect(remoteReads).toEqual([]);
 });

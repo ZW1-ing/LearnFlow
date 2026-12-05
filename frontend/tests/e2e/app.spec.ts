@@ -543,7 +543,7 @@ for (const viewport of [
     await dialog.getByRole("button", { name: "读取课程资料" }).click();
     const existing = dialog.locator(".learning-course-option").filter({ hasText: "高等数学" });
     const current = dialog.locator(".learning-course-option").filter({ hasText: "C++程序设计" });
-    await existing.getByRole("checkbox").check();
+    await existing.getByRole("checkbox", { name: "选择课程 高等数学" }).check();
     await expect.poll(() => reads).toEqual(["old-course"]);
     await expect(current).toContainText("资料尚未读取");
     await expect(current).not.toContainText("0 份可导入文档");
@@ -566,8 +566,8 @@ for (const viewport of [
     await expect(failedCourse.getByRole("alert")).toHaveCount(0);
     await expect(failedCourse).toContainText("资料目录为空");
     expect(reads).toEqual(["old-course", "empty", "failed", "100:200", "failed"]);
-    await expect(existing.getByRole("checkbox")).toBeChecked();
-    await expect(current.getByRole("checkbox")).not.toBeChecked();
+    await expect(existing.getByRole("checkbox", { name: "选择课程 高等数学" })).toBeChecked();
+    await expect(current.getByRole("checkbox", { name: "选择课程 C++程序设计" })).not.toBeChecked();
     expect(importRequests).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     expect(await current.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
@@ -579,6 +579,7 @@ for (const viewport of [
     await page.setViewportSize(viewport);
     await registerAccount(page);
     let loginPolls = 0;
+    let submittedImport: unknown;
     await page.route("**/api/learning/**", async (route) => {
       const request = route.request();
       const url = new URL(request.url());
@@ -646,13 +647,21 @@ for (const viewport of [
                     supported: true,
                     excludedReason: null,
                   },
+                  {
+                    id: "appendix-e2e",
+                    name: "附录.pdf",
+                    extension: ".pdf",
+                    sizeBytes: 1024,
+                    supported: true,
+                    excludedReason: null,
+                  },
                 ],
                 videoLinks: ["https://mooc1.chaoxing.com/video/1.mp4"],
               },
             ],
-            totalDocuments: 1,
+            totalDocuments: 2,
             totalVideoLinks: 1,
-            totalBytes: 2048,
+            totalBytes: 3072,
             generatedAt: new Date().toISOString(),
             expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
           },
@@ -660,13 +669,14 @@ for (const viewport of [
         );
       }
       if (path.endsWith("/learning/imports") && request.method() === "POST") {
+        submittedImport = request.postDataJSON();
         return fulfill(
           {
             id: "job-e2e",
             previewId: "preview-e2e",
             status: "queued",
             progress: 0,
-            totalItems: 2,
+            totalItems: 1,
             completedItems: 0,
             failedItems: 0,
             skippedItems: 0,
@@ -687,8 +697,8 @@ for (const viewport of [
             previewId: "preview-e2e",
             status: "completed",
             progress: 100,
-            totalItems: 2,
-            completedItems: 2,
+            totalItems: 1,
+            completedItems: 1,
             failedItems: 0,
             skippedItems: 0,
             cancelRequested: false,
@@ -734,11 +744,22 @@ for (const viewport of [
       timeout: 10_000,
     });
     await dialog.getByRole("checkbox", { name: /高等数学/ }).check();
+    await dialog.getByText("查看文件清单", { exact: true }).click();
+    await dialog.getByRole("checkbox", { name: "导入文件 附录.pdf" }).uncheck();
+    await dialog.getByRole("checkbox", { name: "保留视频链接笔记" }).uncheck();
     await dialog.getByRole("button", { name: "下一步：设置文件夹" }).click();
     await dialog.getByRole("button", { name: "确认导入" }).click();
     await expect(
       dialog.getByRole("heading", { name: "导入完成" }),
     ).toBeVisible({ timeout: 10_000 });
+    expect(submittedImport).toMatchObject({
+      previewId: "preview-e2e",
+      mappings: [{
+        previewCourseId: "course-e2e",
+        selectedDocumentIds: ["file-e2e"],
+        includeVideoLinks: false,
+      }],
+    });
     await dialog.getByRole("button", { name: "查看导入资料" }).click();
     await expect(dialog).not.toBeVisible();
 
