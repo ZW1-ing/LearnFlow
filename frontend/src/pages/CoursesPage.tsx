@@ -3,6 +3,7 @@ import {
   ArrowRight,
   BookOpen,
   FolderClosed,
+  FolderOpen,
   FolderPlus,
   LoaderCircle,
   Pencil,
@@ -135,7 +136,24 @@ export default function CoursesPage({
 
   return (
     <div className="page-stack courses-page">
-      <section className="knowledge-section-heading">
+      <section className="knowledge-section-heading library-collection-hero">
+        <svg className="library-collection-art" viewBox="0 0 190 108" fill="none" aria-hidden="true" focusable="false">
+          <g stroke="currentColor" strokeWidth=".85" opacity=".52">
+            <path d="M6 78h26l27 18h61l17-10h38M124 12h29l18 11h13M14 63l10-17h21" strokeDasharray="3 4" />
+            <path d="M10 38v10m-5-5h10m149 36v8m-4-4h8M71 13v8m-4-4h8" />
+          </g>
+          <g transform="matrix(1 -.34 .58 .71 23 51)" stroke="currentColor" strokeLinejoin="round">
+            <path d="M0 10h27l10 8h71v55H0Z" fill="#23403c" strokeOpacity=".58" />
+            <path d="M7 5h26l9 9h72v56H7Z" fill="#213a37" strokeOpacity=".72" />
+            <g className="library-collection-front">
+              <path d="M17 28h106l-9 44H7Z" fill="#2c4943" />
+              <path d="M31 42h46m-50 8h32m-35 8h17" strokeLinecap="round" strokeOpacity=".74" />
+              <path d="m98 46 9-3 7 3-9 4z" fill="currentColor" fillOpacity=".35" />
+            </g>
+          </g>
+          <circle cx="6" cy="78" r="2" fill="currentColor" />
+          <circle cx="184" cy="23" r="2" fill="currentColor" />
+        </svg>
         <div>
           <span className="eyebrow">PERSONAL COLLECTIONS</span>
           <h2>建立自己的知识文件夹</h2>
@@ -263,8 +281,9 @@ export default function CoursesPage({
           {courses.map((course) => (
             <article className="course-card" key={course.id}>
               <div className="course-card-top">
-                <span className="course-monogram" aria-hidden="true">
-                  <FolderClosed size={22} strokeWidth={1.6} />
+                <span className="course-monogram course-folder-mark" aria-hidden="true">
+                  <FolderClosed className="course-folder-closed" size={22} strokeWidth={1.6} />
+                  <FolderOpen className="course-folder-open" size={22} strokeWidth={1.6} />
                 </span>
                 <span>{formatDate(course.updatedAt)}</span>
               </div>
@@ -326,11 +345,11 @@ export default function CoursesPage({
                   </dl>
                   <div className="course-card-actions">
                     <button
-                      className="secondary-button"
+                      className="secondary-button course-card-open library-action"
                       onClick={() => onOpen(course.id)}
                     >
                       打开文件夹
-                      <ArrowRight size={15} />
+                      <ArrowRight className="library-direction-icon" size={15} aria-hidden="true" />
                     </button>
                     {onUpdate ? (
                       <button

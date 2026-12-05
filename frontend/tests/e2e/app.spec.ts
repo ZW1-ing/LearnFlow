@@ -75,7 +75,7 @@ test("home page loads without missing static resources", async ({ page }) => {
   expect(failures).toEqual([]);
 });
 
-test("dashboard motion can be paused persistently and respects reduced motion", async ({ page }) => {
+test("workspace motion follows navigation, pause and reduced motion", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await registerAccount(page);
   await navigate(page, "知识首页");
@@ -86,6 +86,9 @@ test("dashboard motion can be paused persistently and respects reduced motion", 
   await page.getByRole("button", { name: "暂停动效" }).press("Space");
   await expect(page.getByRole("button", { name: "播放动效" })).toBeFocused();
   await expect.poll(animationCount).toBe(0);
+  await navigate(page, "知识文件夹");
+  await expect(page.getByRole("button", { name: "播放动效" })).toBeVisible();
+  await expect(page.locator('.workspace-page[data-page="courses"]')).toHaveCSS("animation-name", "none");
   await page.reload();
   const play = page.getByRole("button", { name: "播放动效" });
   await expect(play).toBeVisible();
@@ -93,8 +96,20 @@ test("dashboard motion can be paused persistently and respects reduced motion", 
   await play.press("Enter");
   await expect.poll(animationCount).toBeGreaterThan(0);
 
+  for (const [name, pageId] of [
+    ["知识文件夹", "courses"], ["知识库", "knowledge"], ["学习画像", "profile"],
+    ["智能生成", "studio"], ["学习计划", "path"], ["智能辅导", "tutor"], ["效果评估", "assessment"],
+  ]) {
+    await navigate(page, name);
+    const view = page.locator(`.workspace-page[data-page="${pageId}"]`);
+    await expect(view).toHaveCSS("animation-name", "workspace-appear");
+    await expect(page.getByRole("button", { name: "暂停动效" })).toBeVisible();
+  }
+
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(page.getByRole("button", { name: "暂停动效" })).toBeHidden();
+  await expect(page.locator('.workspace-page[data-page="assessment"]')).toHaveCSS("animation-name", "none");
+  await navigate(page, "知识首页");
   await expect.poll(animationCount).toBe(0);
   await expect(page.getByRole("textbox", { name: "搜索个人资料" })).toBeEditable();
 });

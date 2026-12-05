@@ -7,6 +7,8 @@ import "./workspace.css";
 import "./learnflow-design.css";
 import "./learning-design.css";
 import "./library-design.css";
+import "./study-motion.css";
+import "./workspace-motion.css";
 import "./auth-design.css";
 
 createRoot(document.getElementById("root")!).render(

@@ -1,0 +1,80 @@
+@media (prefers-reduced-motion: no-preference) {
+  /* Profile: grow the data shape from the center, leaving the reference axes still. */
+  .app-shell[data-motion="playing"] .radar > polygon:not([fill="none"]) {
+    transform-box: view-box;
+    transform-origin: center;
+    animation: study-radar-draw 380ms cubic-bezier(.2, .75, .25, 1);
+  }
+
+  .app-shell[data-motion="playing"] .radar > circle {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: study-radar-point 260ms ease-out;
+  }
+
+  .app-shell[data-motion="playing"] .profile-layout .chat-log > .chat-message:not(:first-child):last-child > p:not(.typing-line),
+  .app-shell[data-motion="playing"] .profile-layout .chat-log > .chat-message.student:has(+ .chat-message:last-child > .typing-line) > p,
+  .app-shell[data-motion="playing"] .tutor-log > .tutor-turn:last-child .student-question > p,
+  .app-shell[data-motion="playing"] .tutor-log > .tutor-turn:last-child .tutor-answer .markdown-body {
+    animation: study-message-arrive 240ms ease-out;
+  }
+
+  /* Studio and Path: move only the status marks and the measured progress. */
+  .app-shell[data-motion="playing"] .timeline-panel .run-dot {
+    animation: study-run-start 320ms ease-out;
+  }
+
+  .app-shell[data-motion="playing"] .agent-timeline > li[data-status="completed"] > .timeline-icon > svg > path,
+  .app-shell[data-motion="playing"] .path-list > li.completed > .path-marker > svg > path {
+    animation: study-check-draw 260ms ease-out;
+  }
+
+  .app-shell[data-motion="playing"] :is(.generation-overview .progress-track > span, .path-progress-bar > div) {
+    transition: width 360ms cubic-bezier(.2, .75, .25, 1);
+  }
+
+  /* Assessment: reveal measured mastery while keeping the scores legible. */
+  .app-shell[data-motion="playing"] .result-layout .score-ring > div > strong {
+    animation: study-score-settle 260ms ease-out;
+  }
+
+  .app-shell[data-motion="playing"] .result-layout .mastery-track > span {
+    transform-origin: left center;
+    animation: study-mastery-fill 400ms cubic-bezier(.2, .75, .25, 1);
+  }
+
+  @keyframes study-radar-draw {
+    from { opacity: .55; transform: scale(.76); }
+    to { opacity: 1; transform: scale(1); }
+  }
+
+  @keyframes study-radar-point {
+    from { opacity: .55; transform: scale(.55); }
+    to { opacity: 1; transform: scale(1); }
+  }
+
+  @keyframes study-message-arrive {
+    from { opacity: .72; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  @keyframes study-run-start {
+    from { box-shadow: 0 0 0 0 var(--study-highlight); }
+    to { box-shadow: 0 0 0 4px var(--study-highlight); }
+  }
+
+  @keyframes study-check-draw {
+    from { stroke-dasharray: 24; stroke-dashoffset: 24; }
+    to { stroke-dasharray: 24; stroke-dashoffset: 0; }
+  }
+
+  @keyframes study-score-settle {
+    from { transform: scale(.94); }
+    to { transform: scale(1); }
+  }
+
+  @keyframes study-mastery-fill {
+    from { transform: scaleX(.16); }
+    to { transform: scaleX(1); }
+  }
+}

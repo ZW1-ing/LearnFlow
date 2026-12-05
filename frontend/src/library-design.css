@@ -115,7 +115,7 @@
   overflow-wrap: anywhere;
 }
 
-.app-shell .knowledge-filter button:hover:not([aria-pressed="true"]) {
+.app-shell .knowledge-filter button:is(:focus-visible, :active):not([aria-pressed="true"]) {
   border-color: var(--lf-muted);
   background: var(--library-inset);
 }
@@ -192,12 +192,29 @@
   text-align: left;
 }
 
-.app-shell :is(.knowledge-result-footer button, .folder-knowledge-list button, .knowledge-back):hover {
+.app-shell :is(.knowledge-result-footer button, .folder-knowledge-list button, .knowledge-back):is(:focus-visible, :active) {
   border-color: var(--lf-accent);
   background: var(--library-focus);
 }
 
 .app-shell .courses-page > .knowledge-section-heading:first-child { gap: 17px; align-items: center; }
+.app-shell .library-collection-hero {
+  position: relative;
+  isolation: isolate;
+}
+
+.library-collection-art {
+  position: absolute;
+  z-index: -1;
+  inset: 0 clamp(205px, 25%, 295px) 0 auto;
+  width: clamp(118px, 17%, 192px);
+  height: auto;
+  margin: auto 0;
+  color: #82b8ab;
+  opacity: .67;
+  pointer-events: none;
+}
+
 .app-shell .courses-page .knowledge-section-actions { flex-wrap: wrap; }
 .app-shell .course-card-grid { gap: clamp(12px, 1.7vw, 18px); }
 
@@ -206,7 +223,6 @@
   padding: clamp(15px, 2vw, 20px);
 }
 
-.app-shell .course-card:hover { border-color: color-mix(in srgb, var(--lf-muted) 65%, var(--lf-line)); }
 .app-shell .course-card-top { color: var(--lf-muted); font-size: 12px; }
 
 .app-shell :is(.course-card, .course-detail-hero) .course-monogram,
@@ -245,11 +261,10 @@
   background: var(--lf-panel);
 }
 
-.app-shell .course-delete:hover { border-color: #92565d; color: var(--library-danger); }
-.app-shell .course-rename:hover { border-color: var(--lf-accent); color: var(--lf-accent); }
+.app-shell :is(.courses-page, .course-detail-page) .course-delete:is(:focus-visible, :active) { border-color: #92565d; color: var(--library-danger); }
+.app-shell .courses-page .course-rename:is(:focus-visible, :active) { border-color: var(--lf-accent); color: var(--lf-accent); }
 .app-shell .course-detail-hero > div, .app-shell .asset-detail-hero > div { min-width: 0; }
 .app-shell .course-detail-hero .primary-button { background: var(--lf-accent); color: var(--lf-on-accent); }
-.app-shell .course-detail-hero .primary-button:hover { background: #c7f9d0; }
 .app-shell .course-detail-meta { margin-top: 12px; }
 .app-shell .course-detail-page .knowledge-section-heading h2 { font-size: clamp(18px, 2.5vw, 24px); }
 .app-shell .course-detail-page .knowledge-section-heading.compact-heading { align-items: center; flex-direction: row; }
@@ -294,6 +309,101 @@
 .app-shell .asset-image-viewer { background: var(--lf-bg); color: var(--lf-ink); }
 .app-shell .asset-detail-tags p, .app-shell .asset-no-chunks { color: var(--lf-muted); font-size: 13px; }
 .app-shell .asset-chunk-list article { background: var(--library-inset); border-color: var(--lf-line); }
+
+.app-shell .course-folder-mark > svg { grid-area: 1 / 1; }
+.app-shell .course-folder-closed { opacity: var(--library-folder-closed, 1); }
+.app-shell .course-folder-open { opacity: var(--library-folder-open, 0); }
+.app-shell .course-card:has(.course-card-open:is(:focus-visible, :active)) {
+  --library-folder-open: 1;
+  --library-folder-closed: 0;
+  --library-folder-shift: 0px;
+  border-color: #669586;
+}
+
+.app-shell .library-action-back { --library-arrow-direction: -3px; }
+.app-shell .library-action:is(:focus-visible, :active) {
+  --library-arrow-shift: var(--library-arrow-direction, 3px);
+}
+
+/* Keep the hit area fixed, even when the action's icon moves. */
+.app-shell .library-action.secondary-button:hover { transform: none; }
+.library-direction-icon { flex-shrink: 0; }
+
+@media (hover: hover) and (pointer: fine) {
+  .app-shell .knowledge-filter button:hover:not([aria-pressed="true"]) {
+    border-color: var(--lf-muted);
+    background: var(--library-inset);
+  }
+  .app-shell :is(.knowledge-result-footer button, .folder-knowledge-list button, .knowledge-back):hover {
+    border-color: var(--lf-accent);
+    background: var(--library-focus);
+  }
+  .app-shell .course-card:has(.course-card-open:hover) {
+    --library-folder-open: 1;
+    --library-folder-closed: 0;
+    --library-folder-shift: 0px;
+    border-color: #669586;
+  }
+  .app-shell :is(.courses-page, .course-detail-page) .course-delete:hover { border-color: #92565d; color: var(--library-danger); }
+  .app-shell .courses-page .course-rename:hover { border-color: var(--lf-accent); color: var(--lf-accent); }
+  .app-shell .course-detail-hero .primary-button:hover { background: #c7f9d0; }
+  .app-shell .library-action:hover { --library-arrow-shift: var(--library-arrow-direction, 3px); }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .app-shell .knowledge-filter button:hover:not([aria-pressed="true"], :focus-visible, :active) {
+    border-color: var(--lf-line);
+    background: var(--lf-panel);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-shell[data-motion="playing"] :is(.course-card, .knowledge-filter button) {
+    transition: border-color 160ms ease, background-color 160ms ease;
+  }
+  .app-shell[data-motion="playing"] .course-folder-mark > svg {
+    transition: opacity 145ms ease, translate 145ms ease;
+  }
+  .app-shell[data-motion="playing"] .course-folder-open {
+    translate: 0 var(--library-folder-shift, 2px);
+  }
+  .app-shell[data-motion="playing"] .library-direction-icon {
+    translate: var(--library-arrow-shift, 0px) 0;
+    transition: translate 145ms ease-out;
+  }
+  .app-shell[data-motion="playing"] .library-entry-symbol {
+    animation: library-symbol-arrival 280ms ease-out both;
+  }
+  .app-shell[data-motion="playing"] .library-collection-front {
+    animation: library-symbol-arrival 360ms ease-out both;
+  }
+  .app-shell[data-motion="playing"] .knowledge-result-list > article:nth-of-type(-n + 6) {
+    animation: library-result-arrival 210ms ease-out var(--library-result-stagger, 0ms) both;
+  }
+  .knowledge-result-list > article:nth-of-type(2) { --library-result-stagger: 24ms; }
+  .knowledge-result-list > article:nth-of-type(3) { --library-result-stagger: 48ms; }
+  .knowledge-result-list > article:nth-of-type(4) { --library-result-stagger: 72ms; }
+  .knowledge-result-list > article:nth-of-type(5) { --library-result-stagger: 96ms; }
+  .knowledge-result-list > article:nth-of-type(6) { --library-result-stagger: 120ms; }
+}
+
+@keyframes library-symbol-arrival {
+  from { opacity: .55; translate: 0 4px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@keyframes library-result-arrival {
+  from { opacity: .84; translate: 0 4px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@media (max-width: 1060px) {
+  .library-collection-art { opacity: .3; }
+}
+
+@media (max-width: 760px) {
+  .library-collection-art { inset: -14px -15px auto auto; opacity: .23; }
+}
 
 /* Capture and editable folder fields. */
 .app-shell .capture-backdrop {

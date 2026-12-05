@@ -53,8 +53,8 @@ export default function AssetDetailPage({ assetId, onBack }: Props) {
   return (
     <div className="page-stack asset-detail">
       <nav className="asset-detail-toolbar" aria-label="资料导航">
-        <button className="secondary-button" type="button" onClick={onBack}>
-          <ArrowLeft size={18} />
+        <button className="secondary-button library-action library-action-back" type="button" onClick={onBack}>
+          <ArrowLeft className="library-direction-icon" size={18} aria-hidden="true" />
           返回上一页
         </button>
         <span>{loading ? "正在打开资料" : (asset?.title ?? "资料详情")}</span>
@@ -77,11 +77,11 @@ export default function AssetDetailPage({ assetId, onBack }: Props) {
       ) : (
         <>
           <section className="asset-detail-hero">
-            <span className="asset-detail-icon">
+            <span className="asset-detail-icon" aria-hidden="true">
               {asset.kind === "image" ? (
-                <Image size={28} />
+                <Image className="library-entry-symbol" size={28} />
               ) : (
-                <FileText size={28} />
+                <FileText className="library-entry-symbol" size={28} />
               )}
             </span>
             <div>

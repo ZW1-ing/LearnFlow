@@ -19,6 +19,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, authApi, knowledgeApi, setApiAccount } from "./api";
 import CaptureDialog from "./components/CaptureDialog";
+import MotionControl from "./components/MotionControl";
 import WorkspaceBar from "./components/WorkspaceBar";
 import AssetDetailPage from "./pages/AssetDetailPage";
 import AssessmentPage from "./pages/AssessmentPage";
@@ -50,6 +51,7 @@ import {
   type WorkspaceTarget,
   workspaceStorageKey,
 } from "./workspace";
+import { useMotionPreference } from "./useMotionPreference";
 
 type AppTarget = WorkspaceTarget | "courses" | "knowledge";
 
@@ -90,6 +92,7 @@ function messageFor(caught: unknown, fallback: string): string {
 }
 
 function App() {
+  const motion = useMotionPreference();
   const [authStatus, setAuthStatus] = useState<
     "loading" | "anonymous" | "authenticated"
   >("loading");
@@ -505,9 +508,12 @@ function App() {
     active !== "knowledge";
   const learningPage = ["profile", "studio", "path", "tutor", "assessment"].includes(active);
   const learningReady = !restoringLearner && !restoreError;
+  const onDashboard = active === "home" && !activeAssetId && (Boolean(overview) || (!knowledgeLoading && !knowledgeError));
+  const hasLibraryPage = active === "home" || active === "courses" || active === "knowledge";
+  const pageName = active === "courses" && activeCourse ? "course-detail" : active;
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-motion={motion.state}>
       {!mobile ? <aside className="sidebar">
         <button className="brand" onClick={() => navigate("home")}>
           <span className="brand-mark">
@@ -584,6 +590,7 @@ function App() {
             <h1>{currentHeading.title}</h1>
           </div>
           <div className="topbar-actions">
+            {!onDashboard ? <MotionControl className="workspace-motion-control" paused={motion.state === "paused"} onToggle={motion.toggle} /> : null}
             <button
               className="primary-button topbar-capture"
               aria-label="打开添加知识"
@@ -652,10 +659,12 @@ function App() {
         ) : null}
 
         {activeAssetId ? (
-          <AssetDetailPage key={activeAssetId} assetId={activeAssetId} onBack={closeAsset} />
+          <div className="workspace-page" data-page="asset-detail" key={activeAssetId}>
+            <AssetDetailPage assetId={activeAssetId} onBack={closeAsset} />
+          </div>
         ) : null}
 
-        <div hidden={Boolean(activeAssetId)}>
+        {hasLibraryPage ? <div className="workspace-page" key={pageName} data-page={pageName} hidden={Boolean(activeAssetId)}>
         {active === "home" ? (
           <KnowledgeDashboardPage
             overview={overview}
@@ -669,6 +678,7 @@ function App() {
             onOpenCourses={() => navigate("courses")}
             onCreateCourse={openCourseCreate}
             onRefresh={() => void loadKnowledge()}
+            motionControl={<MotionControl className="dashboard-motion-control" paused={motion.state === "paused"} onToggle={motion.toggle} />}
           />
         ) : null}
 
@@ -709,9 +719,10 @@ function App() {
             initialTag={knowledgeSearch.tag}
           />
         ) : null}
-        </div>
+        </div> : null}
 
-        {!activeAssetId && active === "profile" && learningReady ? (
+        {!activeAssetId && learningPage && learningReady ? <div className="workspace-page" key={active} data-page={active}>
+        {active === "profile" ? (
           <ProfilePage
             learner={learner}
             onProfileUpdated={updateProfile}
@@ -723,7 +734,7 @@ function App() {
           />
         ) : null}
 
-        {!activeAssetId && active === "studio" && learningReady ? (
+        {active === "studio" ? (
           <StudioPage
             learner={learner}
             onNeedLearner={() => void createPersonalLearner()}
@@ -735,7 +746,7 @@ function App() {
           />
         ) : null}
 
-        {!activeAssetId && active === "path" && learningReady ? (
+        {active === "path" ? (
           <PathPage
             learner={learner}
             onNeedLearner={() => void createPersonalLearner()}
@@ -745,7 +756,7 @@ function App() {
           />
         ) : null}
 
-        {!activeAssetId && active === "tutor" && learningReady ? (
+        {active === "tutor" ? (
           <TutorPage
             learner={learner}
             onNeedLearner={() => void createPersonalLearner()}
@@ -755,7 +766,7 @@ function App() {
           />
         ) : null}
 
-        {!activeAssetId && active === "assessment" && learningReady ? (
+        {active === "assessment" ? (
           <AssessmentPage
             learner={learner}
             onNeedLearner={() => void createPersonalLearner()}
@@ -770,6 +781,7 @@ function App() {
             workspace={workspace}
           />
         ) : null}
+        </div> : null}
       </main>
 
       {menuOpen && mobile ? (

@@ -1,0 +1,68 @@
+/* Shared motion stays on the content layer, keeping navigation and forms ready. */
+.workspace-page { min-width: 0; }
+
+.motion-control {
+  display: none;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: 1px solid var(--lf-line);
+  border-radius: 10px;
+  color: var(--lf-muted);
+  background: var(--lf-panel);
+  cursor: pointer;
+}
+.motion-control:is(:hover, :focus-visible) {
+  color: var(--lf-accent);
+  background: var(--lf-active);
+  border-color: #53736c;
+}
+.dashboard-motion-control {
+  position: absolute;
+  inset: 12px 12px auto auto;
+  border-color: #53736c;
+  color: #d4ebdf;
+  background: #16292f;
+}
+
+@media (max-width: 900px) {
+  .app-shell .topbar > div:first-child { min-width: 0; }
+  .workspace-motion-control { width: 44px; min-height: 44px; }
+}
+@media (max-width: 680px) {
+  .dashboard-motion-control { inset: 10px 10px auto auto; width: 44px; min-height: 44px; }
+  .app-shell .topbar h1 { overflow-wrap: anywhere; }
+}
+
+@keyframes workspace-appear { from { opacity: .67; } }
+@keyframes workspace-nav-mark { from { opacity: .4; scale: .62; } }
+@keyframes workspace-sheet-appear { from { opacity: .68; translate: 0 8px; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .motion-control { display: grid; }
+  .app-shell[data-motion="playing"] .workspace-page:not([hidden]) {
+    animation: workspace-appear 220ms ease-out;
+  }
+  .app-shell[data-motion="playing"] .nav-item[aria-current="page"]::after {
+    animation: workspace-nav-mark 180ms ease-out;
+  }
+  .app-shell[data-motion="playing"] :is(.mobile-menu, .capture-dialog) {
+    animation: workspace-sheet-appear 180ms ease-out;
+  }
+}
+
+/* Static icons and status text remain visible when motion is disabled. */
+.app-shell[data-motion="paused"] *, .app-shell[data-motion="paused"] *::after,
+.app-shell[data-motion="paused"] *::before {
+  animation: none;
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell *, .app-shell *::after, .app-shell *::before, .auth-loading .spin {
+    animation: none;
+    transition: none;
+  }
+}

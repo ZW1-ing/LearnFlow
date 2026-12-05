@@ -112,14 +112,14 @@ export default function CourseDetailPage({
 
   return (
     <div className="page-stack course-detail-page">
-      <button className="knowledge-back" onClick={onBack}>
-        <ArrowLeft size={16} />
+      <button className="knowledge-back library-action library-action-back" onClick={onBack}>
+        <ArrowLeft className="library-direction-icon" size={16} aria-hidden="true" />
         返回知识文件夹
       </button>
 
       <section className="course-detail-hero">
-        <span className="course-monogram large" aria-hidden="true">
-          <FolderClosed size={30} strokeWidth={1.5} />
+        <span className="course-monogram large" key={course.id} aria-hidden="true">
+          <FolderClosed className="library-entry-symbol" size={30} strokeWidth={1.5} />
         </span>
         <div>
           <span className="eyebrow">PERSONAL KNOWLEDGE FOLDER</span>
@@ -181,9 +181,9 @@ export default function CourseDetailPage({
                   <p>{chunk.excerpt}</p>
                   <small>来源：{chunk.assetTitle}</small>
                 </div>
-                <button onClick={() => onOpenAsset(chunk.assetId)}>
+                <button className="library-action" onClick={() => onOpenAsset(chunk.assetId)}>
                   查看来源
-                  <ArrowRight size={14} />
+                  <ArrowRight className="library-direction-icon" size={14} aria-hidden="true" />
                 </button>
               </article>
             ))}
@@ -277,11 +277,11 @@ export default function CourseDetailPage({
               </div>
               <div className="asset-card-actions">
                 <button
-                  className="secondary-button"
+                  className="secondary-button library-action"
                   onClick={() => onOpenAsset(asset.id)}
                 >
                   打开资料
-                  <ArrowRight size={15} />
+                  <ArrowRight className="library-direction-icon" size={15} aria-hidden="true" />
                 </button>
                 <button
                   className="course-delete"

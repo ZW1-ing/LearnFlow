@@ -82,7 +82,7 @@ export default function KnowledgePage({
           <p>按关键词查找笔记和正文，也可以用标签缩小范围。</p>
         </div>
         <div className="library-search-mark" aria-hidden="true">
-          <LibraryBig size={38} strokeWidth={1.45} />
+          <LibraryBig className="library-entry-symbol" size={38} strokeWidth={1.45} />
         </div>
         <form className="knowledge-search-form" role="search" onSubmit={submit}>
           <Search size={20} />
@@ -166,9 +166,9 @@ export default function KnowledgePage({
                     <span key={tag}>{tag}</span>
                   ))}
                 </div>
-                <button onClick={() => onOpenAsset(chunk.assetId)}>
+                <button className="library-action" onClick={() => onOpenAsset(chunk.assetId)}>
                   打开来源
-                  <ArrowRight size={15} />
+                  <ArrowRight className="library-direction-icon" size={15} aria-hidden="true" />
                 </button>
               </div>
             </article>
