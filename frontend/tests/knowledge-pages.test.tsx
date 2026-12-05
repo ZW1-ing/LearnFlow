@@ -291,10 +291,13 @@ test("photos open inside a viewer with return, Escape and focus restoration", as
   expect(openPhoto).toHaveFocus();
   expect(onBack).not.toHaveBeenCalled();
 
-  fireEvent.click(screen.getByRole("button", { name: "放大查看照片" }));
+  // Touch and mouse activation need not focus the clicked button.
+  const openThumbnail = screen.getByRole("button", { name: "放大查看照片" });
+  fireEvent.click(openThumbnail);
   viewer = screen.getByRole("dialog", { name: "照片预览" });
   fireEvent(viewer, new Event("cancel", { cancelable: true }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(openThumbnail).toHaveFocus();
   fireEvent.click(screen.getByRole("button", { name: "返回上一页" }));
   expect(onBack).toHaveBeenCalledOnce();
 });

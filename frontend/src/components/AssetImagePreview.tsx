@@ -6,6 +6,7 @@ interface Props {
   title: string;
   fileUrl: string;
   fileName: string;
+  trigger: HTMLButtonElement;
   onClose: () => void;
 }
 
@@ -13,10 +14,10 @@ export default function AssetImagePreview({
   title,
   fileUrl,
   fileName,
+  trigger,
   onClose,
 }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const triggerRef = useRef(document.activeElement);
   const downloadRequest = useRef<AbortController | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState(false);
@@ -26,7 +27,6 @@ export default function AssetImagePreview({
 
   useEffect(() => {
     const dialog = dialogRef.current!;
-    const trigger = triggerRef.current;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     dialog.showModal();
@@ -34,11 +34,9 @@ export default function AssetImagePreview({
       downloadRequest.current?.abort();
       dialog.close();
       document.body.style.overflow = previousOverflow;
-      if (trigger instanceof HTMLElement && trigger.isConnected) {
-        trigger.focus({ preventScroll: true });
-      }
+      if (trigger.isConnected) trigger.focus({ preventScroll: true });
     };
-  }, []);
+  }, [trigger]);
 
   const download = async () => {
     if (downloadRequest.current) return;

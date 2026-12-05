@@ -9,7 +9,7 @@ import {
   Plus,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { knowledgeApi } from "../api";
 import { imageOcrNotice } from "../knowledge-feedback";
@@ -18,6 +18,8 @@ import type { AssetDetail, Course } from "../types";
 type CaptureMode = "file" | "image" | "note";
 
 interface Props {
+  active?: boolean;
+  opener?: HTMLElement | null;
   courses: Course[];
   coursesLoading?: boolean;
   coursesError?: string | null;
@@ -41,6 +43,8 @@ function messageFor(caught: unknown): string {
 }
 
 export default function CaptureDialog({
+  active = true,
+  opener,
   courses,
   coursesLoading = false,
   coursesError = null,
@@ -71,25 +75,28 @@ export default function CaptureDialog({
     message: string;
   } | null>(null);
 
-  useEffect(() => {
-    const opener = document.activeElement;
+  useLayoutEffect(() => {
+    if (!active) return;
+    const returnFocus = opener ?? document.activeElement;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = previousOverflow;
-      if (opener instanceof HTMLElement && opener.isConnected) {
-        opener.focus({ preventScroll: true });
+      if (returnFocus instanceof HTMLElement && returnFocus.isConnected) {
+        returnFocus.focus({ preventScroll: true });
       }
     };
-  }, []);
+  }, [active, opener]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!active) return;
     if (savedAsset) resultRef.current?.focus();
     else if (folderRef.current && !folderRef.current.disabled) folderRef.current.focus();
     else dialogRef.current?.focus();
-  }, [savedAsset]);
+  }, [active, savedAsset]);
 
   useEffect(() => {
+    if (!active) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       const dialog = dialogRef.current;
       if (!dialog) return;
@@ -120,7 +127,7 @@ export default function CaptureDialog({
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  }, [active, onClose]);
 
   const selectedCourse = useMemo(
     () => courses.find((course) => course.id === courseId) ?? null,
@@ -132,6 +139,10 @@ export default function CaptureDialog({
     // Keep an explicit selection if it disappears so the user can pick again.
     if (!courseId && courses[0]) setCourseId(courses[0].id);
   }, [courseId, courses]);
+
+  useEffect(() => {
+    if (initialCourseId) setCourseId(initialCourseId);
+  }, [initialCourseId]);
 
   const canSubmit =
     Boolean(selectedCourse) &&
@@ -191,15 +202,8 @@ export default function CaptureDialog({
     }
   };
 
-  const createDestination = () => {
-    const hasDraft = title.trim() || content.trim() || tags.trim() || file || image;
-    if (!hasDraft || window.confirm("当前内容尚未保存。要离开并创建文件夹吗？")) {
-      onCreateCourse?.();
-    }
-  };
-
   return (
-    <div className="capture-backdrop" role="presentation">
+    <div className="capture-backdrop" role="presentation" hidden={!active}>
       <section
         className="capture-dialog"
         role="dialog"
@@ -340,7 +344,7 @@ export default function CaptureDialog({
                     重新加载文件夹
                   </button>
                 ) : !coursesLoading && !courses.length && onCreateCourse ? (
-                  <button className="secondary-button" type="button" onClick={createDestination}>
+                  <button className="secondary-button" type="button" onClick={onCreateCourse}>
                     新建知识文件夹
                   </button>
                 ) : null}

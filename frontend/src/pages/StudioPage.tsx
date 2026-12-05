@@ -21,7 +21,8 @@ interface Props {
   onWorkspaceChange: (patch: Partial<WorkspaceState>) => void;
   onNavigate: (target: WorkspaceTarget | "courses") => void;
   courses: Course[];
-  onCapture?: (courseId?: string) => void;
+  onCapture?: (courseId?: string, opener?: HTMLButtonElement) => void;
+  onCreateCourse?: (opener?: HTMLButtonElement) => void;
 }
 
 const topics = [
@@ -80,6 +81,7 @@ export default function StudioPage({
   onNavigate,
   courses,
   onCapture,
+  onCreateCourse,
 }: Props) {
   const [topic, setTopic] = useState(workspace.activeTopic);
   const [courseId, setCourseId] = useState(workspace.sourceCourseId ?? "");
@@ -564,13 +566,16 @@ export default function StudioPage({
               {preparing ? (
                 <div className="studio-preparation-actions">
                   {!selectedCourse ? (
-                    <button className="primary-button" onClick={() => onNavigate("courses")}>
+                    <button className="primary-button" id="studio-create-folder" onClick={(event) => {
+                      if (onCreateCourse) onCreateCourse(event.currentTarget);
+                      else onNavigate("courses");
+                    }}>
                       创建知识文件夹
                     </button>
                   ) : !sourceReady ? (
                     <>
-                      <button className="primary-button" onClick={() => {
-                        if (onCapture) onCapture(selectedCourse.id);
+                      <button className="primary-button" onClick={(event) => {
+                        if (onCapture) onCapture(selectedCourse.id, event.currentTarget);
                         else onNavigate("courses");
                       }}>
                         {(selectedCourse.assetCount ?? 0) > 0 ? "补充文字资料" : "添加资料"}

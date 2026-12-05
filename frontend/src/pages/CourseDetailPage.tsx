@@ -21,8 +21,9 @@ import type { Course, KnowledgeAsset, KnowledgeChunk } from "../types";
 interface Props {
   course: Course;
   onBack: () => void;
-  onCapture: (courseId: string) => void;
-  onOpenAsset: (assetId: string) => void;
+  backLabel?: string;
+  onCapture: (courseId: string, opener?: HTMLButtonElement) => void;
+  onOpenAsset: (assetId: string, opener?: HTMLButtonElement) => void;
   onAssetsChanged?: () => void;
 }
 
@@ -81,6 +82,7 @@ function useFolderSection<T>(fetchItems: () => Promise<T[]>, fallbackError: stri
 export default function CourseDetailPage({
   course,
   onBack,
+  backLabel = "返回知识文件夹",
   onCapture,
   onOpenAsset,
   onAssetsChanged,
@@ -112,10 +114,12 @@ export default function CourseDetailPage({
 
   return (
     <div className="page-stack course-detail-page">
-      <button className="knowledge-back library-action library-action-back" onClick={onBack}>
-        <ArrowLeft className="library-direction-icon" size={16} aria-hidden="true" />
-        返回知识文件夹
-      </button>
+      <nav className="course-detail-toolbar" aria-label="文件夹导航">
+        <button className="knowledge-back library-action library-action-back" type="button" onClick={onBack}>
+          <ArrowLeft className="library-direction-icon" size={16} aria-hidden="true" />
+          {backLabel}
+        </button>
+      </nav>
 
       <section className="course-detail-hero">
         <span className="course-monogram large" key={course.id} aria-hidden="true">
@@ -132,7 +136,7 @@ export default function CourseDetailPage({
         </div>
         <button
           className="primary-button"
-          onClick={() => onCapture(course.id)}
+          onClick={(event) => onCapture(course.id, event.currentTarget)}
         >
           <Plus size={17} />
           添加知识
@@ -181,7 +185,7 @@ export default function CourseDetailPage({
                   <p>{chunk.excerpt}</p>
                   <small>来源：{chunk.assetTitle}</small>
                 </div>
-                <button className="library-action" onClick={() => onOpenAsset(chunk.assetId)}>
+                <button className="library-action" onClick={(event) => onOpenAsset(chunk.assetId, event.currentTarget)}>
                   查看来源
                   <ArrowRight className="library-direction-icon" size={14} aria-hidden="true" />
                 </button>
@@ -237,7 +241,7 @@ export default function CourseDetailPage({
           <p>上传老师课件、拍下板书，或直接记录第一条课堂笔记。</p>
           <button
             className="primary-button"
-            onClick={() => onCapture(course.id)}
+            onClick={(event) => onCapture(course.id, event.currentTarget)}
           >
             添加第一份资料
           </button>
@@ -278,7 +282,7 @@ export default function CourseDetailPage({
               <div className="asset-card-actions">
                 <button
                   className="secondary-button library-action"
-                  onClick={() => onOpenAsset(asset.id)}
+                  onClick={(event) => onOpenAsset(asset.id, event.currentTarget)}
                 >
                   打开资料
                   <ArrowRight className="library-direction-icon" size={15} aria-hidden="true" />

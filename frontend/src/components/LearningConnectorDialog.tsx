@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   Check,
   FolderInput,
@@ -17,7 +18,6 @@ import {
   useRef,
   useState,
   type ChangeEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 
 import { ApiError, learningConnectorApi } from "../api";
@@ -30,6 +30,7 @@ import type {
   LearningLogin,
   LearningPreviewCourse,
 } from "../types";
+import "./learning-connector.css";
 
 interface Props {
   open: boolean;
@@ -167,6 +168,13 @@ function isActiveJob(job: LearningImportJob | null): boolean {
   return Boolean(job && ACTIVE_JOB_STATUSES.has(job.status));
 }
 
+function cancelTicket(ticket: LearningLogin | null) {
+  if (ticket) {
+    // An expired or unreachable ticket must not prevent leaving this screen.
+    void learningConnectorApi.cancelLogin(ticket.id).catch(() => {});
+  }
+}
+
 export default function LearningConnectorDialog({
   open,
   courses,
@@ -174,10 +182,12 @@ export default function LearningConnectorDialog({
   onImported,
 }: Props) {
   const dialogRef = useRef<HTMLElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
   const zipInputRef = useRef<HTMLInputElement>(null);
   const activeLoginRef = useRef<LearningLogin | null>(null);
   const pollingRef = useRef<symbol | null>(null);
   const refreshingLoginRef = useRef(false);
+  const jobRefreshRef = useRef<symbol | null>(null);
   const completedNoticeRef = useRef<string | null>(null);
   const courseReadRef = useRef<string | null>(null);
   const courseReadQueueRef = useRef<string[]>([]);
@@ -202,6 +212,7 @@ export default function LearningConnectorDialog({
     Record<string, LearningFolderMapping>
   >({});
   const [jobDetail, setJobDetail] = useState<LearningImportDetail | null>(null);
+  const [refreshingJob, setRefreshingJob] = useState(false);
 
   const updateLogin = useCallback((ticket: LearningLogin | null) => {
     activeLoginRef.current = ticket;
@@ -213,6 +224,27 @@ export default function LearningConnectorDialog({
     courseReadRef.current = null;
     courseReadQueueRef.current = [];
   }, []);
+
+  const stopJobRefresh = useCallback(() => {
+    jobRefreshRef.current = null;
+    setRefreshingJob(false);
+  }, []);
+
+  const abandonWork = useCallback(() => {
+    dialogGenerationRef.current += 1;
+    const ticket = activeLoginRef.current;
+    activeLoginRef.current = null;
+    pollingRef.current = null;
+    refreshingLoginRef.current = false;
+    jobRefreshRef.current = null;
+    stopCourseReads();
+    cancelTicket(ticket);
+  }, [stopCourseReads]);
+
+  const close = useCallback(() => {
+    abandonWork();
+    onClose();
+  }, [abandonWork, onClose]);
 
   const reset = useCallback(() => {
     dialogGenerationRef.current += 1;
@@ -231,10 +263,11 @@ export default function LearningConnectorDialog({
     setSelectedCourses(new Set());
     setMappings({});
     setJobDetail(null);
+    stopJobRefresh();
     pollingRef.current = null;
     refreshingLoginRef.current = false;
     completedNoticeRef.current = null;
-  }, [stopCourseReads, updateLogin]);
+  }, [stopCourseReads, stopJobRefresh, updateLogin]);
 
   const loadStatus = useCallback(async () => {
     const generation = dialogGenerationRef.current;
@@ -270,21 +303,61 @@ export default function LearningConnectorDialog({
     if (!open) return;
     reset();
     void loadStatus();
-    return () => {
-      dialogGenerationRef.current += 1;
-      activeLoginRef.current = null;
-      stopCourseReads();
-    };
-  }, [open, reset, loadStatus, stopCourseReads]);
+    return abandonWork;
+  }, [open, reset, loadStatus, abandonWork]);
 
   useEffect(() => {
     if (!open) return;
+    const opener = document.activeElement;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    closeButtonRef.current?.focus({ preventScroll: true });
     return () => {
       document.body.style.overflow = previousOverflow;
+      if (opener instanceof HTMLElement && opener.isConnected) {
+        opener.focus({ preventScroll: true });
+      }
     };
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.contains(document.activeElement)) {
+      closeButtonRef.current?.focus();
+    }
+  }, [open, phase]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        close();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(
+        'button, input, select, textarea, a[href], details > summary, [tabindex]',
+      )).filter((control) => {
+        if (control.matches(":disabled, [tabindex='-1']") || control.closest("[hidden]")) return false;
+        const collapsed = control.closest("details:not([open])");
+        return !collapsed || control === collapsed.querySelector("summary");
+      });
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (!focusable.some((control) => control === active) ||
+        (event.shiftKey ? active === first : active === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [close, open]);
 
   useEffect(() => {
     if (!open || phase !== "qr") return;
@@ -430,6 +503,7 @@ export default function LearningConnectorDialog({
       if (result.status === "connected") {
         setRemoteNickname(result.remoteNickname);
         updateLogin(null);
+        setPhase("connected");
         setNotice("学习通连接成功，正在读取课程…");
         await loadPreview();
         return;
@@ -490,9 +564,15 @@ export default function LearningConnectorDialog({
   }, [login, open, phase, pollLogin]);
 
   const refreshJob = useCallback(async (jobId: string) => {
-    setBusy((current) => current ?? "job-refresh");
+    if (jobRefreshRef.current) return;
+    const generation = dialogGenerationRef.current;
+    const request = Symbol();
+    jobRefreshRef.current = request;
+    setRefreshingJob(true);
+    const isCurrent = () => dialogGenerationRef.current === generation && jobRefreshRef.current === request;
     try {
       const detail = await learningConnectorApi.getImport(jobId);
+      if (!isCurrent()) return;
       setJobDetail(detail);
       setError(
         detail.job.errorMessage && detail.job.status !== "completed"
@@ -508,21 +588,21 @@ export default function LearningConnectorDialog({
         onImported();
       }
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (isCurrent()) setError(errorMessage(caught));
     } finally {
-      setBusy((current) => (current === "job-refresh" ? null : current));
+      if (isCurrent()) stopJobRefresh();
     }
-  }, [onImported]);
+  }, [onImported, stopJobRefresh]);
 
   useEffect(() => {
     const job = jobDetail?.job;
-    if (!open || phase !== "progress" || !job || !isActiveJob(job)) return;
+    if (!open || phase !== "progress" || !job || !isActiveJob(job) || busy) return;
     void refreshJob(job.id);
     const timer = window.setInterval(() => {
       void refreshJob(job.id);
     }, JOB_POLL_MS);
     return () => window.clearInterval(timer);
-  }, [jobDetail?.job?.id, jobDetail?.job?.status, open, phase, refreshJob]);
+  }, [jobDetail?.job?.id, jobDetail?.job?.status, busy, open, phase, refreshJob]);
 
   const startLogin = async () => {
     if (busy) return;
@@ -532,7 +612,10 @@ export default function LearningConnectorDialog({
     setNotice("正在向学习通申请一次性登录二维码…");
     try {
       const started = await learningConnectorApi.startLogin();
-      if (dialogGenerationRef.current !== generation) return;
+      if (dialogGenerationRef.current !== generation) {
+        cancelTicket(started);
+        return;
+      }
       updateLogin(started);
       setPhase("qr");
       setNow(Date.now());
@@ -602,36 +685,29 @@ export default function LearningConnectorDialog({
     if (!window.confirm("断开后会删除知序保存的学习通会话，已导入资料仍会保留。继续吗？")) {
       return;
     }
+    const generation = dialogGenerationRef.current;
     setBusy("disconnect");
     setError(null);
     try {
       await learningConnectorApi.disconnect();
+      if (dialogGenerationRef.current !== generation) return;
       setRemoteNickname(null);
       setPhase("disconnected");
       setNotice("学习通连接已断开，会话已删除。");
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (dialogGenerationRef.current === generation) setError(errorMessage(caught));
     } finally {
-      setBusy(null);
+      if (dialogGenerationRef.current === generation) setBusy(null);
     }
   };
 
-  const close = async () => {
-    if (busy) return;
-    dialogGenerationRef.current += 1;
-    activeLoginRef.current = null;
-    stopCourseReads();
-    if (login && phase === "qr") {
-      setBusy("close");
-      try {
-        await learningConnectorApi.cancelLogin(login.id);
-      } catch {
-        // Closing the local dialog must still work if the QR already expired.
-      } finally {
-        setBusy(null);
-      }
-    }
-    onClose();
+  const leaveQr = () => {
+    abandonWork();
+    updateLogin(null);
+    setBusy(null);
+    setError(null);
+    setNotice(null);
+    setPhase("disconnected");
   };
 
   const toggleCourse = (courseId: string) => {
@@ -739,31 +815,37 @@ export default function LearningConnectorDialog({
 
   const cancelImport = async () => {
     if (!jobDetail || busy) return;
+    const generation = dialogGenerationRef.current;
+    stopJobRefresh();
     setBusy("job-cancel");
     setError(null);
     try {
       const job = await learningConnectorApi.cancelImport(jobDetail.job.id);
+      if (dialogGenerationRef.current !== generation) return;
       setJobDetail((current) => (current ? { ...current, job } : current));
       setNotice("同步任务已取消，已完成资料会保留。");
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (dialogGenerationRef.current === generation) setError(errorMessage(caught));
     } finally {
-      setBusy(null);
+      if (dialogGenerationRef.current === generation) setBusy(null);
     }
   };
 
   const retryImport = async () => {
     if (!jobDetail || busy) return;
+    const generation = dialogGenerationRef.current;
+    stopJobRefresh();
     setBusy("job-retry");
     setError(null);
     try {
       const job = await learningConnectorApi.retryImport(jobDetail.job.id);
+      if (dialogGenerationRef.current !== generation) return;
       setJobDetail((current) => (current ? { ...current, job } : current));
       setNotice("失败项已重新加入同步队列。");
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (dialogGenerationRef.current === generation) setError(errorMessage(caught));
     } finally {
-      setBusy(null);
+      if (dialogGenerationRef.current === generation) setBusy(null);
     }
   };
 
@@ -814,32 +896,6 @@ export default function LearningConnectorDialog({
     for (const id of courseIds) void loadCourseDocuments(id);
   };
 
-  const handleDialogKeyDown = (
-    event: ReactKeyboardEvent<HTMLElement>,
-  ) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      void close();
-      return;
-    }
-    if (event.key !== "Tab" || !dialogRef.current) return;
-    const focusable = Array.from(
-      dialogRef.current.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), input:not([disabled]), select:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
-      ),
-    );
-    if (!focusable.length) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
-
   if (!open) return null;
 
   return (
@@ -850,24 +906,26 @@ export default function LearningConnectorDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="learning-connector-title"
-        onKeyDown={handleDialogKeyDown}
       >
         <header className="capture-header learning-connector-header">
           <div>
             <span className="eyebrow">LEARNING PLATFORM CONNECTOR</span>
             <h2 id="learning-connector-title">从学习通导入课程资料</h2>
-            <p>使用你自己的学习通账号，在学习通 App 扫码确认。知序不会获取或保存你的学习通密码。</p>
           </div>
           <button
+            ref={closeButtonRef}
             className="capture-close"
             aria-label="关闭学习通导入"
-            onClick={() => void close()}
-            disabled={Boolean(busy)}
+            onClick={close}
             type="button"
           >
             <X size={19} />
           </button>
         </header>
+
+        <p className="learning-connector-intro">
+          使用你自己的学习通账号，在学习通 App 扫码确认。知序不会获取或保存你的学习通密码。
+        </p>
 
         <div className="learning-privacy-note">
           <ShieldCheck size={18} />
@@ -911,6 +969,7 @@ export default function LearningConnectorDialog({
           ref={zipInputRef}
           className="learning-hidden-file-input"
           aria-label="选择 ZIP 资料包"
+          tabIndex={-1}
           type="file"
           accept=".zip,application/zip"
           onChange={(event) => void uploadZip(event)}
@@ -1136,6 +1195,10 @@ export default function LearningConnectorDialog({
                     <LoaderCircle className="spin" size={16} />
                   ) : null}
                   刷新扫码状态
+                </button>
+                <button className="text-button" onClick={leaveQr} type="button">
+                  <ArrowLeft size={16} />
+                  取消扫码，返回
                 </button>
               </div>
             </div>
@@ -1403,6 +1466,7 @@ export default function LearningConnectorDialog({
               <button
                 className="text-button"
                 onClick={() => setPhase("preview")}
+                disabled={busy === "import"}
                 type="button"
               >
                 上一步
@@ -1434,6 +1498,7 @@ export default function LearningConnectorDialog({
                   完成 {job.completedItems} · 跳过 {job.skippedItems} · 失败{" "}
                   {job.failedItems} · 共 {job.totalItems}
                 </p>
+                {isActiveJob(job) ? <p>关闭窗口后会继续同步；如需停止，请选择取消同步。</p> : null}
               </div>
               <strong>{job.progress}%</strong>
             </div>
@@ -1511,9 +1576,9 @@ export default function LearningConnectorDialog({
                 <button
                   className="text-button"
                   onClick={() => void refreshJob(job.id)}
-                  disabled={Boolean(busy)}
+                  disabled={Boolean(busy) || refreshingJob}
                 >
-                  {busy === "job-refresh" ? (
+                  {refreshingJob ? (
                     <LoaderCircle className="spin" size={16} />
                   ) : (
                     <RefreshCw size={16} />
@@ -1524,15 +1589,19 @@ export default function LearningConnectorDialog({
                   <button
                     className="primary-button"
                     onClick={() => {
-                      onImported();
-                      onClose();
+                      if (completedNoticeRef.current !== job.id) onImported();
+                      close();
                     }}
                     type="button"
                   >
                     查看导入资料
                     <ArrowRight size={16} />
                   </button>
-                ) : null}
+                ) : (
+                  <button className="secondary-button" onClick={close} type="button">
+                    关闭窗口
+                  </button>
+                )}
               </div>
             </footer>
           </div>

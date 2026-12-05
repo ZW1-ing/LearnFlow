@@ -15,7 +15,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { api, authApi, knowledgeApi, setApiAccount } from "./api";
 import CaptureDialog from "./components/CaptureDialog";
@@ -56,6 +56,19 @@ import { useMotionPreference } from "./useMotionPreference";
 import { useThemePreference } from "./useThemePreference";
 
 type AppTarget = WorkspaceTarget | "courses" | "knowledge";
+
+type ReturnPosition = { scrollY: number; opener?: HTMLElement; openerId?: string };
+type FolderCreateOrigin = {
+  page: AppTarget;
+  folderId: string | null;
+  assetId: string | null;
+  capture: boolean;
+  position: ReturnPosition;
+};
+
+function rememberPosition(opener?: HTMLElement, openerId?: string): ReturnPosition {
+  return { scrollY: window.scrollY, opener, openerId };
+}
 
 const navigation = [
   { id: "home" as const, label: "知识首页", icon: Home },
@@ -112,9 +125,8 @@ function App() {
   const [knowledgeError, setKnowledgeError] = useState<string | null>(null);
   const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
   const [activeAssetId, setActiveAssetId] = useState<string | null>(null);
-  const [assetSource, setAssetSource] = useState<AppTarget>("home");
   const [courseRevision, setCourseRevision] = useState(0);
-  const [courseCreateRequested, setCourseCreateRequested] = useState(false);
+  const [folderCreateOrigin, setFolderCreateOrigin] = useState<FolderCreateOrigin | null>(null);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [captureCourseId, setCaptureCourseId] = useState<string | undefined>();
   const [creatingLearner, setCreatingLearner] = useState(false);
@@ -135,6 +147,12 @@ function App() {
   const authUserId = useRef<string | null>(null);
   const knowledgeRequest = useRef(0);
   const menuRef = useRef<HTMLElement>(null);
+  const workspaceHeading = useRef<HTMLHeadingElement>(null);
+  const topbarCapture = useRef<HTMLButtonElement>(null);
+  const captureOpener = useRef<HTMLElement | null>(null);
+  const pendingReturn = useRef<ReturnPosition | null>(null);
+  const assetReturn = useRef<ReturnPosition | null>(null);
+  const courseReturn = useRef<{ page: "home" | "courses"; position: ReturnPosition } | null>(null);
 
   const clearSession = useCallback(() => {
     setApiAccount(null);
@@ -152,6 +170,10 @@ function App() {
     setActiveAssetId(null);
     setActiveCourseId(null);
     setCaptureOpen(false);
+    setFolderCreateOrigin(null);
+    pendingReturn.current = null;
+    assetReturn.current = null;
+    courseReturn.current = null;
     setMenuOpen(false);
     setRestoringLearner(false);
     setRestoreError(null);
@@ -159,6 +181,16 @@ function App() {
     setLearnerCreationError(null);
     setKnowledgeSearch({ query: "", tag: null });
   }, []);
+
+  useLayoutEffect(() => {
+    const position = pendingReturn.current;
+    if (!position) return;
+    pendingReturn.current = null;
+    const opener = position.opener?.isConnected ? position.opener
+      : position.openerId ? document.getElementById(position.openerId) : null;
+    if (!captureOpen) (opener ?? workspaceHeading.current)?.focus({ preventScroll: true });
+    if (window.scrollY !== position.scrollY) window.scrollTo(0, position.scrollY);
+  }, [active, activeAssetId, activeCourseId, captureOpen, folderCreateOrigin]);
 
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
@@ -403,33 +435,52 @@ function App() {
   };
 
   const navigate = useCallback((target: AppTarget) => {
+    if (folderCreateOrigin?.capture) setCaptureOpen(false);
     setMenuOpen(false);
     setActiveState(target);
     setActiveAssetId(null);
-    if (target === "courses") setCourseCreateRequested(false);
+    setFolderCreateOrigin(null);
+    assetReturn.current = null;
+    courseReturn.current = null;
     setActiveCourseId(null);
     if (target === "home" || target === "knowledge") {
       void loadKnowledge();
     }
-  }, [loadKnowledge]);
+  }, [folderCreateOrigin?.capture, loadKnowledge]);
 
-  const openCourse = (courseId: string) => {
+  const openCourse = (courseId: string, opener?: HTMLButtonElement) => {
+    const source = active === "home" ? "home" : "courses";
+    courseReturn.current = { page: source, position: rememberPosition(opener, opener?.id) };
     setActiveCourseId(courseId);
     setActiveAssetId(null);
     setActiveState("courses");
+    if (window.scrollY > 0) window.scrollTo(0, 0);
   };
 
-  const openAsset = (assetId: string) => {
-    setAssetSource(active);
+  const closeCourse = () => {
+    const origin = courseReturn.current;
+    courseReturn.current = null;
+    pendingReturn.current = origin?.position ?? rememberPosition();
+    setActiveCourseId(null);
+    setActiveState(origin?.page ?? "courses");
+    void loadKnowledge();
+  };
+
+  const openAsset = (assetId: string, opener?: HTMLElement) => {
+    if (!activeAssetId) assetReturn.current = rememberPosition(opener, opener?.id);
     setActiveAssetId(assetId);
+    if (window.scrollY > 0) window.scrollTo(0, 0);
   };
 
   const closeAsset = () => {
+    pendingReturn.current = assetReturn.current;
+    assetReturn.current = null;
     setActiveAssetId(null);
-    setActiveState(assetSource);
   };
 
-  const openCapture = (courseId?: string) => {
+  const openCapture = (courseId?: string, opener?: HTMLElement) => {
+    captureOpener.current = opener ?? (document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+      ? document.activeElement : topbarCapture.current);
     setCaptureCourseId(
       courseId ?? activeCourseId ?? courses[0]?.id ?? undefined,
     );
@@ -438,7 +489,6 @@ function App() {
 
   const createCourse = async (input: CourseInput) => {
     const created = await knowledgeApi.createCourse(input);
-    setCourseCreateRequested(false);
     await loadKnowledge();
     return created;
   };
@@ -449,11 +499,29 @@ function App() {
     return updated;
   };
 
-  const openCourseCreate = () => {
-    setCourseCreateRequested(true);
+  const openCourseCreate = (opener?: HTMLButtonElement, fromCapture = false) => {
+    setFolderCreateOrigin({
+      page: active,
+      folderId: activeCourseId,
+      assetId: activeAssetId,
+      capture: fromCapture,
+      position: rememberPosition(opener, opener?.id),
+    });
     setActiveCourseId(null);
     setActiveAssetId(null);
     setActiveState("courses");
+  };
+
+  const closeCourseCreate = (createdId?: string) => {
+    if (!folderCreateOrigin) return;
+    setFolderCreateOrigin(null);
+    // Saving from the dashboard keeps the folder list and its creation notice open.
+    if (createdId && !folderCreateOrigin.capture) return;
+    pendingReturn.current = folderCreateOrigin.position;
+    setActiveCourseId(folderCreateOrigin.folderId);
+    setActiveAssetId(folderCreateOrigin.assetId);
+    setActiveState(folderCreateOrigin.page);
+    if (createdId && folderCreateOrigin.capture) setCaptureCourseId(createdId);
   };
 
   const deleteCourse = async (courseId: string) => {
@@ -591,15 +659,16 @@ function App() {
           <div>
             <span className="workspace-brand">知序 LearnFlow</span>
             <span className="eyebrow topbar-eyebrow">{currentHeading.subtitle}</span>
-            <h1>{currentHeading.title}</h1>
+            <h1 ref={workspaceHeading} tabIndex={-1}>{currentHeading.title}</h1>
           </div>
           <div className="topbar-actions">
             {!onDashboard ? <MotionControl className="workspace-motion-control" paused={motion.state === "paused"} onToggle={motion.toggle} /> : null}
             <ThemeControl {...theme} />
             <button
               className="primary-button topbar-capture"
+              ref={topbarCapture}
               aria-label="打开添加知识"
-              onClick={() => openCapture()}
+              onClick={(event) => openCapture(undefined, event.currentTarget)}
               title="添加资料、照片或笔记"
             >
               <Plus size={17} />
@@ -675,7 +744,7 @@ function App() {
             overview={overview}
             loading={knowledgeLoading}
             error={knowledgeError}
-            onCapture={() => openCapture()}
+            onCapture={(opener) => openCapture(undefined, opener)}
             onOpenCourse={openCourse}
             onOpenAsset={openAsset}
             onOpenKnowledge={() => navigate("knowledge")}
@@ -692,10 +761,8 @@ function App() {
             <CourseDetailPage
               key={`${activeCourse.id}-${courseRevision}`}
               course={activeCourse}
-              onBack={() => {
-                setActiveCourseId(null);
-                void loadKnowledge();
-              }}
+              onBack={closeCourse}
+              backLabel={courseReturn.current?.page === "home" ? "返回知识首页" : undefined}
               onCapture={openCapture}
               onOpenAsset={openAsset}
               onAssetsChanged={() => void loadKnowledge()}
@@ -710,7 +777,9 @@ function App() {
               onOpen={openCourse}
               onRefresh={() => void loadKnowledge()}
               onDelete={deleteCourse}
-              startCreating={courseCreateRequested}
+              startCreating={Boolean(folderCreateOrigin)}
+              createBackLabel={folderCreateOrigin?.capture ? "返回添加知识" : undefined}
+              onCreateClosed={closeCourseCreate}
             />
           )
         ) : null}
@@ -748,6 +817,7 @@ function App() {
             onNavigate={navigate}
             courses={courses}
             onCapture={openCapture}
+            onCreateCourse={openCourseCreate}
           />
         ) : null}
 
@@ -782,7 +852,10 @@ function App() {
                 lastAssessmentAt: new Date().toISOString(),
               })
             }
-            onNavigate={navigate}
+            onNavigate={(target) => {
+              if (target === "home") pendingReturn.current = { scrollY: 0 };
+              navigate(target);
+            }}
             workspace={workspace}
           />
         ) : null}
@@ -813,15 +886,14 @@ function App() {
 
       {captureOpen ? (
         <CaptureDialog
+          active={!folderCreateOrigin?.capture}
+          opener={captureOpener.current}
           courses={courses}
           coursesLoading={knowledgeLoading}
           coursesError={knowledgeError}
           initialCourseId={captureCourseId}
           onRetryCourses={() => void loadKnowledge()}
-          onCreateCourse={() => {
-            setCaptureOpen(false);
-            openCourseCreate();
-          }}
+          onCreateCourse={() => openCourseCreate(undefined, true)}
           onClose={() => {
             setCaptureOpen(false);
             void loadKnowledge();
@@ -829,7 +901,7 @@ function App() {
           onCreated={assetCreated}
           onViewAsset={(assetId) => {
             setCaptureOpen(false);
-            openAsset(assetId);
+            openAsset(assetId, captureOpener.current ?? undefined);
           }}
         />
       ) : null}

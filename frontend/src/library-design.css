@@ -483,6 +483,23 @@
 
 .app-shell .course-inline-edit { margin-top: 14px; padding: 0; border: 0; background: transparent; }
 .app-shell .course-create-form .section-heading { padding: 0; background: transparent; }
+.app-shell .course-create-form .course-editor-heading {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding-block: 6px;
+  background: var(--lf-surface);
+}
+.app-shell .course-editor-heading h2 { margin-bottom: 0; }
+.app-shell .course-editor-back { flex: 0 0 auto; min-height: 44px; }
+.app-shell .capture-backdrop[hidden] { display: none; }
+@media (max-width: 600px) {
+  .app-shell .course-editor-back { order: -1; }
+  .app-shell .course-editor-heading > div { flex-basis: 100%; }
+}
 
 .app-shell :is(.capture-form, .course-create-form, .course-inline-edit) :is(input:not([type="file"]), select, textarea),
 .app-shell .learning-mapping-row :is(input, select) {
@@ -631,3 +648,14 @@
   .app-shell .library-search-mark { width: 44px; }
   .app-shell .knowledge-search-form { gap: 6px; padding-left: 9px; }
 }
+
+.app-shell .course-detail-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 65;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--lf-line);
+  background: var(--lf-bg);
+}
+
+.app-shell .course-detail-toolbar > .knowledge-back { min-height: 44px; }

@@ -30,7 +30,7 @@ export default function AssetDetailPage({ assetId, onBack }: Props) {
   const [asset, setAsset] = useState<AssetDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewTrigger, setPreviewTrigger] = useState<HTMLButtonElement | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -96,7 +96,7 @@ export default function AssetDetailPage({ assetId, onBack }: Props) {
             {asset.fileAvailable && asset.kind === "image" ? (
               <button
                 className="secondary-button"
-                onClick={() => setPreviewOpen(true)}
+                onClick={(event) => setPreviewTrigger(event.currentTarget)}
               >
                 <Image size={16} />
                 查看原图
@@ -134,7 +134,7 @@ export default function AssetDetailPage({ assetId, onBack }: Props) {
                   className="asset-image-trigger"
                   type="button"
                   aria-label="放大查看照片"
-                  onClick={() => setPreviewOpen(true)}
+                  onClick={(event) => setPreviewTrigger(event.currentTarget)}
                 >
                   <img
                     className="asset-source-image"
@@ -180,12 +180,13 @@ export default function AssetDetailPage({ assetId, onBack }: Props) {
               </section>
             </aside>
           </div>
-          {previewOpen ? (
+          {previewTrigger ? (
             <AssetImagePreview
               title={asset.title}
               fileUrl={fileUrl}
               fileName={asset.originalName ?? asset.title}
-              onClose={() => setPreviewOpen(false)}
+              trigger={previewTrigger}
+              onClose={() => setPreviewTrigger(null)}
             />
           ) : null}
         </>

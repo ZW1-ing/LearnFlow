@@ -14,7 +14,7 @@ import type { KnowledgeChunk } from "../types";
 
 interface Props {
   tags: string[];
-  onOpenAsset: (assetId: string) => void;
+  onOpenAsset: (assetId: string, opener?: HTMLButtonElement) => void;
   initialQuery?: string;
   initialTag?: string | null;
 }
@@ -166,7 +166,7 @@ export default function KnowledgePage({
                     <span key={tag}>{tag}</span>
                   ))}
                 </div>
-                <button className="library-action" onClick={() => onOpenAsset(chunk.assetId)}>
+                <button className="library-action" onClick={(event) => onOpenAsset(chunk.assetId, event.currentTarget)}>
                   打开来源
                   <ArrowRight className="library-direction-icon" size={15} aria-hidden="true" />
                 </button>

@@ -1,0 +1,18 @@
+.learning-connector-dialog {
+  scroll-padding-block-start: 84px;
+}
+
+.learning-connector-dialog > .learning-connector-header {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  padding-bottom: 8px;
+  background: var(--lf-surface, #f8f3ea);
+}
+
+.learning-connector-intro {
+  margin: 0;
+  color: var(--lf-muted, #52656d);
+  font-size: 13px;
+  line-height: 1.65;
+}

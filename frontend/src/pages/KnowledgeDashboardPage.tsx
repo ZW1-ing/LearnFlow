@@ -26,13 +26,13 @@ interface Props {
   overview: KnowledgeOverview | null;
   loading?: boolean;
   error?: string | null;
-  onCapture: () => void;
-  onOpenCourse: (courseId: string) => void;
-  onOpenAsset: (assetId: string) => void;
+  onCapture: (opener?: HTMLButtonElement) => void;
+  onOpenCourse: (courseId: string, opener?: HTMLButtonElement) => void;
+  onOpenAsset: (assetId: string, opener?: HTMLButtonElement) => void;
   onOpenKnowledge: () => void;
   onSearch?: (query: string, tag?: string | null) => void;
   onOpenCourses?: () => void;
-  onCreateCourse: () => void;
+  onCreateCourse: (opener?: HTMLButtonElement) => void;
   onRefresh?: () => void;
   motionControl?: ReactNode;
 }
@@ -159,7 +159,7 @@ export default function KnowledgeDashboardPage({
           </span>
           <h2>创建你的第一个知识文件夹</h2>
           <p>每个文件夹独立存放资料、照片、笔记和提取出的知识点。</p>
-          <button className="primary-button" onClick={onCreateCourse}>
+          <button className="primary-button" id="dashboard-create-folder" onClick={(event) => onCreateCourse(event.currentTarget)}>
             创建第一个文件夹
           </button>
         </div>
@@ -172,7 +172,7 @@ export default function KnowledgeDashboardPage({
                   <h2>我的文件夹</h2>
                   <small>按课程或主题归档资料</small>
                 </div>
-                <button className="text-button" onClick={onCreateCourse}>
+                <button className="text-button" id="dashboard-create-folder" onClick={(event) => onCreateCourse(event.currentTarget)}>
                   <FolderPlus size={16} />
                   新建文件夹
                 </button>
@@ -183,7 +183,8 @@ export default function KnowledgeDashboardPage({
                     className="knowledge-course-row"
                     data-tone={folderColors[index % folderColors.length]}
                     key={course.id}
-                    onClick={() => onOpenCourse(course.id)}
+                    id={`dashboard-folder-${course.id}`}
+                    onClick={(event) => onOpenCourse(course.id, event.currentTarget)}
                   >
                     <span className="dashboard-folder-icon" aria-hidden="true"><FolderClosed size={21} /></span>
                     <div>
@@ -221,7 +222,7 @@ export default function KnowledgeDashboardPage({
                       <button
                         key={asset.id}
                         data-kind={asset.kind}
-                        onClick={() => onOpenAsset(asset.id)}
+                        onClick={(event) => onOpenAsset(asset.id, event.currentTarget)}
                       >
                         <span aria-hidden="true">
                           <Icon size={17} />
@@ -244,7 +245,7 @@ export default function KnowledgeDashboardPage({
                 <div className="recent-empty">
                   <FilePlus2 size={24} />
                   <p>还没有资料</p>
-                  <button className="text-button" onClick={onCapture}>添加第一份资料</button>
+                  <button className="text-button" onClick={(event) => onCapture(event.currentTarget)}>添加第一份资料</button>
                 </div>
               )}
             </div>

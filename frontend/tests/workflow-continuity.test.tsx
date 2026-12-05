@@ -138,8 +138,9 @@ test("an empty folder does not pretend to start and offers capture or an explici
   expect(view.container.querySelector(".run-dot")).toBeNull();
   expect(view.container.querySelector(".spin")).toBeNull();
   expect(screen.getByRole("button", { name: "生成六类资源" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "添加资料" }));
-  expect(onCapture).toHaveBeenCalledExactlyOnceWith(empty.id);
+  const capture = screen.getByRole("button", { name: "添加资料" });
+  fireEvent.click(capture);
+  expect(onCapture).toHaveBeenCalledExactlyOnceWith(empty.id, capture);
   expect(fetchMock).not.toHaveBeenCalled();
 
   fireEvent.click(screen.getByRole("button", { name: "使用《课程二》" }));
@@ -158,8 +159,9 @@ test("a folder with saved assets and no text is not described as having no mater
 
   expect(screen.getByText(/已有 3 份资料/)).toHaveTextContent("还没有可用的文字知识");
   expect(screen.queryByText(/还没有资料，无法生成/)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "补充文字资料" }));
-  expect(onCapture).toHaveBeenCalledExactlyOnceWith(course.id);
+  const capture = screen.getByRole("button", { name: "补充文字资料" });
+  fireEvent.click(capture);
+  expect(onCapture).toHaveBeenCalledExactlyOnceWith(course.id, capture);
 });
 
 test("a missing source folder offers navigation instead of a startup indicator", () => {

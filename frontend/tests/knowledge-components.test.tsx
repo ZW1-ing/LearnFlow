@@ -341,8 +341,9 @@ test.each([
       />,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: availableAction }));
-    expect(onOpenAsset).toHaveBeenCalledWith(asset.id);
+    const opener = await screen.findByRole("button", { name: availableAction });
+    fireEvent.click(opener);
+    expect(onOpenAsset).toHaveBeenCalledWith(asset.id, opener);
     fireEvent.click(await screen.findByRole("button", { name: retryLabel }));
     expect(await screen.findByRole("button", { name: recoveredAction })).toBeEnabled();
     expect(assetsRequests).toBe(failingSection === "assets" ? 2 : 1);

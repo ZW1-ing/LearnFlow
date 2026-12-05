@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   BookOpen,
   FolderClosed,
@@ -10,7 +11,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 
 import LearningConnectorDialog from "../components/LearningConnectorDialog";
 import type { Course, CourseInput } from "../types";
@@ -19,11 +20,13 @@ interface Props {
   courses: Course[];
   loading: boolean;
   error: string | null;
-  onCreate: (input: CourseInput) => Promise<unknown>;
-  onOpen: (courseId: string) => void;
+  onCreate: (input: CourseInput) => Promise<Pick<Course, "id"> | undefined>;
+  onOpen: (courseId: string, opener?: HTMLButtonElement) => void;
   onRefresh: () => void;
   onDelete: (courseId: string) => Promise<void>;
   startCreating?: boolean;
+  createBackLabel?: string;
+  onCreateClosed?: (createdId?: string) => void;
   onUpdate?: (courseId: string, input: CourseInput) => Promise<unknown>;
 }
 
@@ -43,6 +46,8 @@ export default function CoursesPage({
   onRefresh,
   onDelete,
   startCreating = false,
+  createBackLabel = "返回",
+  onCreateClosed,
   onUpdate,
 }: Props) {
   const [creating, setCreating] = useState(startCreating);
@@ -56,10 +61,51 @@ export default function CoursesPage({
   const [editDescription, setEditDescription] = useState("");
   const [updating, setUpdating] = useState(false);
   const [connectorOpen, setConnectorOpen] = useState(false);
+  const createHeading = useRef<HTMLDivElement>(null);
+  const createOpener = useRef<{ button: HTMLButtonElement; scrollY: number } | null>(null);
+  const renameOpenerId = useRef<string | null>(null);
 
   useEffect(() => {
     if (startCreating) setCreating(true);
   }, [startCreating]);
+
+  useLayoutEffect(() => {
+    if (!creating) {
+      const opener = createOpener.current;
+      opener?.button.focus({ preventScroll: true });
+      if (opener && window.scrollY !== opener.scrollY) window.scrollTo(0, opener.scrollY);
+      createOpener.current = null;
+      return;
+    }
+    createHeading.current?.focus({ preventScroll: true });
+    createHeading.current?.scrollIntoView?.({ block: "nearest" });
+  }, [creating]);
+
+  useLayoutEffect(() => {
+    if (editingId || !renameOpenerId.current) return;
+    document.getElementById(renameOpenerId.current)?.focus();
+    renameOpenerId.current = null;
+  }, [editingId]);
+
+  const beginCreate = (opener: HTMLButtonElement) => {
+    if (creating) {
+      createHeading.current?.focus();
+      return;
+    }
+    createOpener.current = { button: opener, scrollY: window.scrollY };
+    setActionError(null);
+    setNotice(null);
+    setCreating(true);
+  };
+
+  const cancelCreate = () => {
+    if (saving) return;
+    setTitle("");
+    setDescription("");
+    setActionError(null);
+    setCreating(false);
+    onCreateClosed?.();
+  };
 
   const create = async (event: FormEvent) => {
     event.preventDefault();
@@ -68,7 +114,7 @@ export default function CoursesPage({
     setActionError(null);
     setNotice(null);
     try {
-      await onCreate({
+      const created = await onCreate({
         title: title.trim(),
         description: description.trim(),
       });
@@ -76,6 +122,7 @@ export default function CoursesPage({
       setTitle("");
       setDescription("");
       setCreating(false);
+      onCreateClosed?.(created?.id);
     } catch (caught) {
       setActionError(
         caught instanceof Error ? caught.message : "知识文件夹创建失败",
@@ -105,12 +152,19 @@ export default function CoursesPage({
     }
   };
 
-  const beginRename = (course: Course) => {
+  const beginRename = (course: Course, opener: HTMLButtonElement) => {
+    renameOpenerId.current = opener.id;
     setEditingId(course.id);
     setEditTitle(course.title);
     setEditDescription(course.description);
     setActionError(null);
     setNotice(null);
+  };
+
+  const cancelRename = () => {
+    if (updating) return;
+    setEditingId(null);
+    setActionError(null);
   };
 
   const rename = async (event: FormEvent, course: Course) => {
@@ -173,10 +227,8 @@ export default function CoursesPage({
           </button>
           <button
             className="primary-button"
-            onClick={() => {
-              setCreating((value) => !value);
-              setActionError(null);
-            }}
+            aria-expanded={creating}
+            onClick={(event) => beginCreate(event.currentTarget)}
           >
             <FolderPlus size={17} />
             创建文件夹
@@ -198,12 +250,23 @@ export default function CoursesPage({
       ) : null}
 
       {creating ? (
-        <form className="course-create-form" onSubmit={create}>
-          <div className="section-heading compact-heading">
+        <form className="course-create-form" aria-label="创建知识文件夹" onSubmit={create}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              cancelCreate();
+            }
+          }}>
+          <div className="section-heading compact-heading course-editor-heading" ref={createHeading} tabIndex={-1}>
             <div>
               <span className="eyebrow">NEW KNOWLEDGE FOLDER</span>
               <h2>创建知识文件夹</h2>
             </div>
+            <button className="secondary-button library-action library-action-back course-editor-back"
+              type="button" disabled={saving} onClick={cancelCreate}>
+              <ArrowLeft className="library-direction-icon" size={17} aria-hidden="true" />
+              {createBackLabel}
+            </button>
           </div>
           <label>
             文件夹名称
@@ -212,7 +275,6 @@ export default function CoursesPage({
               onChange={(event) => setTitle(event.target.value)}
               placeholder="例如：数据结构、考研英语、课堂重点"
               maxLength={80}
-              autoFocus
             />
           </label>
           <label>
@@ -229,7 +291,8 @@ export default function CoursesPage({
             <button
               className="text-button"
               type="button"
-              onClick={() => setCreating(false)}
+              disabled={saving}
+              onClick={cancelCreate}
             >
               取消
             </button>
@@ -270,7 +333,7 @@ export default function CoursesPage({
           </span>
           <h2>还没有知识文件夹</h2>
           <p>先创建一个文件夹，再把资料、照片、笔记和知识点放进去。</p>
-          <button className="primary-button" onClick={() => setCreating(true)}>
+          <button className="primary-button" onClick={(event) => beginCreate(event.currentTarget)}>
             创建第一个文件夹
           </button>
         </div>
@@ -291,6 +354,12 @@ export default function CoursesPage({
                 <form
                   className="course-inline-edit"
                   onSubmit={(event) => void rename(event, course)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                      event.preventDefault();
+                      cancelRename();
+                    }
+                  }}
                 >
                   <label>
                     文件夹名称
@@ -316,7 +385,8 @@ export default function CoursesPage({
                     <button
                       className="text-button"
                       type="button"
-                      onClick={() => setEditingId(null)}
+                      disabled={updating}
+                      onClick={cancelRename}
                     >
                       取消
                     </button>
@@ -346,7 +416,8 @@ export default function CoursesPage({
                   <div className="course-card-actions">
                     <button
                       className="secondary-button course-card-open library-action"
-                      onClick={() => onOpen(course.id)}
+                      id={`directory-folder-${course.id}`}
+                      onClick={(event) => onOpen(course.id, event.currentTarget)}
                     >
                       打开文件夹
                       <ArrowRight className="library-direction-icon" size={15} aria-hidden="true" />
@@ -354,8 +425,9 @@ export default function CoursesPage({
                     {onUpdate ? (
                       <button
                         className="course-delete course-rename"
+                        id={`rename-folder-${course.id}`}
                         aria-label={`重命名 ${course.title}`}
-                        onClick={() => beginRename(course)}
+                        onClick={(event) => beginRename(course, event.currentTarget)}
                       >
                         <Pencil size={16} />
                       </button>
