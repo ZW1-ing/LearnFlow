@@ -75,6 +75,30 @@ test("home page loads without missing static resources", async ({ page }) => {
   expect(failures).toEqual([]);
 });
 
+test("dashboard motion can be paused persistently and respects reduced motion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await registerAccount(page);
+  await navigate(page, "知识首页");
+  const atlas = page.locator(".knowledge-atlas");
+  const animationCount = () => atlas.evaluate((svg) => svg.getAnimations({ subtree: true }).length);
+  await expect.poll(animationCount).toBeGreaterThan(0);
+
+  await page.getByRole("button", { name: "暂停动效" }).press("Space");
+  await expect(page.getByRole("button", { name: "播放动效" })).toBeFocused();
+  await expect.poll(animationCount).toBe(0);
+  await page.reload();
+  const play = page.getByRole("button", { name: "播放动效" });
+  await expect(play).toBeVisible();
+  await expect.poll(animationCount).toBe(0);
+  await play.press("Enter");
+  await expect.poll(animationCount).toBeGreaterThan(0);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.getByRole("button", { name: "暂停动效" })).toBeHidden();
+  await expect.poll(animationCount).toBe(0);
+  await expect(page.getByRole("textbox", { name: "搜索个人资料" })).toBeEditable();
+});
+
 test("personal knowledge main flow", async ({ page }) => {
   await registerAccount(page);
 

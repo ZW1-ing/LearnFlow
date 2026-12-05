@@ -1,5 +1,7 @@
 import { useId } from "react";
 
+const frontOrbit = "M87 248c39 40 150 12 238-36 66-35 117-81 119-112";
+
 export default function KnowledgeAtlas() {
   const id = useId();
   const paint = (name: string) => `${id}-${name}`;
@@ -33,15 +35,20 @@ export default function KnowledgeAtlas() {
           <stop offset=".54" stopColor="#91d6b7" />
           <stop offset="1" stopColor="#437468" stopOpacity=".5" />
         </linearGradient>
+        <radialGradient id={paint("halo")}>
+          <stop stopColor="#82edb3" stopOpacity=".25" />
+          <stop offset="1" stopColor="#82edb3" stopOpacity="0" />
+        </radialGradient>
       </defs>
       <path d="M25 12h461v320H25z" fill={`url(#${paint("grid")})`} mask={`url(#${paint("grid-mask")})`} />
+      <ellipse className="atlas-halo" cx="275" cy="171" rx="164" ry="119" fill={`url(#${paint("halo")})`} />
       <g stroke="#497d72" strokeWidth="1">
         <ellipse cx="266" cy="181" rx="190" ry="92" transform="rotate(-23 266 181)" />
         <ellipse cx="266" cy="181" rx="152" ry="75" transform="rotate(24 266 181)" strokeDasharray="3 7" opacity=".65" />
         <circle cx="266" cy="181" r="125" strokeDasharray="2 7" opacity=".65" />
         <path d="M73 168h53l31 38h36M359 115h38l31-28h35M334 250h53l19 26h43" strokeDasharray="3 5" />
       </g>
-      <g>
+      <g className="atlas-core">
         <path d="m187 123 78-45 93 55v96l-82 48-89-52z" fill="#12282a" stroke="#528d7d" strokeWidth="1.2" />
         <path d="m187 210 89 53 82-48v14l-82 48-89-52z" fill="#244747" stroke="#528d7d" />
         <path d="m198 199 78 47 71-42v12l-71 42-78-47z" fill="#7db8a5" />
@@ -51,7 +58,12 @@ export default function KnowledgeAtlas() {
         <path d="m204 148 26 15v9l-26-15zm0 18 42 25m-42-14 42 25m-42-14 22 13m63 4 54-32m-54 44 54-32" stroke="#8fcbbb" strokeLinecap="round" opacity=".75" />
         <path d="m240 124 18-10 21 12-19 11zm18-10 20-12 21 13-20 11m-19 11 19 12 21-12-21-11" stroke="#163e3b" strokeWidth="1.7" strokeLinejoin="round" />
       </g>
-      <path d="M87 248c39 40 150 12 238-36 66-35 117-81 119-112" stroke={`url(#${paint("orbit")})`} strokeWidth="1.2" />
+      <path d={frontOrbit} stroke={`url(#${paint("orbit")})`} strokeWidth="1.2" />
+      <g className="atlas-orbit-light" strokeLinecap="round">
+        <path d={frontOrbit} pathLength="100" stroke="#a5f5c8" strokeWidth="6" strokeDasharray="10 90" opacity=".16" />
+        <path d={frontOrbit} pathLength="100" stroke="#a5f5c8" strokeWidth="2" strokeDasharray="10 90" opacity=".72" />
+        <path d={frontOrbit} pathLength="100" stroke="#e0ffea" strokeWidth="4" strokeDasharray=".2 99.8" strokeDashoffset="-10" />
+      </g>
       <g transform="translate(98 102)">
         <rect width="47" height="47" rx="11" fill="#1b343b" stroke="#5e958b" />
         <path d="M14 15h8l4 5h8v13H14z" stroke="#a4e0cc" strokeWidth="1.5" strokeLinejoin="round" />

@@ -10,6 +10,8 @@ import {
   LibraryBig,
   LoaderCircle,
   NotebookPen,
+  Pause,
+  Play,
   Search,
   Sparkles,
   Tags,
@@ -21,6 +23,15 @@ import type { KnowledgeOverview } from "../types";
 
 const folderColors = ["mint", "violet", "blue", "gold"] as const;
 const assetIcons = { file: FileText, image: Image, note: NotebookPen };
+const motionStorageKey = "learnflow.dashboard.motion";
+
+function readMotionPaused(): boolean {
+  try {
+    return localStorage.getItem(motionStorageKey) === "paused";
+  } catch {
+    return false;
+  }
+}
 
 interface Props {
   overview: KnowledgeOverview | null;
@@ -57,6 +68,19 @@ export default function KnowledgeDashboardPage({
   onRefresh,
 }: Props) {
   const [query, setQuery] = useState("");
+  const [motionPaused, setMotionPaused] = useState(readMotionPaused);
+  const motionLabel = motionPaused ? "播放动效" : "暂停动效";
+
+  const toggleMotion = () => {
+    const next = !motionPaused;
+    setMotionPaused(next);
+    try {
+      localStorage.setItem(motionStorageKey, next ? "paused" : "playing");
+    } catch {
+      // The control still works when browser storage is unavailable.
+    }
+  };
+
   const submitSearch = (event: FormEvent) => {
     event.preventDefault();
     if (!query.trim()) return;
@@ -94,7 +118,7 @@ export default function KnowledgeDashboardPage({
     } satisfies KnowledgeOverview);
 
   return (
-    <div className="page-stack knowledge-dashboard">
+    <div className="page-stack knowledge-dashboard" data-motion={motionPaused ? "paused" : "playing"}>
       <section className="dashboard-hero" aria-labelledby="dashboard-intro">
         <KnowledgeAtlas />
         <div className="dashboard-hero-content">
@@ -113,6 +137,10 @@ export default function KnowledgeDashboardPage({
             </form>
           </div>
         </div>
+        <button className="dashboard-motion-control" type="button" onClick={toggleMotion}
+          aria-label={motionLabel} title={motionLabel}>
+          {motionPaused ? <Play size={16} aria-hidden="true" /> : <Pause size={16} aria-hidden="true" />}
+        </button>
       </section>
 
       {error ? (
