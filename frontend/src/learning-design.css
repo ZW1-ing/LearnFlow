@@ -330,6 +330,57 @@
   fill: var(--lf-accent);
 }
 
+.app-shell .radar .radar-known-spoke {
+  stroke: var(--lf-accent);
+  stroke-width: 2;
+}
+
+.radar-explainer {
+  margin: -2px 0 14px;
+  color: var(--lf-muted);
+  font-size: 11px;
+  line-height: 1.65;
+  text-align: center;
+}
+
+.radar-value-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.radar-value-list li {
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--lf-line);
+  border-radius: 10px;
+  background: var(--study-canvas);
+}
+
+.radar-value-list li[data-known="false"] {
+  opacity: .62;
+}
+
+.radar-value-list span,
+.radar-value-list small {
+  display: block;
+  color: var(--lf-muted);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.radar-value-list strong {
+  display: block;
+  margin-block: 3px;
+  color: var(--lf-ink);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .app-shell :is(.studio-toolbar, .path-intro, .assessment-header) {
   padding: clamp(18px, 2.7vw, 30px);
   background: linear-gradient(115deg, var(--study-highlight) -65%, transparent 70%), var(--lf-surface);
@@ -769,6 +820,10 @@
     height: auto;
     max-height: 35dvh;
     padding-block: 16px;
+  }
+
+  .radar-value-list {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .app-shell .tutor-main .panel-heading {

@@ -283,7 +283,7 @@ export default function ProfilePage({
           <div className="mini-heading">
             <div>
               <span className="eyebrow">LEARNING COORDINATES</span>
-              <h3>学习坐标</h3>
+              <h3>画像信息坐标</h3>
             </div>
             <ShieldCheck size={19} />
           </div>

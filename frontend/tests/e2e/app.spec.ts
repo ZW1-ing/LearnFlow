@@ -186,6 +186,11 @@ test("personal sources drive generation, tutoring, plans and account recovery", 
   await expect(profileInput).toHaveValue(customAnswer);
   await page.getByRole("button", { name: "发送" }).click();
   await expect(page.getByText("8 / 8 维画像")).toBeVisible();
+  const profileValues = page.getByRole("list", { name: "画像维度明细" });
+  await expect(profileValues).toContainText("链表");
+  await expect(profileValues).toContainText("每周6小时");
+  await expect(profileValues).toContainText("视觉型");
+  await expect(profileValues).toContainText("机器人项目");
   await expect(page.getByRole("log")).toContainText(customAnswer);
   await expect(profileInput).toHaveValue("");
   await expect(

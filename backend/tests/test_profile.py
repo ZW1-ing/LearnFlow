@@ -172,3 +172,45 @@ def test_noise_words_are_trimmed_from_captured_spans():
     found = extract_dimensions("但操作系统没掌握")
 
     assert found["当前薄弱点"][0] == "操作系统"
+
+
+def test_common_free_form_profile_fills_all_eight_grounded_dimensions():
+    found = extract_dimensions(
+        "我是大一学生，编程基础一般，想转专业，"
+        "喜欢看视频和动手做项目，链表和操作系统都不太会，"
+        "每天学半小时，希望研究机器人。"
+    )
+
+    assert found["先修知识"][0] == "大一"
+    assert found["编程基础"][0] == "入门"
+    assert found["学习目标"][0] == "转专业"
+    assert found["资源偏好"][0] == "视频动画、代码实操"
+    assert found["资源偏好"][1] == "喜欢看视频和动手做项目"
+    assert found["当前薄弱点"][0] == "链表、操作系统"
+    assert found["学习节奏"][0] == "每天0.5小时"
+    assert found["兴趣方向"][0] == "机器人"
+    assert found["认知风格"][0] == "视觉型、实践型"
+
+
+@pytest.mark.asyncio
+async def test_combined_values_keep_grounded_evidence_through_model_merge():
+    from app.model_gateway import MockProvider
+    from app.profile_agent import extract_profile_with_model
+
+    message = (
+        "我是大一学生，编程基础一般，想转专业，"
+        "喜欢看视频和动手做项目，链表和操作系统都不太会，"
+        "每天学半小时，希望研究机器人。"
+    )
+    update, _ = await extract_profile_with_model(
+        LearnerProfile(),
+        message,
+        MockProvider(),
+    )
+
+    dimensions = update.profile.dimensions
+    assert len(dimensions) == 8
+    assert dimensions["资源偏好"].value == "视频动画、代码实操"
+    assert dimensions["认知风格"].value == "视觉型、实践型"
+    assert dimensions["资源偏好"].evidence in message
+    assert dimensions["认知风格"].evidence in message

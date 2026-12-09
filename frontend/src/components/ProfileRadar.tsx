@@ -50,7 +50,7 @@ export default function ProfileRadar({ profile }: Props) {
         className="radar"
         viewBox="0 0 240 240"
         role="img"
-        aria-label="学习者画像雷达图"
+        aria-label="学习者画像信息明确度雷达图"
       >
         {[0.25, 0.5, 0.75, 1].map((ratio) => (
           <polygon
@@ -68,6 +68,7 @@ export default function ProfileRadar({ profile }: Props) {
           return (
             <g key={name}>
               <line
+                className="radar-known-spoke"
                 x1={center}
                 y1={center}
                 x2={x}
@@ -97,9 +98,39 @@ export default function ProfileRadar({ profile }: Props) {
           const dimension = profile.dimensions[name];
           if (!dimension) return null;
           const [x, y] = point(index, total, ratioOf(name));
-          return <circle key={name} cx={x} cy={y} r="3.5" fill="#e25d3f" />;
+          return (
+            <g key={name}>
+              <line
+                x1={center}
+                y1={center}
+                x2={x}
+                y2={y}
+                stroke="#e25d3f"
+                strokeWidth="2"
+                strokeLinecap="round"
+              />
+              <circle cx={x} cy={y} r="3.5" fill="#e25d3f" />
+            </g>
+          );
         })}
       </svg>
+      <p className="radar-explainer">轴长表示信息明确度，不代表能力高低；具体画像以用户输入为准。</p>
+      <ul className="radar-value-list" aria-label="画像维度明细">
+        {entries.map((name) => {
+          const dimension = profile.dimensions[name];
+          return (
+            <li key={name} data-known={Boolean(dimension)}>
+              <span>{name}</span>
+              <strong>{dimension?.value ?? "待补充"}</strong>
+              <small>
+                {dimension
+                  ? `${Math.round(dimension.confidence * 100)}% 信息明确度`
+                  : "继续自由描述后会更新"}
+              </small>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

@@ -21,10 +21,12 @@ DIMENSION_ORDER = [
 
 WEAK_MARKERS = (
     r"薄弱|较弱|弱|不懂|不会|不熟|不熟悉|没掌握|没学过|学不动|跟不上|吃力|"
-    r"困难|有困难|不太行|不行|很差|差|有难度|搞不懂|弄不明白"
+    r"困难|有困难|不太行|不行|很差|差|有难度|搞不懂|弄不明白|"
+    r"不太会|不怎么会|基本不会|搞不定"
 )
 WEAK_PREFIX = (
-    r"薄弱|不懂|不会|不熟|不熟悉|没掌握|吃力|有困难|不太会|不擅长"
+    r"薄弱|不懂|不会|不熟|不熟悉|没掌握|吃力|有困难|不太会|不怎么会|"
+    r"不擅长|搞不定"
 )
 # Filler that may sit between the captured noun and its marker.
 _FILLER = r"(?:一直|就是|其实|还|也|都|比较|有点|很|挺|特别|尤其|真的|确实|这块|方面)?"
@@ -35,6 +37,7 @@ PROGRAMMING_LEVELS: list[tuple[str, str]] = [
      r"编程.{0,6}?(?:基本为0|为0|是0|为零|不行|很差|不会)", "零基础"),
     (r"熟练|精通|项目经验|写过很多|做过很多项目|工程经验", "熟练"),
     (r"学过|会一点|会一些|用过|写过|入门|刚学|正在学|了解一点", "入门"),
+    (r"编程(?:基础)?(?:一般|普通|较浅|有一点|有一定|只是了解)", "入门"),
 ]
 
 # dimension -> list of patterns; named group "v" carries the captured value.
@@ -49,10 +52,12 @@ CAPTURE_RULES: dict[str, list[str]] = {
         r"(?:很|比较|挺|特别|一直|真的)?(?:感兴趣|有兴趣|好奇|有热情)",
         r"(?P<v>[\u4e00-\u9fa5A-Za-z]{2,12}?)(?:方向|领域|方面)"
         r"(?:很|比较|挺|特别|一直|真的)?(?:感兴趣|有兴趣|好奇|有热情)",
-        r"(?:想学|想做|希望做|想研究|想搞|想深入|向往)(?P<v>[\u4e00-\u9fa5A-Za-z]{2,12})",
+        r"(?:想学|想做|希望做|想研究|希望研究|希望学|希望搞|"
+        r"想搞|想深入|向往)(?P<v>[\u4e00-\u9fa5A-Za-z]{2,12})",
         r"(?:兴趣|方向)(?:是|在)(?P<v>[\u4e00-\u9fa5A-Za-z]{2,12})",
     ],
     "学习目标": [
+        r"(?:想|希望|打算|准备)(?P<v>转专业|转行|换专业|换方向|跨考)",
         r"(?:想|要|打算|准备|希望|目标(?:是)?|为了)(?:完成|通过|考过|考上|掌握|学会|拿下)"
         r"(?P<v>[\u4e00-\u9fa5A-Za-z]{2,14})",
         r"(?:准备|备战|应付|冲刺)(?P<v>[\u4e00-\u9fa5A-Za-z]{2,10})",
@@ -131,8 +136,12 @@ def _clean(value: str) -> str:
         if len(text) > len(suffix) + 1 and text.endswith(suffix):
             text = text[: -len(suffix)]
             break
-    text = re.split(r"[和与及、,，]", text)[0].strip(_TRAIL)
-    return text[:24]
+    parts = [
+        part.strip(_TRAIL)
+        for part in re.split(r"[和与及、,，]", text)
+        if part.strip(_TRAIL)
+    ]
+    return "、".join(parts)[:80]
 
 
 def _first_capture(patterns: list[str], message: str) -> tuple[str, str] | None:
@@ -156,6 +165,26 @@ def _match_vocab(table: list[tuple[str, str]], message: str) -> tuple[str, str] 
         if match:
             return label, match.group(0).strip()
     return None
+
+
+def _match_vocab_all(
+    table: list[tuple[str, str]],
+    message: str,
+) -> tuple[str, str] | None:
+    labels: list[str] = []
+    evidence: list[str] = []
+    for pattern, label in table:
+        match = re.search(pattern, message, flags=re.IGNORECASE)
+        if not match:
+            continue
+        if label not in labels:
+            labels.append(label)
+        snippet = match.group(0).strip()
+        if snippet not in evidence:
+            evidence.append(snippet)
+    if not labels:
+        return None
+    return "、".join(labels), "、".join(evidence)
 
 
 def extract_dimensions(message: str) -> dict[str, tuple[str, str]]:
@@ -196,7 +225,7 @@ def extract_dimensions(message: str) -> dict[str, tuple[str, str]]:
 
     preference = found.get("资源偏好")
     if preference:
-        kind = _match_vocab(RESOURCE_KINDS, preference[0])
+        kind = _match_vocab_all(RESOURCE_KINDS, preference[1])
         if kind:
             found["资源偏好"] = (kind[0], preference[1])
 
@@ -204,9 +233,9 @@ def extract_dimensions(message: str) -> dict[str, tuple[str, str]]:
     if level:
         found["编程基础"] = level
 
-    style = _match_vocab(COGNITIVE_STYLES, message)
+    style = _match_vocab_all(COGNITIVE_STYLES, message)
     if style:
-        found["认知风格"] = style
+        found["认知风格"] = (style[0], message[:160])
 
     # 学习目标 and 兴趣方向 both fire on "想学/想做"; the goal wins and the
     # interest entry is dropped when they captured the same span.
