@@ -52,8 +52,7 @@ jobs:
           rsync -a frontend/dist/ "${stage}/frontend/dist/"
           rsync -a deploy/ "${stage}/deploy/"
           install -m 644 README.md .env.example "${stage}/"
-          COPYFILE_DISABLE=1 tar --no-mac-metadata \
-            -czf "release-artifacts/archives/LearnFlow-${version}-deploy.tar.gz" \
+          tar -czf "release-artifacts/archives/LearnFlow-${version}-deploy.tar.gz" \
             -C "${stage}" .
           git archive --format=zip \
             --prefix="LearnFlow-${version}/" \
