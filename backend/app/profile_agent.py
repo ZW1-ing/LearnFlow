@@ -126,6 +126,28 @@ _TAIL_NOISE = re.compile(r"(?:超级|非常|特别|十分|比较|还算|还是|�
 _SUFFIX_NOISE = ("能力", "水平", "基础", "方面", "部分", "内容", "方向")
 _MEDIA = re.compile(r"视频|动画|图|题|代码|文档|讲义|教材|课件|实操")
 
+DIMENSION_ALIASES: dict[str, tuple[str, ...]] = {
+    "先修知识": ("先修知识", "先修基础", "前置知识", "已有基础"),
+    "学习目标": ("学习目标", "目标"),
+    "认知风格": ("认知风格", "学习风格", "学习方式"),
+    "当前薄弱点": ("当前薄弱点", "薄弱点", "弱项"),
+    "资源偏好": ("资源偏好", "学习偏好"),
+    "学习节奏": ("学习节奏",),
+    "编程基础": ("编程基础", "编程水平"),
+    "兴趣方向": ("兴趣方向", "兴趣"),
+}
+
+NEGATIVE_DIMENSION_VALUES: dict[str, str] = {
+    "先修知识": "前置基础暂不清楚",
+    "学习目标": "暂无明确目标",
+    "认知风格": "暂不清楚",
+    "当前薄弱点": "暂不清楚",
+    "资源偏好": "暂无明确偏好",
+    "学习节奏": "尚未确定",
+    "编程基础": "暂不清楚",
+    "兴趣方向": "暂无明确兴趣",
+}
+
 
 def _clean(value: str) -> str:
     text = value.strip(_TRAIL)
@@ -142,6 +164,74 @@ def _clean(value: str) -> str:
         if part.strip(_TRAIL)
     ]
     return "、".join(parts)[:80]
+
+
+def _explicit_value(dimension: str, raw: str) -> str:
+    value = raw.strip(_TRAIL)
+    value = re.sub(r"^(?:是|为|在于|[:：])\s*", "", value)
+    if not value:
+        return ""
+    if dimension == "先修知识":
+        if re.search(r"很差|较弱|薄弱|零基础|没基础|不懂|不会", value):
+            return "基础较弱"
+        if re.search(r"一般|普通|基本了解|了解一点", value):
+            return "基础一般"
+        if re.search(r"很好|扎实|较强|熟练", value):
+            return "基础扎实"
+    if dimension == "学习目标" and re.search(r"不明确|不清楚|还没想好|不知道", value):
+        return "目标不明确"
+    if dimension == "资源偏好":
+        preference = _match_vocab_all(RESOURCE_KINDS, value)
+        if preference:
+            return preference[0]
+    if dimension == "认知风格":
+        style = _match_vocab_all(COGNITIVE_STYLES, value)
+        if style:
+            return style[0]
+    return _clean(value)
+
+
+def _explicit_dimension_hits(message: str) -> dict[str, tuple[str, str]]:
+    found: dict[str, tuple[str, str]] = {}
+    for dimension, aliases in DIMENSION_ALIASES.items():
+        for alias in aliases:
+            negative = re.search(
+                rf"(?:我)?(?:暂时|目前|现在)?"
+                rf"(?:没有|暂无|还没有|尚未|不确定|不知道|没想好|不清楚)"
+                rf"(?:明确的?|清晰的?|具体的?|固定的?|自己的?|我的)*{re.escape(alias)}",
+                message,
+            )
+            if negative:
+                found[dimension] = (
+                    NEGATIVE_DIMENSION_VALUES[dimension],
+                    negative.group(0).strip(),
+                )
+                break
+
+            explicit = re.search(
+                rf"{re.escape(alias)}\s*(?:是|为|[:：])?\s*"
+                rf"(?P<v>[^，。；,.!！?？:：]{{1,30}})",
+                message,
+            )
+            if not explicit:
+                continue
+            raw = explicit.group("v").strip()
+            if re.fullmatch(r"(?:是什么|怎么样|呢|吗)", raw):
+                continue
+            value = _explicit_value(dimension, raw)
+            if value:
+                found[dimension] = (value, explicit.group(0).strip())
+                break
+    return found
+
+
+def _is_dimension_alias(value: str) -> bool:
+    compact = "".join(value.split())
+    return any(
+        compact == alias
+        for aliases in DIMENSION_ALIASES.values()
+        for alias in aliases
+    )
 
 
 def _first_capture(patterns: list[str], message: str) -> tuple[str, str] | None:
@@ -193,11 +283,15 @@ def extract_dimensions(message: str) -> dict[str, tuple[str, str]]:
     Only dimensions actually evidenced in `message` appear in the result, so the
     caller can leave everything else untouched.
     """
-    found: dict[str, tuple[str, str]] = {}
+    found = _explicit_dimension_hits(message)
 
     for dimension, patterns in CAPTURE_RULES.items():
+        if dimension in found:
+            continue
         hit = _first_capture(patterns, message)
         if hit:
+            if dimension == "当前薄弱点" and _is_dimension_alias(hit[0]):
+                continue
             found[dimension] = hit
 
     # 节奏 values arrive as a bare magnitude; convert it and attach the unit

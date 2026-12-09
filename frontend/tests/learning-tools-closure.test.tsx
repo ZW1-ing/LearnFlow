@@ -122,7 +122,7 @@ test("profile chat is restored for the same learner and isolated by learner id",
     target: { value: "我每周学习6小时" },
   });
   fireEvent.click(screen.getByRole("button", { name: "发送" }));
-  expect(await screen.findByText(/这次没有识别到可更新的画像信息/)).toBeInTheDocument();
+  expect(await screen.findByText(/不需要套固定句式/)).toBeInTheDocument();
   first.unmount();
 
   const second = render(
@@ -134,7 +134,7 @@ test("profile chat is restored for the same learner and isolated by learner id",
     />,
   );
   expect(screen.getByText("我每周学习6小时")).toBeInTheDocument();
-  expect(screen.getByText(/这次没有识别到可更新的画像信息/)).toBeInTheDocument();
+  expect(screen.getByText(/不需要套固定句式/)).toBeInTheDocument();
   expect(window.localStorage.getItem(`learnflow_profile_chat:${learner.id}`)).toContain("我每周学习6小时");
 
   second.unmount();

@@ -15,7 +15,7 @@ test("a partial learner profile does not pin the workspace to profile completion
   await page.getByRole("button", { name: "学习画像", exact: true }).click();
   await page.getByRole("button", { name: "建立我的学习画像", exact: true }).click();
   const input = page.getByPlaceholder("直接输入你的课程、目标、基础、薄弱点和学习偏好");
-  await input.fill("我喜欢数学");
+  await input.fill("没有学习目标");
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(page.getByText("1 / 8 维画像")).toBeVisible();
 
@@ -23,4 +23,13 @@ test("a partial learner profile does not pin the workspace to profile completion
   await expect(page.getByText("画像待完善")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /下一步：生成个性化资源/ })).toBeVisible();
   await expect(page.getByText("完善学习画像")).toHaveCount(0);
+
+  const values = page.getByRole("list", { name: "画像维度明细" });
+  await expect(values).toContainText("暂无明确目标");
+  await input.fill("先修知识很差");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(page.getByText("2 / 8 维画像")).toBeVisible();
+  await expect(values).toContainText("基础较弱");
+  await expect(values.locator('[data-known="false"]').filter({ hasText: "当前薄弱点" }))
+    .toBeVisible();
 });

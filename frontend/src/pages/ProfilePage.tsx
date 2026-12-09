@@ -172,7 +172,7 @@ export default function ProfilePage({
       onProfileUpdated(update);
       const assistantText = update.changed_dimensions.length
         ? `${update.assistant_message} 本次更新：${update.changed_dimensions.join("、")}。`
-        : "这次没有识别到可更新的画像信息。可以更具体地说明，例如“链表比较薄弱”或“每周学习6小时”。";
+        : "这句话已保留在对话里。本次没有新增画像字段，你可以继续按自己的说法补充课程、目标、基础、薄弱点和偏好，不需要套固定句式。";
       updateMessages((current) => [
         ...current,
         { role: "assistant", text: assistantText },

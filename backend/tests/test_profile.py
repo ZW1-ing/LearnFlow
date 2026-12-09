@@ -192,6 +192,31 @@ def test_common_free_form_profile_fills_all_eight_grounded_dimensions():
     assert found["认知风格"][0] == "视觉型、实践型"
 
 
+@pytest.mark.parametrize(
+    "sentence,dimension,expected",
+    [
+        ("没有学习目标", "学习目标", "暂无明确目标"),
+        ("我暂时没有明确的学习目标", "学习目标", "暂无明确目标"),
+        ("先修知识很差", "先修知识", "基础较弱"),
+        ("先修知识一般", "先修知识", "基础一般"),
+        ("资源偏好是看图解", "资源偏好", "视觉图解"),
+        ("认知风格喜欢动手", "认知风格", "实践型"),
+        ("没有兴趣方向", "兴趣方向", "暂无明确兴趣"),
+    ],
+)
+def test_explicit_dimension_statements_are_not_treated_as_other_dimensions(
+    sentence,
+    dimension,
+    expected,
+):
+    found = extract_dimensions(sentence)
+
+    assert found[dimension][0] == expected
+    assert found[dimension][1] in sentence
+    if dimension == "先修知识":
+        assert "当前薄弱点" not in found
+
+
 @pytest.mark.asyncio
 async def test_combined_values_keep_grounded_evidence_through_model_merge():
     from app.model_gateway import MockProvider
