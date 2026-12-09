@@ -46,6 +46,23 @@ test("idle learner is directed to resource generation", () => {
   );
 });
 
+test("a partially completed profile remains usable and is not a forced next step", () => {
+  const partial = {
+    ...learner,
+    profile: {
+      ...learner.profile,
+      dimensions: Object.fromEntries(
+        Object.entries(learner.profile.dimensions).slice(0, 3),
+      ),
+    },
+  };
+
+  const action = deriveNextAction(partial, createDefaultWorkspace());
+
+  expect(action.target).toBe("studio");
+  expect(action.label).toBe("生成个性化资源");
+});
+
 test("running generation is resumed from the studio", () => {
   const action = deriveNextAction(learner, {
     ...createDefaultWorkspace(),

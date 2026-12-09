@@ -140,7 +140,9 @@ function learningToolStatuses(
     profile: learner
       ? dimensions >= 8
         ? { value: `${dimensions}/8`, state: "ready" }
-        : { value: `${dimensions}/8`, state: "pending" }
+        : dimensions > 0
+          ? { value: `${dimensions}/8`, state: "working" }
+          : { value: "待建立", state: "pending" }
       : { value: "未建立", state: "blocked" },
     studio:
       workspace.latestRunStatus === "queued" || workspace.latestRunStatus === "running"

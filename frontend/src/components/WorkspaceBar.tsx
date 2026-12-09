@@ -29,7 +29,9 @@ export default function WorkspaceBar({
   courseTitle,
 }: Props) {
   const action = deriveNextAction(learner, workspace);
-  const profileReady = Object.keys(learner.profile.dimensions).length >= 8;
+  const profileCount = Object.keys(learner.profile.dimensions).length;
+  const profileReady = profileCount > 0;
+  const profileComplete = profileCount >= 8;
   const resourceLabel =
     workspace.latestRunStatus === "partial"
       ? `学习资源 ${workspace.resourceCount}/6 · 部分完成`
@@ -55,10 +57,20 @@ export default function WorkspaceBar({
           data-active={active === "profile"}
           onClick={() => onNavigate("profile")}
           aria-current={active === "profile" ? "page" : undefined}
-          aria-label={profileReady ? "学习画像 8 项齐全" : `学习画像 ${Object.keys(learner.profile.dimensions).length}/8 项`}
+          aria-label={
+            profileComplete
+              ? "学习画像 8 项齐全"
+              : profileReady
+                ? `学习画像 ${profileCount}/8 项`
+                : "学习画像 尚未建立"
+          }
         >
           <BrainCircuit size={15} />
-          {profileReady ? "画像已完成" : "画像待完善"}
+          {profileComplete
+            ? "画像已完成"
+            : profileReady
+              ? `画像 ${profileCount}/8`
+              : "画像待建立"}
         </button>
         <button
           data-ready={

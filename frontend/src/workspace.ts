@@ -294,11 +294,11 @@ export function deriveNextAction(
     };
   }
 
-  if (Object.keys(learner.profile.dimensions).length < 8) {
+  if (Object.keys(learner.profile.dimensions).length === 0) {
     return {
       target: "profile",
-      label: "完善学习画像",
-      reason: "画像信息未齐全，需要补充学习情况",
+      label: "开始学习画像",
+      reason: "先记录一点学习情况，后续可随时补充",
     };
   }
 
