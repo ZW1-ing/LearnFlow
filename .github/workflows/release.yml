@@ -33,6 +33,25 @@ jobs:
           npm ci
           npm run build
 
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Build Android APK
+        working-directory: frontend
+        run: |
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          unzip -tq app/build/outputs/apk/debug/app-debug.apk
+
       - name: Package deployment and source archives
         run: |
           set -euo pipefail
@@ -58,6 +77,9 @@ jobs:
             --prefix="LearnFlow-${version}/" \
             --output="release-artifacts/archives/LearnFlow-${version}-source.zip" \
             "${GITHUB_SHA}"
+          install -m 644 \
+            frontend/android/app/build/outputs/apk/debug/app-debug.apk \
+            "release-artifacts/archives/LearnFlow-android.apk"
           cd release-artifacts/archives
           sha256sum ./* > SHA256SUMS.txt
 
@@ -84,11 +106,13 @@ jobs:
           - 登录退出状态清理、跨标签页失效同步与统一主题/动效设置。
           - HTTPS 短期证书配置、自动续期和部署文档。
           - 学习画像移除固定回答，支持完全自由填写，发送后不再回填系统提取的旧答案。
+          - 提供安卓手机可直接安装的 APK。
 
           ### 发布附件
 
           - `LearnFlow-__TAG__-deploy.tar.gz`：供 `deploy/remote-install.sh` 使用的生产部署包。
           - `LearnFlow-__TAG__-source.zip`：与标签对应的完整源码快照，可在手机文件 App 中直接下载和解压。
+          - `LearnFlow-android.apk`：安卓手机安装包，安装时需要允许浏览器或文件管理器安装未知来源应用。
           - `SHA256SUMS.txt`：附件完整性校验值。
 
           ### 质量验证

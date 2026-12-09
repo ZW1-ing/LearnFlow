@@ -14,6 +14,10 @@
 
 当前服务器已配置 IP 地址 HTTPS 短期证书和自动续期。正式账号生产环境仍建议迁移到正式域名，并保留 HTTP 验证路径与自动续期监控。
 
+### Android 安装
+
+从 [GitHub Releases](https://github.com/ZW1-ing/LearnFlow/releases/latest) 下载 `LearnFlow-android.apk`。安装时需要允许浏览器或文件管理器安装未知来源应用；App 最低支持 Android 8.0，并需要联网访问当前线上服务。
+
 ## 项目截图
 
 ### 电脑端知识工作台
