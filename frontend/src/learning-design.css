@@ -199,30 +199,6 @@
   background: var(--lf-accent);
 }
 
-.app-shell .profile-suggestions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 13px;
-}
-
-.app-shell .profile-suggestions button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 34px;
-  padding: 7px 11px;
-  border: 1px solid var(--study-highlight-line);
-  border-radius: 99px;
-  color: var(--lf-accent);
-  background: var(--study-highlight);
-  font-size: 11px;
-}
-
-.app-shell .profile-suggestions button:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--lf-accent) 19%, var(--lf-surface));
-}
-
 .app-shell .tutor-context {
   display: flex;
   flex-wrap: wrap;

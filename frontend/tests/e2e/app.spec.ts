@@ -176,13 +176,18 @@ test("personal sources drive generation, tutoring, plans and account recovery", 
   await page.getByRole("button", { name: "建立我的学习画像" }).click();
   await expect(page.getByText("让系统先认识你")).toBeVisible();
 
-  await page
-    .getByPlaceholder("描述你的学习情况")
-    .fill(
-      "我零基础刚接触，大一，想完成项目，喜欢视频动画和图解，链表比较弱，每周学习6小时，希望做机器人项目。",
-    );
+  for (const prompt of ["我想了解监督学习", "我每周只能学3小时", "我喜欢看视频"]) {
+    await expect(page.getByRole("button", { name: prompt, exact: true })).toHaveCount(0);
+  }
+  const customAnswer = "我零基础刚接触，大一，想完成项目，喜欢视频动画和图解，链表比较弱，每周学习6小时，希望做机器人项目。";
+  const profileInput = page.getByPlaceholder("直接输入你的课程、目标、基础、薄弱点和学习偏好");
+  await expect(profileInput).toBeVisible();
+  await profileInput.fill(customAnswer);
+  await expect(profileInput).toHaveValue(customAnswer);
   await page.getByRole("button", { name: "发送" }).click();
   await expect(page.getByText("8 / 8 维画像")).toBeVisible();
+  await expect(page.getByRole("log")).toContainText(customAnswer);
+  await expect(profileInput).toHaveValue("");
   await expect(
     page.getByRole("button", { name: "用画像生成资源" }),
   ).toBeVisible();

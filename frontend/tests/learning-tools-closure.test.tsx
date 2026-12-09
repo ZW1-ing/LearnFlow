@@ -118,7 +118,7 @@ test("profile chat is restored for the same learner and isolated by learner id",
     />,
   );
 
-  fireEvent.change(screen.getByPlaceholderText("描述你的学习情况"), {
+  fireEvent.change(screen.getByPlaceholderText("直接输入你的课程、目标、基础、薄弱点和学习偏好"), {
     target: { value: "我每周学习6小时" },
   });
   fireEvent.click(screen.getByRole("button", { name: "发送" }));

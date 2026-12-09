@@ -1,4 +1,4 @@
-import { AlertCircle, LoaderCircle, MessageSquareText, Send, ShieldCheck, Sparkles } from "lucide-react";
+import { AlertCircle, LoaderCircle, MessageSquareText, Send, ShieldCheck } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { api } from "../api";
@@ -77,12 +77,6 @@ export const PROFILE_DIMENSION_ORDER = [
   "学习节奏",
   "编程基础",
   "兴趣方向",
-] as const;
-
-const PROFILE_SUGGESTIONS = [
-  "我想了解监督学习",
-  "我每周只能学3小时",
-  "我喜欢看视频",
 ] as const;
 
 export default function ProfilePage({
@@ -184,8 +178,6 @@ export default function ProfilePage({
         { role: "assistant", text: assistantText },
       ]);
       if (update.changed_dimensions.length) {
-        const changed = update.profile.dimensions[update.changed_dimensions[0]];
-        setDraft(changed ? changed.value : "");
         window.setTimeout(() => composerRef.current?.focus(), 0);
       }
     } catch (caught) {
@@ -235,25 +227,6 @@ export default function ProfilePage({
           </p>
         ) : null}
 
-        <div className="profile-dimension-checklist" aria-label="画像完成进度">
-          <div>
-            <strong>{PROFILE_DIMENSION_ORDER.length - missingDimensions.length} / {PROFILE_DIMENSION_ORDER.length} 个信息项</strong>
-            <span>{missingDimensions.length ? `还缺：${missingDimensions.slice(0, 2).join("、")}` : "信息已齐全，可生成资源。"}</span>
-          </div>
-          <div className="profile-dimension-dots" aria-hidden="true">
-            {PROFILE_DIMENSION_ORDER.map((name) => <i className={dimensions[name] ? "complete" : ""} key={name} />)}
-          </div>
-        </div>
-
-        <div className="profile-suggestions" aria-label="补充画像建议">
-          {PROFILE_SUGGESTIONS.map((suggestion) => (
-            <button key={suggestion} disabled={sending} onClick={() => { setDraft(suggestion); composerRef.current?.focus(); }}>
-              <Sparkles size={13} aria-hidden="true" />
-              {suggestion}
-            </button>
-          ))}
-        </div>
-
         <div className="chat-composer">
           <textarea
             value={draft}
@@ -265,12 +238,12 @@ export default function ProfilePage({
                 void send();
               }
             }}
-            placeholder="描述你的学习情况"
+            placeholder="直接输入你的课程、目标、基础、薄弱点和学习偏好"
             ref={composerRef}
             rows={3}
           />
           <div className="composer-footer">
-            <span>⌘ / Ctrl + Enter 发送</span>
+            <span>自由填写 · ⌘ / Ctrl + Enter 发送</span>
             <button
               className="send-button"
               aria-label="发送"
@@ -279,6 +252,16 @@ export default function ProfilePage({
             >
               <Send size={18} />
             </button>
+          </div>
+        </div>
+
+        <div className="profile-dimension-checklist" aria-label="画像完成进度">
+          <div>
+            <strong>{PROFILE_DIMENSION_ORDER.length - missingDimensions.length} / {PROFILE_DIMENSION_ORDER.length} 个信息项</strong>
+            <span>{missingDimensions.length ? `还缺：${missingDimensions.slice(0, 2).join("、")}` : "信息已齐全，可生成资源。"}</span>
+          </div>
+          <div className="profile-dimension-dots" aria-hidden="true">
+            {PROFILE_DIMENSION_ORDER.map((name) => <i className={dimensions[name] ? "complete" : ""} key={name} />)}
           </div>
         </div>
 

@@ -215,17 +215,17 @@ test("failed profile message is removed and restored to the composer", async () 
   );
 
   const message = "我喜欢视频，每周学习六小时。";
-  fireEvent.change(screen.getByPlaceholderText("描述你的学习情况"), {
+  fireEvent.change(screen.getByPlaceholderText("直接输入你的课程、目标、基础、薄弱点和学习偏好"), {
     target: { value: message },
   });
   fireEvent.click(screen.getByRole("button", { name: "发送" }));
 
   expect(await screen.findByText(/profile_unavailable/)).toBeInTheDocument();
-  expect(screen.getByPlaceholderText("描述你的学习情况")).toHaveValue(message);
+  expect(screen.getByPlaceholderText("直接输入你的课程、目标、基础、薄弱点和学习偏好")).toHaveValue(message);
   expect(within(screen.getByRole("log")).queryByText(message)).not.toBeInTheDocument();
 });
 
-test("profile interview offers completion progress and one-click prompts", async () => {
+test("profile interview accepts custom text, removes canned prompts and never reuses extracted answers", async () => {
   const onProfileUpdated = vi.fn();
   vi.stubGlobal(
     "fetch",
@@ -251,14 +251,20 @@ test("profile interview offers completion progress and one-click prompts", async
 
   expect(screen.getByText("0 / 8 个信息项")).toBeInTheDocument();
   expect(screen.getByText(/还缺：先修知识/)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: /我每周只能学3小时/ })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /我每周只能学3小时/ }));
-  expect(screen.getByPlaceholderText("描述你的学习情况")).toHaveValue("我每周只能学3小时");
+  expect(screen.queryByRole("button", { name: /我每周只能学3小时/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /我想了解监督学习/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /我喜欢看视频/ })).not.toBeInTheDocument();
+  const customAnswer = "我每周一、三、五晚各学习一小时，实验周会暂停，更喜欢通过项目练习。";
+  fireEvent.change(screen.getByPlaceholderText("直接输入你的课程、目标、基础、薄弱点和学习偏好"), {
+    target: { value: customAnswer },
+  });
+  expect(screen.getByPlaceholderText("直接输入你的课程、目标、基础、薄弱点和学习偏好")).toHaveValue(customAnswer);
   fireEvent.click(screen.getByRole("button", { name: "发送" }));
 
   await waitFor(() => expect(onProfileUpdated).toHaveBeenCalled());
   expect(await screen.findByText(/已更新 1 个画像维度/)).toBeInTheDocument();
-  expect(screen.getByPlaceholderText("描述你的学习情况")).toHaveValue("视觉图解");
+  expect(screen.getByRole("log")).toHaveTextContent(customAnswer);
+  expect(screen.getByPlaceholderText("直接输入你的课程、目标、基础、薄弱点和学习偏好")).toHaveValue("");
 });
 
 test("tutor keeps a conversation while switching pages and offers clear", async () => {

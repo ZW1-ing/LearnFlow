@@ -117,7 +117,7 @@ test.each(["辅导", "画像"] as const)("a failed %s request keeps the newer dr
   } else {
     render(<ProfilePage learner={learner} onProfileUpdated={ignore}
       onNeedLearner={ignore} onNavigate={ignore} />);
-    input = screen.getByPlaceholderText("描述你的学习情况");
+    input = screen.getByPlaceholderText("直接输入你的课程、目标、基础、薄弱点和学习偏好");
     submit = screen.getByRole("button", { name: "发送" });
   }
 
