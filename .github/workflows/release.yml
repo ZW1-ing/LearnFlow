@@ -72,9 +72,9 @@ jobs:
             -H "X-GitHub-Api-Version: 2022-11-28"
           )
           body=$(cat <<'EOF'
-          ## 知序 LearnFlow v0.1.0
+          ## 知序 LearnFlow __TAG__
 
-          首个可部署版本，包含个人知识库、手机相册多选与逐张命名、学习通资料导入、对话式学习画像、多智能体资源生成、学习路径、智能辅导和效果评估。
+          可部署版本，包含个人知识库、手机相册多选与逐张命名、学习通资料导入、对话式学习画像、多智能体资源生成、学习路径、智能辅导和效果评估。
 
           ### 本版本重点
 
@@ -83,11 +83,12 @@ jobs:
           - 资料原文预览、Word/PPT/PDF 内容读取和图片 OCR。
           - 登录退出状态清理、跨标签页失效同步与统一主题/动效设置。
           - HTTPS 短期证书配置、自动续期和部署文档。
+          - 学习画像移除固定回答，支持完全自由填写，发送后不再回填系统提取的旧答案。
 
           ### 发布附件
 
-          - `LearnFlow-v0.1.0-deploy.tar.gz`：供 `deploy/remote-install.sh` 使用的生产部署包。
-          - `LearnFlow-v0.1.0-source.zip`：与标签对应的完整源码快照。
+          - `LearnFlow-__TAG__-deploy.tar.gz`：供 `deploy/remote-install.sh` 使用的生产部署包。
+          - `LearnFlow-__TAG__-source.zip`：与标签对应的完整源码快照，可在手机文件 App 中直接下载和解压。
           - `SHA256SUMS.txt`：附件完整性校验值。
 
           ### 质量验证
@@ -98,6 +99,7 @@ jobs:
           - 前端生产构建通过，NPM 审计无已知漏洞。
           EOF
           )
+          body=${body//__TAG__/$tag}
           payload=$(jq -n \
             --arg tag "$tag" \
             --arg name "LearnFlow ${tag}" \
