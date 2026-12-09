@@ -34,7 +34,7 @@ if ! id learnflow >/dev/null 2>&1; then
   useradd --system --gid learnflow --home-dir "$app_root" --shell /usr/sbin/nologin learnflow
 fi
 
-install -d -m 755 "$app_root" "$release_root" "$env_dir"
+install -d -m 755 "$app_root" "$release_root" "$env_dir" "$app_root/static/downloads"
 install -d -m 755 "$env_dir/nginx-tls" /var/lib/learnflow-acme/.well-known/acme-challenge
 install -d -o learnflow -g learnflow -m 750 "$data_dir"
 install -d -o learnflow -g learnflow -m 750 /var/backups/learnflow

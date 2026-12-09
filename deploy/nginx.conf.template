@@ -37,6 +37,14 @@ server {
         include /opt/learnflow/current/deploy/nginx-proxy.conf;
     }
 
+    location = /downloads/LearnFlow-android.apk {
+        root /opt/learnflow/static;
+        default_type application/vnd.android.package-archive;
+        add_header Content-Disposition 'attachment; filename="LearnFlow-android.apk"';
+        add_header Cache-Control "no-cache";
+        try_files $uri =404;
+    }
+
     location = /api/auth/login {
         limit_req zone=learnflow_auth burst=30 nodelay;
         limit_conn learnflow_conn 10;
