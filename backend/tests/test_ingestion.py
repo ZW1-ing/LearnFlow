@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 from docx import Document
+from PIL import Image
 from pptx import Presentation
 
 from app.ingestion import (
@@ -96,3 +97,34 @@ def test_pptx_slide_text_is_extracted(tmp_path):
     assert result.status == "ready"
     assert "动态规划" in result.text
     assert "状态转移方程" in result.text
+
+
+def test_pptx_tables_and_nested_group_text_are_extracted(tmp_path):
+    path = tmp_path / "structured.pptx"
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+    table = slide.shapes.add_table(1, 2, 0, 0, 100, 100).table
+    table.cell(0, 0).text = "节点"
+    table.cell(0, 1).text = "边"
+    group = slide.shapes.add_group_shape()
+    nested = group.shapes.add_group_shape()
+    nested.shapes.add_textbox(0, 0, 100, 100).text = "组合内的定义"
+    presentation.save(path)
+
+    result = extract_text(path, None)
+
+    assert "节点 | 边" in result.text
+    assert "组合内的定义" in result.text
+    assert result.status == "ready"
+
+
+def test_image_only_pdf_explicitly_reports_missing_text(tmp_path):
+    path = tmp_path / "scan.pdf"
+    Image.new("RGB", (80, 80), "white").save(path, "PDF")
+
+    result = extract_text(path, "application/pdf")
+
+    assert result.text == ""
+    assert result.status == "ready"
+    assert result.error == "no_extractable_text"
+    assert path.is_file()

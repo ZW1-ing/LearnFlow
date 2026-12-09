@@ -16,6 +16,22 @@ export type RunStatus =
   | "partial"
   | "failed";
 
+export interface ArchivedRun {
+  runId: string;
+  sourceCourseId: string | null;
+  topic: string;
+  status: RunStatus;
+  resourceCount: number;
+  pathGenerated: boolean;
+  lastAssessmentScore: number | null;
+  lastAssessmentAt: string | null;
+}
+
+export interface RunContext {
+  sourceCourseId?: string | null;
+  activeTopic: string;
+}
+
 export interface WorkspaceState {
   courseId: "ai-intro";
   sourceCourseId?: string | null;
@@ -26,6 +42,8 @@ export interface WorkspaceState {
   pathGenerated: boolean;
   lastAssessmentScore: number | null;
   lastAssessmentAt: string | null;
+  runHistory?: ArchivedRun[];
+  pendingCaptureCourseId?: string | null;
 }
 
 export interface NextAction {
@@ -43,6 +61,43 @@ const RUN_STATUSES: RunStatus[] = [
   "partial",
   "failed",
 ];
+const MAX_ARCHIVED_RUNS = 8;
+
+function sameRunContext(run: ArchivedRun, context: RunContext): boolean {
+  return run.topic.trim() === context.activeTopic.trim()
+    && run.sourceCourseId === (context.sourceCourseId ?? null);
+}
+
+function normalizeRunHistory(value: unknown): ArchivedRun[] {
+  if (!Array.isArray(value)) return [];
+  const runs: ArchivedRun[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const run = item as Partial<ArchivedRun>;
+    if (
+      typeof run.runId !== "string" || !run.runId
+      || typeof run.topic !== "string"
+      || (run.sourceCourseId !== null && typeof run.sourceCourseId !== "string")
+      || !RUN_STATUSES.includes(run.status as RunStatus)
+      || !Number.isFinite(run.resourceCount)
+    ) continue;
+    runs.push({
+      runId: run.runId,
+      sourceCourseId: run.sourceCourseId ?? null,
+      topic: run.topic,
+      status: run.status as RunStatus,
+      resourceCount: run.resourceCount as number,
+      pathGenerated: run.pathGenerated === true,
+      lastAssessmentScore: typeof run.lastAssessmentScore === "number"
+        ? run.lastAssessmentScore
+        : null,
+      lastAssessmentAt: typeof run.lastAssessmentAt === "string"
+        ? run.lastAssessmentAt
+        : null,
+    });
+  }
+  return runs.slice(0, MAX_ARCHIVED_RUNS);
+}
 
 export function createDefaultWorkspace(): WorkspaceState {
   return {
@@ -53,6 +108,125 @@ export function createDefaultWorkspace(): WorkspaceState {
     activeTopic: "",
     latestRunId: null,
     latestRunStatus: "idle",
+    resourceCount: 0,
+    pathGenerated: false,
+    lastAssessmentScore: null,
+    lastAssessmentAt: null,
+    runHistory: [],
+    pendingCaptureCourseId: null,
+  };
+}
+
+export function archiveCurrentRun(state: WorkspaceState): ArchivedRun[] {
+  const history = normalizeRunHistory(state.runHistory);
+  if (!state.latestRunId) return history;
+  const current: ArchivedRun = {
+    runId: state.latestRunId,
+    sourceCourseId: state.sourceCourseId ?? null,
+    topic: state.activeTopic,
+    status: state.latestRunStatus,
+    resourceCount: state.resourceCount,
+    pathGenerated: state.pathGenerated,
+    lastAssessmentScore: state.lastAssessmentScore,
+    lastAssessmentAt: state.lastAssessmentAt,
+  };
+  const currentContext: RunContext = {
+    sourceCourseId: current.sourceCourseId,
+    activeTopic: current.topic,
+  };
+  return [
+    current,
+    ...history.filter((run) => !sameRunContext(run, currentContext)),
+  ].slice(0, MAX_ARCHIVED_RUNS);
+}
+
+/**
+ * Index a run that was accepted while the user was already viewing another
+ * context. Keeping it by folder/topic lets the normal context transition
+ * restore it later instead of silently dropping the accepted request.
+ */
+export function archiveRunForContext(
+  state: WorkspaceState,
+  context: RunContext,
+  runId: string,
+  status: RunStatus,
+): ArchivedRun[] {
+  const history = normalizeRunHistory(state.runHistory);
+  const archived: ArchivedRun = {
+    runId,
+    sourceCourseId: context.sourceCourseId ?? null,
+    topic: context.activeTopic,
+    status,
+    resourceCount: 0,
+    pathGenerated: false,
+    lastAssessmentScore: null,
+    lastAssessmentAt: null,
+  };
+  return [
+    archived,
+    ...history.filter((run) => !sameRunContext(run, context)),
+  ].slice(0, MAX_ARCHIVED_RUNS);
+}
+
+export function findArchivedRun(
+  history: ArchivedRun[] | undefined,
+  context: RunContext,
+): ArchivedRun | null {
+  return normalizeRunHistory(history).find((run) => sameRunContext(run, context)) ?? null;
+}
+
+export function removeArchivedRun(
+  history: ArchivedRun[] | undefined,
+  context: RunContext,
+): ArchivedRun[] {
+  return normalizeRunHistory(history).filter((run) => !sameRunContext(run, context));
+}
+
+/**
+ * Switch study context without losing the run that belongs to the old context.
+ * The old run is indexed locally and restored by its exact folder/topic pair.
+ */
+export function transitionRunContext(
+  state: WorkspaceState,
+  context: RunContext,
+): Partial<WorkspaceState> {
+  const runHistory = archiveCurrentRun(state);
+  const archived = findArchivedRun(runHistory, context);
+  return {
+    activeTopic: context.activeTopic,
+    sourceCourseId: context.sourceCourseId ?? null,
+    runHistory,
+    ...(archived ? {
+      latestRunId: archived.runId,
+      latestRunStatus: archived.status,
+      resourceCount: archived.resourceCount,
+      pathGenerated: archived.pathGenerated,
+      lastAssessmentScore: archived.lastAssessmentScore,
+      lastAssessmentAt: archived.lastAssessmentAt,
+    } : {
+      latestRunId: null,
+      latestRunStatus: "idle" as const,
+      resourceCount: 0,
+      pathGenerated: false,
+      lastAssessmentScore: null,
+      lastAssessmentAt: null,
+    }),
+  };
+}
+
+/**
+ * Reserve a context for a brand-new run so an older archived run cannot be
+ * restored over the task that is about to be created.
+ */
+export function beginRunContext(
+  state: WorkspaceState,
+  context: RunContext,
+): Partial<WorkspaceState> {
+  return {
+    ...transitionRunContext(state, context),
+    runHistory: removeArchivedRun(archiveCurrentRun(state), context),
+    latestRunId: null,
+    latestRunStatus: "idle" as const,
     resourceCount: 0,
     pathGenerated: false,
     lastAssessmentScore: null,
@@ -85,6 +259,12 @@ export function loadWorkspace(storageKey = STORAGE_KEY): WorkspaceState {
         typeof parsed.sourceCourseId === "string" && parsed.sourceCourseId.trim()
           ? parsed.sourceCourseId.trim()
           : null,
+      runHistory: normalizeRunHistory(parsed.runHistory),
+      pendingCaptureCourseId:
+        typeof parsed.pendingCaptureCourseId === "string"
+        && parsed.pendingCaptureCourseId.trim()
+          ? parsed.pendingCaptureCourseId.trim()
+          : null,
     };
   } catch {
     return createDefaultWorkspace();
@@ -114,11 +294,11 @@ export function deriveNextAction(
     };
   }
 
-  if (Object.keys(learner.profile.dimensions).length < 6) {
+  if (Object.keys(learner.profile.dimensions).length < 8) {
     return {
       target: "profile",
       label: "完善学习画像",
-      reason: "画像维度不足 6 个，需要补充学习情况",
+      reason: "画像信息未齐全，需要补充学习情况",
     };
   }
 

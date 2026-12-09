@@ -113,6 +113,18 @@ export interface AssessmentResult {
   mastery: Record<string, number>;
   updated_profile: LearnerProfile;
   recommendation: string;
+  review?: AssessmentReview[];
+}
+
+export interface AssessmentReview {
+  id: string;
+  stem: string;
+  knowledge_point: string;
+  options: string[];
+  selected_answer: number;
+  correct_answer: number;
+  correct: boolean;
+  explanation: string;
 }
 
 export interface PathNode {
@@ -288,6 +300,7 @@ export interface LearningPreviewFile {
   sizeBytes: number;
   supported: boolean;
   excludedReason: string | null;
+  source?: "materials" | "chapter";
 }
 
 export interface LearningPreviewCourse {
@@ -297,6 +310,9 @@ export interface LearningPreviewCourse {
   documents: LearningPreviewFile[];
   videoLinks: string[];
   contentsLoaded?: boolean;
+  chaptersRead?: number | null;
+  chaptersTotal?: number | null;
+  chaptersNextOffset?: number | null;
 }
 
 export interface LearningImportPreview {

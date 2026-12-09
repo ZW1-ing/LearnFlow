@@ -372,7 +372,9 @@ test.each([
   expect(await within(articleFor(first.title)).findByRole("alert")).toHaveTextContent(message);
   expect(screen.getByText(/读取已暂停/)).toHaveTextContent(message);
   expect(articleFor(second.title)).toHaveTextContent("等待读取");
-  expect(within(articleFor(first.title)).getByRole("button", { name: "重试读取" })).toBeDisabled();
+  const retry = within(articleFor(first.title)).getByRole("button", { name: "重试读取" });
+  if (status === 429) expect(retry).toBeEnabled();
+  else expect(retry).toBeDisabled();
   await expandCourse(articleFor(second.title));
   expect(requested).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: /^返回$/ }));

@@ -1,0 +1,23 @@
+.document-preview { min-width: 0; margin-bottom: 1.5rem; }
+.document-preview-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: .8rem; }
+.document-preview-toolbar h3 { margin: 0; font-size: 1rem; }
+.document-preview-feedback { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; padding: .85rem; border-radius: .7rem; background: var(--surface-soft, rgba(127,127,127,.08)); overflow-wrap: anywhere; }
+.document-preview-feedback p { margin: 0; }
+.document-preview-caption { font-size: .85rem; color: var(--text-muted, #777); line-height: 1.6; overflow-wrap: anywhere; }
+.document-pdf-frame { display: block; width: 100%; min-height: 65vh; border: 1px solid var(--border, #d8d8d8); border-radius: .7rem; background: #fff; }
+.document-preview-page { padding: 1.2rem; margin-top: 1rem; border: 1px solid var(--border, #ddd); border-radius: .7rem; overflow: hidden; }
+.document-preview-page h4 { margin: 0 0 1rem; font-size: .8rem; color: var(--text-muted, #777); }
+.document-preview-paragraph { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; }
+.document-preview-image { display: block; max-width: 100%; height: auto; margin: 1rem auto; }
+.document-preview-table-scroll { max-width: 100%; overflow: auto; margin: 1rem 0; }
+.document-preview-table-scroll table { border-collapse: collapse; width: 100%; }
+.document-preview-table-scroll td { padding: .6rem; border: 1px solid var(--border, #ccc); white-space: pre-wrap; overflow-wrap: anywhere; min-width: 5rem; }
+.document-source-markdown { line-height: 1.8; overflow-wrap: anywhere; }
+.document-source-markdown a { color: var(--accent, #bc543e); text-decoration: underline; text-underline-offset: .15em; }
+.document-source-markdown pre { max-width: 100%; overflow: auto; }
+.document-source-markdown table { display: block; max-width: 100%; overflow: auto; }
+@media (max-width: 640px) {
+  .document-preview-page { padding: .75rem; }
+  .document-pdf-frame { min-height: 55vh; }
+  .document-preview-toolbar .secondary-button { width: 100%; justify-content: center; }
+}

@@ -5,6 +5,7 @@ from threading import Event
 import pytest
 
 import app.learning_service as learning_service_module
+from app.chaoxing_adapter import ChaoxingAdapterError
 from app.knowledge_domain import CourseCreate
 from app.knowledge_store import KnowledgeStore
 from app.learning_domain import (
@@ -27,6 +28,17 @@ class FakeAdapter:
         self.catalog_calls += 1
         assert cookies == {"auth": "session-token"}
         return self.courses
+
+
+class SessionExpiredAdapter(FakeAdapter):
+    def catalog(self, cookies):
+        raise ChaoxingAdapterError("session_expired")
+
+    def course_materials(self, cookies, **kwargs):
+        raise ChaoxingAdapterError("session_expired")
+
+    def chapter_materials(self, cookies, **kwargs):
+        raise ChaoxingAdapterError("session_expired")
 
 
 def _services(tmp_path):
@@ -96,6 +108,73 @@ def test_preview_requires_connected_session(tmp_path):
 
     with pytest.raises(ValueError, match="session_expired"):
         service.create_preview("w2", "u2")
+
+
+@pytest.mark.parametrize("operation", ["preview", "materials", "chapters"])
+def test_upstream_session_expiry_expires_only_the_current_connection(tmp_path, operation):
+    _knowledge, learning, adapter, service = _services(tmp_path)
+    preview = None
+    if operation != "preview":
+        preview = service.create_preview("w1", "u1")
+    service.adapter = SessionExpiredAdapter(adapter.courses)
+
+    with pytest.raises(ValueError, match="^session_expired$"):
+        if operation == "preview":
+            service.create_preview("w1", "u1")
+        elif operation == "materials":
+            service.load_course_documents(
+                "w1", "u1", preview.id, "remote-course-1",
+            )
+        else:
+            service.load_course_chapters(
+                "w1", "u1", preview.id, "remote-course-1",
+            )
+
+    stored = learning.load_connection("w1", "u1")
+    assert stored is not None
+    assert stored.status == "expired"
+    assert stored.cookies is None
+    assert service.status("w1", "u1").connection.status == "expired"
+    assert tuple(learning.connection.execute(
+        "SELECT session_nonce, session_ciphertext FROM learning_connections "
+        "WHERE workspace_id = 'w1' AND user_id = 'u1'"
+    ).fetchone()) == (None, None)
+
+
+def test_late_upstream_session_expiry_cannot_clear_a_new_login(tmp_path):
+    _knowledge, learning, adapter, service = _services(tmp_path)
+    called = Event()
+    release = Event()
+
+    class BlockingSessionExpiredAdapter(FakeAdapter):
+        def catalog(self, cookies):
+            called.set()
+            assert release.wait(timeout=5)
+            raise ChaoxingAdapterError("session_expired")
+
+    service.adapter = BlockingSessionExpiredAdapter(adapter.courses)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        stale = executor.submit(service.create_preview, "w1", "u1")
+        try:
+            assert called.wait(timeout=5)
+            learning.save_connection(
+                workspace_id="w1",
+                user_id="u1",
+                remote_nickname="New account",
+                cookies={"auth": "new-session-token"},
+                expires_at=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+            )
+        finally:
+            release.set()
+        with pytest.raises(ValueError, match="^session_expired$"):
+            stale.result(timeout=5)
+
+    current = service.status("w1", "u1").connection
+    assert current is not None
+    assert current.status == "connected"
+    loaded = learning.load_connection("w1", "u1")
+    assert loaded is not None
+    assert loaded.cookies == {"auth": "new-session-token"}
 
 
 def test_import_creates_folder_and_only_supported_items(tmp_path):

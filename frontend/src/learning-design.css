@@ -4,6 +4,7 @@
   --study-interactive: var(--lf-panel);
   --study-highlight: color-mix(in srgb, var(--lf-accent) 12%, var(--lf-surface));
   --study-highlight-line: color-mix(in srgb, var(--lf-accent) 45%, var(--lf-line));
+  --study-shadow: 0 8px 28px color-mix(in srgb, var(--lf-bg) 35%, transparent);
   --study-warning: #ffcb81;
   --study-error: #ffaaa6;
 }
@@ -15,16 +16,21 @@
 ) {
   min-width: 0;
   border: 1px solid var(--lf-line);
-  border-radius: 18px;
+  border-radius: 20px;
   background: var(--lf-surface);
+  box-shadow: var(--study-shadow);
 }
 
 .app-shell :is(.chat-panel, .radar-card, .timeline-panel, .tutor-main, .tutor-aside) {
-  padding: clamp(16px, 2.1vw, 28px);
+  padding: clamp(18px, 2.2vw, 30px);
 }
 
 .app-shell :is(.workspace-bar, .profile-layout, .tutor-layout, .studio-layout, .result-layout) {
   min-width: 0;
+}
+
+.app-shell :is(.profile-layout, .tutor-layout, .studio-layout, .result-layout) {
+  gap: 24px;
 }
 
 .app-shell :is(.panel-heading, .mini-heading, .section-heading) > div {
@@ -49,21 +55,26 @@
 .app-shell :is(.tutor-aside, .tutor-welcome) p {
   color: var(--lf-muted);
   font-size: 14px;
+  line-height: 1.75;
+  text-wrap: pretty;
 }
 
 .app-shell :is(.chat-panel, .tutor-main) .panel-heading {
   align-items: flex-start;
-  padding-bottom: 18px;
+  gap: 18px;
+  padding-bottom: 22px;
   border-bottom: 1px solid var(--lf-line);
 }
 
 .app-shell .workspace-bar {
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.8fr) minmax(0, 1.4fr);
   margin: 0 0 24px;
-  padding: 14px 18px;
+  gap: 16px;
+  padding: 16px 20px;
   border-color: var(--lf-line);
   border-radius: 14px;
   background: var(--lf-surface);
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--lf-bg) 22%, transparent);
 }
 
 .app-shell .workspace-context span {
@@ -83,7 +94,7 @@
 
 .app-shell .workspace-next button {
   flex-shrink: 0;
-  min-height: 36px;
+  min-height: 40px;
   border: 1px solid var(--study-highlight-line);
   background: var(--study-highlight);
   color: var(--lf-accent);
@@ -143,6 +154,113 @@
   line-height: 1.55;
 }
 
+.app-shell .profile-dimension-checklist {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 15px;
+  border: 1px solid var(--study-highlight-line);
+  border-radius: 11px;
+  background: var(--study-highlight);
+}
+
+.app-shell .profile-dimension-checklist > div:first-child {
+  display: grid;
+  gap: 3px;
+}
+
+.app-shell .profile-dimension-checklist strong {
+  color: var(--lf-ink);
+  font-size: 12px;
+}
+
+.app-shell .profile-dimension-checklist span {
+  color: var(--lf-muted);
+  font-size: 11px;
+}
+
+.app-shell .profile-dimension-dots {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 5px;
+}
+
+.app-shell .profile-dimension-dots i {
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--lf-line);
+  border-radius: 50%;
+  background: var(--lf-panel);
+}
+
+.app-shell .profile-dimension-dots i.complete {
+  border-color: var(--lf-accent);
+  background: var(--lf-accent);
+}
+
+.app-shell .profile-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 13px;
+}
+
+.app-shell .profile-suggestions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 7px 11px;
+  border: 1px solid var(--study-highlight-line);
+  border-radius: 99px;
+  color: var(--lf-accent);
+  background: var(--study-highlight);
+  font-size: 11px;
+}
+
+.app-shell .profile-suggestions button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--lf-accent) 19%, var(--lf-surface));
+}
+
+.app-shell .tutor-context {
+  display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+}
+
+.app-shell .tutor-context .verified {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+
+.app-shell .tutor-context .verified svg {
+  flex-shrink: 0;
+}
+
+.app-shell .tutor-clear {
+  min-height: 34px;
+  padding: 6px 10px;
+  font-size: 11px;
+}
+
+@media (max-width: 700px) {
+  .app-shell .profile-dimension-checklist {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 9px;
+  }
+
+  .app-shell .tutor-context {
+    justify-content: flex-start;
+  }
+}
+
 .app-shell :is(.chat-message.assistant p, .tutor-answer > div, .chat-composer, .tutor-composer) {
   color: var(--lf-ink);
   border: 1px solid var(--lf-line);
@@ -157,16 +275,25 @@
 
 .app-shell :is(.chat-message p, .student-question p) {
   font-size: 14px;
+  line-height: 1.8;
   overflow-wrap: anywhere;
+}
+
+.app-shell :is(.chat-composer, .tutor-composer) {
+  border-radius: 16px;
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--lf-bg) 18%, transparent);
 }
 
 .app-shell :is(.chat-composer, .tutor-composer):focus-within {
   border-color: var(--study-highlight-line);
+  box-shadow: 0 0 0 3px var(--study-highlight);
 }
 
 .app-shell :is(.chat-composer, .tutor-composer) textarea {
   color: var(--lf-ink);
   font-size: 16px;
+  padding: 16px;
+  line-height: 1.65;
 }
 
 .app-shell :is(.chat-composer, .tutor-composer) textarea:focus-visible {
@@ -195,6 +322,20 @@
   font-size: 13px;
 }
 
+.app-shell .dimension-list {
+  padding: 6px 20px;
+}
+
+.app-shell .dimension-list article {
+  padding-block: 17px;
+}
+
+.app-shell .dimension-list p {
+  color: var(--lf-ink);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
 .app-shell .radar-label {
   fill: var(--lf-muted);
   opacity: 1;
@@ -220,16 +361,20 @@
 
 .app-shell .studio-toolbar {
   flex-wrap: wrap;
+  gap: 24px;
 }
 
 .app-shell .studio-controls {
   flex-wrap: wrap;
+  gap: 12px;
   max-width: 100%;
 }
 
 .app-shell .studio-controls label {
   color: var(--lf-muted);
   font-size: 12px;
+  gap: 8px;
+  letter-spacing: 0;
 }
 
 .app-shell .studio-controls :is(select, input) {
@@ -238,6 +383,7 @@
   background: var(--study-canvas);
   color: var(--lf-ink);
   font-size: 16px;
+  padding-inline: 14px;
 }
 
 .app-shell .studio-knowledge-context {
@@ -256,14 +402,16 @@
 }
 
 .app-shell .generation-overview {
-  padding: 14px 16px;
+  padding: 16px 20px;
   border: 1px solid var(--lf-line);
   border-radius: 12px;
   background: var(--lf-surface);
 }
 
 .app-shell :is(.progress-track, .mastery-track, .path-progress-bar, .quiz-progress-bar) {
-  height: 6px;
+  height: 7px;
+  border-radius: 999px;
+  overflow: hidden;
   background: var(--lf-line);
 }
 
@@ -291,6 +439,7 @@
 
 .app-shell .agent-timeline p {
   font-size: 12px;
+  line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
@@ -319,7 +468,7 @@
 }
 
 .app-shell .resource-tabs button {
-  min-height: 44px;
+  min-height: 50px;
   color: var(--lf-muted);
   font-size: 13px;
 }
@@ -338,9 +487,17 @@
   flex-wrap: wrap;
 }
 
+.app-shell .resource-heading h3 {
+  color: var(--lf-ink);
+  font-size: clamp(21px, 2.4vw, 27px);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
 .app-shell :is(.resource-actions a, .resource-action-button, .quiz-reset, .slide-controls > button, .animation-controls button,
   .suggestion-list button, .path-complete-toggle) {
-  min-height: 36px;
+  min-height: 40px;
+  border-radius: 11px;
   border-color: var(--lf-line);
   background: var(--study-interactive);
   color: var(--lf-ink);
@@ -382,6 +539,8 @@
 
 .app-shell :is(.resource-body, .tutor-answer) .markdown-body {
   color: var(--lf-ink);
+  font-size: 14px;
+  line-height: 1.85;
   overflow-wrap: anywhere;
 }
 
@@ -391,11 +550,13 @@
 
 .app-shell :is(.resource-body, .tutor-answer) .markdown-body code {
   background: var(--lf-line);
+  border-radius: 5px;
 }
 
 .app-shell :is(.resource-body, .tutor-answer) .markdown-body pre {
   max-width: 100%;
   overflow-x: auto;
+  line-height: 1.7;
 }
 
 .app-shell :is(.mindmap-root, .mindmap-detail, .mindmap-branches button, .quiz-card, .quiz-progress, .path-progress,
@@ -432,11 +593,17 @@
 }
 
 .app-shell :is(.quiz-options, .assessment-options) button {
-  min-height: 44px;
+  min-height: 50px;
+  gap: 12px;
+  padding: 13px 15px;
+  border-radius: 12px;
   border-color: var(--lf-line);
   background: var(--study-interactive);
   color: var(--lf-ink);
   font-size: 14px;
+  line-height: 1.6;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 
 .app-shell :is(.quiz-options button.correct, .assessment-options button.selected, .quiz-card.is-right) {
@@ -478,12 +645,15 @@
 
 .app-shell .path-list > li article {
   min-width: 0;
+  padding: clamp(18px, 2vw, 26px);
   border-color: var(--lf-line);
   background: var(--lf-surface);
+  box-shadow: var(--study-shadow);
 }
 
 .app-shell .path-list > li.current article {
   border-color: var(--study-highlight-line);
+  background: linear-gradient(110deg, var(--study-highlight), transparent 75%), var(--lf-surface);
 }
 
 .app-shell .path-marker {
@@ -521,7 +691,7 @@
 }
 
 .app-shell .path-resource-action {
-  min-height: 36px;
+  min-height: 40px;
   margin-top: 0;
   font-size: 12px;
 }
@@ -534,12 +704,32 @@
   margin: 40px auto;
 }
 
+.app-shell :is(.path-summary, .assessment-list article, .mastery-panel) {
+  padding: clamp(20px, 2.4vw, 28px);
+}
+
+.app-shell :is(.path-summary h3, .assessment-list h3, .tutor-welcome h3) {
+  color: var(--lf-ink);
+  line-height: 1.45;
+  letter-spacing: -.025em;
+  overflow-wrap: anywhere;
+}
+
+.app-shell .assessment-list {
+  gap: 18px;
+}
+
+.app-shell .tutor-aside ul {
+  line-height: 1.8;
+}
+
 .app-shell .result-hero {
   grid-template-columns: minmax(120px, 200px) minmax(0, 1fr);
   border: 1px solid var(--lf-line);
-  border-radius: 18px;
+  border-radius: 20px;
   color: var(--lf-ink);
   background: linear-gradient(105deg, var(--study-highlight) -10%, transparent 65%), var(--lf-surface);
+  box-shadow: var(--study-shadow);
 }
 
 .app-shell .result-hero .secondary-button {
@@ -575,6 +765,10 @@
 }
 
 @media (max-width: 900px) {
+  .app-shell :is(.profile-layout, .tutor-layout, .studio-layout, .result-layout) {
+    gap: 18px;
+  }
+
   .app-shell .timeline-empty {
     min-height: 92px;
   }
@@ -586,6 +780,15 @@
 }
 
 @media (max-width: 560px) {
+  .app-shell :is(.chat-panel, .radar-card, .timeline-panel, .tutor-main, .tutor-aside) {
+    padding: 16px;
+  }
+
+  .app-shell .workspace-bar {
+    gap: 13px;
+    padding: 16px;
+  }
+
   .app-shell .chat-log {
     height: auto;
     max-height: 35dvh;

@@ -1,9 +1,11 @@
 html[data-theme="light"] {
   color-scheme: light;
-  --lf-bg: #f4f6f2;
-  --lf-surface: #fbfcf9;
+  --lf-bg: #f3f6f2;
+  --lf-surface: #fcfdfa;
   --lf-panel: #fff;
-  --lf-line: #d6e0d9;
+  --lf-line: #d4dfd6;
+  --lf-sidebar: #f9fbf6;
+  --lf-shadow: 0 6px 24px #27463207;
   --lf-ink: #172b23;
   --lf-muted: #4e655b;
   --lf-accent: #146347;
@@ -49,10 +51,10 @@ html[data-theme="light"] {
   padding: 0;
   overflow: auto;
   border: 1px solid var(--lf-line);
-  border-radius: 22px;
+  border-radius: 20px;
   color: var(--lf-ink);
   background: var(--lf-surface);
-  box-shadow: 0 23px 80px #0f1d2490;
+  box-shadow: 0 24px 80px #07130f4d;
 }
 
 .theme-dialog::backdrop { background: #0b182370; }
@@ -67,23 +69,23 @@ html[data-theme="light"] {
   color: var(--lf-accent);
   background: var(--lf-active);
 }
-.theme-heading h2 { margin: 0 0 4px; color: var(--lf-ink); font-size: 20px; }
+.theme-heading h2 { margin: 0 0 6px; color: var(--lf-ink); font-size: 21px; letter-spacing: -.025em; }
 .theme-heading p, .theme-note { margin: 0; color: var(--lf-muted); font-size: 12px; line-height: 1.5; }
 .theme-close { width: 44px; min-height: 44px; padding: 0; }
-.theme-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin-top: 18px; }
+.theme-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 24px; }
 .theme-option {
   position: relative;
   display: grid;
   gap: 8px;
   min-width: 0;
-  padding: 6px;
+  padding: 8px;
   border: 1px solid var(--lf-line);
   border-radius: 12px;
   background: var(--lf-panel);
   cursor: pointer;
 }
 .theme-option:hover { border-color: var(--lf-muted); }
-.theme-option:has(:checked) { border-color: var(--lf-accent); background: var(--lf-active); }
+.theme-option:has(:checked) { border-color: var(--lf-accent); background: var(--lf-active); box-shadow: inset 0 0 0 1px var(--lf-accent); }
 .theme-option:has(:focus-visible) { outline: 2px solid var(--lf-accent); outline-offset: 3px; }
 .theme-option input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .theme-option-text {
@@ -98,7 +100,7 @@ html[data-theme="light"] {
 }
 .theme-option-text svg { flex: 0 0 auto; }
 .theme-selected { color: var(--lf-accent); }
-.theme-note { margin-top: 14px; }
+.theme-note { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--lf-line); }
 
 /* Small, static previews let each option read as its own color scheme. */
 .theme-mini {
@@ -138,7 +140,7 @@ html[data-theme="light"] {
 }
 .theme-mini-system i:last-child { background: #293646; }
 
-html[data-theme="light"] :is(.app-shell .sidebar, .app-shell .mobile-navigation) { background: var(--lf-surface); }
+html[data-theme="light"] :is(.app-shell .sidebar, .app-shell .mobile-navigation) { background: var(--lf-sidebar); }
 html[data-theme="light"] .app-shell .sidebar .nav-item.active { border-color: #a9cdbb; }
 html[data-theme="light"] :is(.app-shell, .auth-shell) .brand-mark { border-color: #267455; }
 html[data-theme="light"] .app-shell .learner-chip > span { color: #164e3c; background: #d7ebe2; }
@@ -156,7 +158,8 @@ html[data-theme="light"] .dashboard-hero .dashboard-command-bar form:focus-withi
 html[data-theme="light"] .dashboard-hero .dashboard-command-bar input::placeholder { color: var(--lf-muted); }
 html[data-theme="light"] .dashboard-hero .dashboard-command-bar .primary-button:disabled { background: #e1ece5; color: var(--lf-muted); }
 html[data-theme="light"] .dashboard-motion-control { border-color: #9eb9aa; color: var(--lf-accent); background: var(--lf-surface); }
-html[data-theme="light"] .knowledge-dashboard .knowledge-panel-heading button { background: var(--lf-active); border-color: #b5cbbd; }
+html[data-theme="light"] .knowledge-dashboard .knowledge-panel-heading button { background: transparent; border-color: var(--lf-line); }
+html[data-theme="light"] .knowledge-dashboard .knowledge-panel-heading button:hover { background: var(--lf-active); }
 html[data-theme="light"] .knowledge-dashboard :is(.knowledge-stat-icon, .dashboard-folder-icon) { color: #1c6147; background: #deefe6; }
 html[data-theme="light"] .knowledge-dashboard :is(.knowledge-stats article:nth-child(2) .knowledge-stat-icon, [data-tone="blue"] .dashboard-folder-icon, .recent-asset-list > button > span) { color: #254f7a; background: #e2edf9; }
 html[data-theme="light"] .knowledge-dashboard :is(.knowledge-stats article:nth-child(3) .knowledge-stat-icon, [data-tone="violet"] .dashboard-folder-icon, .recent-asset-list > button[data-kind="image"] > span) { color: #634784; background: #eee8f8; }

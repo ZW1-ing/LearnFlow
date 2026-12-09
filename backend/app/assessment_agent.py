@@ -53,6 +53,7 @@ class AssessmentResult(BaseModel):
     mastery: dict[str, float]
     updated_profile: LearnerProfile
     recommendation: str
+    review: list[dict] = Field(default_factory=list)
 
 
 def resolve_knowledge_point(
@@ -99,6 +100,7 @@ class AssessmentAgent:
         totals: dict[str, int] = {}
         correct: dict[str, int] = {}
         correct_count = 0
+        review = []
         for question in items:
             label = question.get("knowledge_point")
             point = f"{course_id}:{label}" if course_id and label else label
@@ -108,6 +110,19 @@ class AssessmentAgent:
                 if point:
                     correct[point] = correct.get(point, 0) + 1
                 correct_count += 1
+            selected_answer = answers[question["id"]]
+            review.append(
+                {
+                    "id": question["id"],
+                    "stem": question["stem"],
+                    "knowledge_point": label or "",
+                    "options": question["options"],
+                    "selected_answer": selected_answer,
+                    "correct_answer": question["answer"],
+                    "correct": selected_answer == question["answer"],
+                    "explanation": question.get("explanation", ""),
+                }
+            )
 
         mastery = dict(profile.mastery)
         for point, total in totals.items():
@@ -135,4 +150,5 @@ class AssessmentAgent:
             ),
             updated_profile=updated_profile,
             recommendation=recommendation,
+            review=review,
         )

@@ -16,6 +16,7 @@ from fastapi import (
 from fastapi.responses import FileResponse, Response
 
 from .auth import AuthContext, AuthManager
+from .document_preview import DocumentPreviewError, build_document_preview, safe_inline_type
 from .ingestion import (
     MAX_UPLOAD_BYTES,
     TextExtraction,
@@ -325,22 +326,60 @@ def build_knowledge_router(
             raise HTTPException(status_code=404, detail="asset_not_found")
         return asset
 
+    @router.get("/assets/{asset_id}/file/preview")
+    def preview_asset_file(
+        asset_id: str,
+        response: Response,
+        auth: AuthContext = Depends(auth_manager.require_auth),
+    ) -> dict:
+        record = store.asset_file(asset_id, auth.workspace_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="file_not_found")
+        try:
+            payload, _media = build_document_preview(record[0])
+            response.headers["Cache-Control"] = "private, no-store"
+            return payload
+        except DocumentPreviewError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @router.get("/assets/{asset_id}/file/preview/media/{media_id}")
+    def preview_asset_media(
+        asset_id: str,
+        media_id: str,
+        auth: AuthContext = Depends(auth_manager.require_auth),
+    ) -> Response:
+        record = store.asset_file(asset_id, auth.workspace_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="file_not_found")
+        try:
+            _payload, media = build_document_preview(record[0])
+        except DocumentPreviewError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if media_id not in media:
+            raise HTTPException(status_code=404, detail="media_not_found")
+        content, mime_type = media[media_id]
+        return Response(content, media_type=mime_type, headers={
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        })
+
     @router.get("/assets/{asset_id}/file")
     def get_asset_file(
         asset_id: str,
+        inline: bool = Query(False),
         auth: AuthContext = Depends(auth_manager.require_auth),
     ) -> FileResponse:
         record = store.asset_file(asset_id, auth.workspace_id)
         if record is None:
             raise HTTPException(status_code=404, detail="file_not_found")
         path, media_type, original_name = record
+        inline_type = safe_inline_type(path) if inline or media_type.startswith("image/") else None
         return FileResponse(
             path=path,
-            media_type=media_type,
+            media_type=inline_type or media_type,
             filename=original_name,
-            content_disposition_type=(
-                "inline" if media_type.startswith("image/") else "attachment"
-            ),
+            content_disposition_type="inline" if inline_type else "attachment",
+            headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"},
         )
 
     @router.delete("/assets/{asset_id}", status_code=204)

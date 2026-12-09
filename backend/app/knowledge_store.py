@@ -542,7 +542,7 @@ class KnowledgeStore:
         with self._lock:
             existing = self.connection.execute(
                 """
-                SELECT id, file_relpath, checksum, size_bytes
+                SELECT id, file_relpath, checksum, size_bytes, status, content, error
                 FROM knowledge_assets
                 WHERE workspace_id = ?
                   AND external_source = ?
@@ -559,7 +559,67 @@ class KnowledgeStore:
                 """,
                 (workspace_id,),
             ).fetchone()
-        if existing is not None and existing["checksum"] == checksum:
+        same_checksum = bool(
+            existing is not None
+            and checksum is not None
+            and existing["checksum"] == checksum
+        )
+        degraded_extraction = (
+            extraction.status == "failed"
+            or (same_checksum and not extraction.text.strip())
+        )
+        preserve_healthy = (
+            existing is not None
+            and existing["status"] in {"ready", "ready_image_only"}
+            and degraded_extraction
+        )
+        existing_file_available = bool(
+            existing is not None
+            and existing["file_relpath"]
+            and self._safe_path(existing["file_relpath"]).is_file()
+        )
+        unchanged = (
+            existing is not None
+            and same_checksum
+            and existing["status"] == extraction.status
+            and existing["content"] == extraction.text
+            and existing["error"] == extraction.error
+            and (not file_relpath or existing_file_available)
+        )
+        repair_missing_original = bool(
+            preserve_healthy
+            and file_relpath
+            and same_checksum
+            and not existing_file_available
+        )
+        if repair_missing_original:
+            with self._lock, self.connection:
+                self.connection.execute(
+                    """
+                    UPDATE knowledge_assets
+                    SET file_relpath = ?, size_bytes = ?, original_name = ?,
+                        mime_type = ?, source_url = ?, updated_at = ?
+                    WHERE id = ? AND workspace_id = ?
+                    """,
+                    (
+                        file_relpath,
+                        max(size_bytes, 0),
+                        original_name,
+                        mime_type,
+                        source_url,
+                        utc_now(),
+                        existing["id"],
+                        workspace_id,
+                    ),
+                )
+            current = self.get_asset(existing["id"], workspace_id)
+            if current is None:
+                raise RuntimeError("asset_lookup_failed")
+            return (
+                KnowledgeAsset.model_validate(current.model_dump(exclude={"chunks"})),
+                False,
+            )
+        if preserve_healthy or unchanged:
             if file_relpath and file_relpath != existing["file_relpath"]:
                 self._unlink_relpath(file_relpath)
             current = self.get_asset(existing["id"], workspace_id)

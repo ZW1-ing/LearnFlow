@@ -5,6 +5,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 
 import ResourcePanel from "../src/components/ResourcePanel";
@@ -224,6 +225,81 @@ test("failed profile message is removed and restored to the composer", async () 
   expect(within(screen.getByRole("log")).queryByText(message)).not.toBeInTheDocument();
 });
 
+test("profile interview offers completion progress and one-click prompts", async () => {
+  const onProfileUpdated = vi.fn();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          profile: { dimensions: { 资源偏好: { value: "视觉图解", evidence: "我喜欢看视频", confidence: 0.8, updated_at: "2026-12-05T00:00:00Z" } }, mastery: {} },
+          assistant_message: "已更新 1 个画像维度。",
+          changed_dimensions: ["资源偏好"],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    ),
+  );
+  render(
+    <ProfilePage
+      learner={learner}
+      onProfileUpdated={onProfileUpdated}
+      onNeedLearner={() => undefined}
+      onNavigate={() => undefined}
+    />,
+  );
+
+  expect(screen.getByText("0 / 8 个信息项")).toBeInTheDocument();
+  expect(screen.getByText(/还缺：先修知识/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /我每周只能学3小时/ })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /我每周只能学3小时/ }));
+  expect(screen.getByPlaceholderText("描述你的学习情况")).toHaveValue("我每周只能学3小时");
+  fireEvent.click(screen.getByRole("button", { name: "发送" }));
+
+  await waitFor(() => expect(onProfileUpdated).toHaveBeenCalled());
+  expect(await screen.findByText(/已更新 1 个画像维度/)).toBeInTheDocument();
+  expect(screen.getByPlaceholderText("描述你的学习情况")).toHaveValue("视觉图解");
+});
+
+test("tutor keeps a conversation while switching pages and offers clear", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({ text: "答案已保留", sources: [], refused: false, refusal_reason: null }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    ),
+  );
+  function TutorHarness() {
+    const [visible, setVisible] = useState(true);
+    return (
+      <>
+        <button onClick={() => setVisible((value) => !value)}>切换学习工具</button>
+        {visible ? (
+          <TutorPage
+            learner={learner}
+            onNeedLearner={() => undefined}
+            workspace={{ ...createDefaultWorkspace(), sourceCourseId: course.id, activeTopic: "神经网络" }}
+            onNavigate={() => undefined}
+            courses={[course]}
+          />
+        ) : <div>其他页面</div>}
+      </>
+    );
+  }
+  render(<TutorHarness />);
+  fireEvent.change(screen.getByPlaceholderText("向课程知识库提问"), { target: { value: "问题A" } });
+  fireEvent.click(screen.getByRole("button", { name: "提问" }));
+  expect(await screen.findByText("答案已保留")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "切换学习工具" }));
+  expect(screen.getByText("其他页面")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "切换学习工具" }));
+  expect(await screen.findByText("答案已保留")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "清空对话" }));
+  expect(screen.queryByText("答案已保留")).not.toBeInTheDocument();
+});
+
 test("failed path generation offers a working retry", async () => {
   vi.stubGlobal(
     "fetch",
@@ -242,7 +318,15 @@ test("failed path generation offers a working retry", async () => {
             learner_id: learner.id,
             title: "重新生成的路径",
             adjustment_note: "已恢复",
-            nodes: [],
+            nodes: [{
+              id: "retry-node",
+              title: "恢复后的学习节点",
+              topic: "神经网络",
+              status: "current",
+              dependency: null,
+              recommendation: "继续阅读",
+              resource_types: ["document"],
+            }],
           }),
           {
             status: 200,

@@ -156,6 +156,20 @@ class LearningService:
         self._sweep_login_owners()
         return removed
 
+    def _expire_upstream_session(
+        self,
+        workspace_id: str,
+        user_id: str,
+        connection_generation: str | None,
+        error: ChaoxingAdapterError,
+    ) -> None:
+        if error.code == "session_expired":
+            self.learning_store.expire_connection(
+                workspace_id,
+                user_id,
+                connection_generation,
+            )
+
     def create_preview(
         self,
         workspace_id: str,
@@ -170,7 +184,13 @@ class LearningService:
             raise ValueError("session_expired")
         try:
             courses = self.adapter.catalog(connection.cookies)
-        except ChaoxingAdapterError:
+        except ChaoxingAdapterError as exc:
+            self._expire_upstream_session(
+                workspace_id,
+                user_id,
+                connection.connection_generation,
+                exc,
+            )
             raise
         except Exception as exc:
             raise ChaoxingAdapterError("upstream_unavailable") from exc
@@ -185,19 +205,24 @@ class LearningService:
         merged = []
         for course in courses:
             contents = cached.get(course.id)
-            if (
-                contents is not None
-                and course.contents_read_at is None
-                and not course.documents
-                and not course.video_links
-            ):
-                course = course.model_copy(
-                    update={
-                        "documents": contents.documents,
-                        "video_links": contents.video_links,
-                        "contents_read_at": contents.contents_read_at,
-                    }
-                )
+            if contents is not None:
+                if not course.contents_loaded:
+                    documents = contents.documents
+                    videos = contents.video_links
+                    read_at = contents.contents_read_at
+                else:
+                    chapter_files = [file for file in contents.documents if file.id in contents.chapter_file_ids]
+                    documents = list({file.id: file for file in [*chapter_files, *course.documents]}.values())
+                    videos = list(dict.fromkeys([*course.video_links, *contents.chapter_video_links]))
+                    read_at = course.contents_read_at or datetime.now(UTC).isoformat()
+                course = course.model_copy(update={
+                    "documents": documents, "video_links": videos, "contents_read_at": read_at,
+                    "chapters_read": contents.chapters_read, "chapters_total": contents.chapters_total,
+                    "chapters_next_offset": contents.chapters_next_offset,
+                    "chapter_file_ids": contents.chapter_file_ids,
+                    "chapter_video_links": contents.chapter_video_links,
+                    "chapters_read_at": contents.chapters_read_at,
+                })
             merged.append(course)
         preview = self.learning_store.create_preview(
             workspace_id=workspace_id,
@@ -241,14 +266,23 @@ class LearningService:
         external_course_id = external[0]
         class_id = external[1] if len(external) > 1 else ""
         reader = getattr(self.adapter, "course_materials", None) or self.adapter.course_documents
-        fetched = reader(
-            connection.cookies,
-            course_id=external_course_id,
-            class_id=class_id,
-            cpi=course.cpi,
-            title=course.title,
-            teacher=course.teacher,
-        )
+        try:
+            fetched = reader(
+                connection.cookies,
+                course_id=external_course_id,
+                class_id=class_id,
+                cpi=course.cpi,
+                title=course.title,
+                teacher=course.teacher,
+            )
+        except ChaoxingAdapterError as exc:
+            self._expire_upstream_session(
+                workspace_id,
+                user_id,
+                connection.connection_generation,
+                exc,
+            )
+            raise
         self.learning_store.replace_preview_course_contents(
             preview_id=preview_id,
             course_id=course_id,
@@ -256,6 +290,72 @@ class LearningService:
             user_id=user_id,
             documents=fetched.documents,
             video_links=fetched.video_links,
+            connection_generation=connection.connection_generation,
+        )
+        self.learning_store.touch_connection(workspace_id, user_id)
+        updated = self.learning_store.get_preview(workspace_id, user_id, preview_id)
+        if updated is None:
+            raise ValueError("preview_not_found")
+        return updated
+
+    def load_course_chapters(
+        self,
+        workspace_id: str,
+        user_id: str,
+        preview_id: str,
+        course_id: str,
+    ) -> ImportPreview:
+        """Read at most five chapters, resuming only from persisted progress."""
+        connection = self.learning_store.load_connection(workspace_id, user_id)
+        if connection is None or connection.status != "connected" or not connection.cookies:
+            raise ValueError("session_expired")
+        preview = self.learning_store.get_preview(workspace_id, user_id, preview_id)
+        if preview is None or (
+            preview.connection_generation is not None
+            and preview.connection_generation != connection.connection_generation
+        ):
+            raise ValueError("preview_not_found")
+        course = next((course for course in preview.courses if course.id == course_id), None)
+        if course is None or preview.archive_relpath:
+            raise ValueError("preview_course_not_found")
+        if course.chapters_total is not None and course.chapters_next_offset is None:
+            return preview
+        offset = course.chapters_next_offset or 0
+        external = course.id.split(":", 1)
+        try:
+            batch = self.adapter.chapter_materials(
+                connection.cookies,
+                course_id=external[0], class_id=external[1] if len(external) > 1 else "",
+                cpi=course.cpi, title=course.title, teacher=course.teacher,
+                offset=offset, max_chapters=5,
+            )
+        except ChaoxingAdapterError as exc:
+            self._expire_upstream_session(
+                workspace_id,
+                user_id,
+                connection.connection_generation,
+                exc,
+            )
+            raise
+        except Exception as exc:
+            raise ChaoxingAdapterError("upstream_unavailable") from exc
+        read, total, next_offset = batch.chapters_read, batch.chapters_total, batch.next_offset
+        if (
+            type(read) is not int or type(total) is not int
+            or read < offset or total < read or read > offset + 5
+            or (next_offset is None and read != total)
+            or (next_offset is not None and (
+                type(next_offset) is not int or next_offset != read
+                or next_offset <= offset or next_offset >= total
+            ))
+        ):
+            raise ChaoxingAdapterError("upstream_changed")
+        self.learning_store.merge_preview_course_chapters(
+            preview_id=preview_id, course_id=course_id,
+            workspace_id=workspace_id, user_id=user_id,
+            documents=[file.model_copy(update={"source": "chapter"}) for file in batch.documents],
+            video_links=batch.video_links, expected_offset=offset,
+            chapters_read=read, chapters_total=total, next_offset=next_offset,
             connection_generation=connection.connection_generation,
         )
         self.learning_store.touch_connection(workspace_id, user_id)

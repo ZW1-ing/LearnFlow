@@ -14,6 +14,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent
 import { knowledgeApi } from "../api";
 import { imageOcrNotice } from "../knowledge-feedback";
 import type { AssetDetail, Course } from "../types";
+import PhotoAlbumPicker, { type SelectedPhoto } from "./PhotoAlbumPicker";
 
 type CaptureMode = "file" | "image" | "note";
 
@@ -49,11 +50,18 @@ function parseTags(value: string): string[] {
     .filter(Boolean);
 }
 
+function filenameStem(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(0, dot) : name;
+}
+
 function messageFor(caught: unknown): string {
   if (!(caught instanceof Error)) return "保存失败，请稍后重试";
   switch (caught.message) {
     case "file_too_large": return UPLOAD_SIZE_ERROR;
     case "empty_file": return EMPTY_UPLOAD_ERROR;
+    case "unsupported_file_type": return `此格式暂不支持。请选择 ${IMAGE_FORMATS} 或 ${DOCUMENT_FORMATS}。`;
+    case "workspace_quota_exceeded": return "知识空间容量不足，请清理不需要的资料后重试。";
     case "invalid_file_content": return "无法读取这个文件，请检查文件是否损坏，或重新导出后再上传。";
     default: return caught.message;
   }
@@ -80,18 +88,33 @@ export default function CaptureDialog({
   const [content, setContent] = useState("");
   const [tags, setTags] = useState("");
   const [file, setFile] = useState<File | null>(null);
-  const [image, setImage] = useState<File | null>(null);
+  const [photos, setPhotos] = useState<SelectedPhoto[]>([]);
+  const photoSequence = useRef(0);
+  const uploadController = useRef<AbortController | null>(null);
+  const mounted = useRef(true);
   const [selectionError, setSelectionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const dialogRef = useRef<HTMLElement>(null);
   const resultRef = useRef<HTMLDivElement>(null);
   const folderRef = useRef<HTMLSelectElement>(null);
-  const [savedAsset, setSavedAsset] = useState<AssetDetail | null>(null);
+  const [savedAssets, setSavedAssets] = useState<AssetDetail[]>([]);
+  const savedAsset = savedAssets[0] ?? null;
+  const incompleteAsset = savedAssets.find(asset => asset.status !== "ready");
+  const unsavedPhotos = photos.filter(photo => !photo.asset);
+  const hasSavedPhotos = photos.some(photo => photo.asset);
   const [feedback, setFeedback] = useState<{
     kind: "error";
     message: string;
   } | null>(null);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      uploadController.current?.abort();
+    };
+  }, []);
 
   useLayoutEffect(() => {
     if (!active) return;
@@ -170,7 +193,7 @@ export default function CaptureDialog({
       ? Boolean(title.trim() && content.trim())
       : mode === "file"
         ? Boolean(file)
-        : Boolean(image));
+        : unsavedPhotos.length > 0);
 
   const changeMode = (nextMode: CaptureMode) => {
     if (saving.current) return;
@@ -179,21 +202,20 @@ export default function CaptureDialog({
     setFeedback(null);
   };
 
-  const chooseFile = (event: ChangeEvent<HTMLInputElement>, imagesOnly = false) => {
+  const chooseFile = (event: ChangeEvent<HTMLInputElement>) => {
     const input = event.currentTarget;
     const selected = input.files?.[0] ?? null;
-    const setSelected = imagesOnly ? setImage : setFile;
     setSelectionError(null);
     setFeedback(null);
     if (!selected) {
-      setSelected(null);
+      setFile(null);
       return;
     }
 
     const dot = selected.name.lastIndexOf(".");
     const extension = dot > 0 ? selected.name.slice(dot).toLowerCase() : "";
-    const allowed = imagesOnly ? IMAGE_EXTENSIONS : MATERIAL_EXTENSIONS;
-    const supported = imagesOnly ? IMAGE_FORMATS : `${DOCUMENT_FORMATS}、${IMAGE_FORMATS}`;
+    const allowed = MATERIAL_EXTENSIONS;
+    const supported = `${DOCUMENT_FORMATS}、${IMAGE_FORMATS}`;
     const message = !allowed.includes(extension)
       ? `此格式暂不支持。请选择 ${supported}。`
       : selected.size === 0
@@ -203,11 +225,54 @@ export default function CaptureDialog({
           : null;
     if (message) {
       input.value = "";
-      setSelected(null);
+      setFile(null);
       setSelectionError(message);
       return;
     }
-    setSelected(selected);
+    setFile(selected);
+  };
+
+  const choosePhotos = (event: ChangeEvent<HTMLInputElement>) => {
+    const selected = Array.from(event.currentTarget.files ?? []);
+    event.currentTarget.value = "";
+    if (!selected.length || saving.current) return;
+    const next = [...photos];
+    const errors: string[] = [];
+    for (const chosen of selected) {
+      const extension = chosen.name.slice(chosen.name.lastIndexOf(".")).toLowerCase();
+      const error = !IMAGE_EXTENSIONS.includes(extension)
+        ? `请选择 ${IMAGE_FORMATS}；HEIC/HEIF 照片请先在相册中导出为 JPG。`
+        : chosen.size === 0 ? EMPTY_UPLOAD_ERROR : chosen.size > MAX_UPLOAD_BYTES ? UPLOAD_SIZE_ERROR : null;
+      if (error) { errors.push(`${chosen.name}：${error}`); continue; }
+      if (next.some(photo => photo.file.name === chosen.name && photo.file.size === chosen.size &&
+        photo.file.lastModified === chosen.lastModified && photo.file.type === chosen.type)) continue;
+      if (next.length >= 20) { errors.push("每次最多添加 20 张照片，请分批保存。"); break; }
+      next.push({
+        id: ++photoSequence.current,
+        file: chosen,
+        title: filenameStem(chosen.name),
+        status: "pending",
+      });
+    }
+    setPhotos(next);
+    setSelectionError(errors.join(" ") || null);
+    setFeedback(null);
+  };
+
+  const removePhoto = (id: number) => {
+    if (saving.current) return;
+    const remaining = photos.filter(photo => photo.id !== id);
+    setPhotos(remaining);
+    setFeedback(null);
+    if (remaining.length && remaining.every(photo => photo.asset)) {
+      setSavedAssets(remaining.flatMap(photo => photo.asset ? [photo.asset] : []));
+    }
+  };
+
+  const renamePhoto = (id: number, title: string) => {
+    if (saving.current) return;
+    setPhotos(current => current.map(photo => photo.id === id
+      ? { ...photo, title } : photo));
   };
 
   const continueAdding = () => {
@@ -215,10 +280,10 @@ export default function CaptureDialog({
     setContent("");
     setTags("");
     setFile(null);
-    setImage(null);
+    setPhotos([]);
     setSelectionError(null);
     setFeedback(null);
-    setSavedAsset(null);
+    setSavedAssets([]);
   };
 
   const submit = async () => {
@@ -227,6 +292,37 @@ export default function CaptureDialog({
     setBusy(true);
     setFeedback(null);
     try {
+      if (mode === "image") {
+        const controller = new AbortController();
+        uploadController.current = controller;
+        const completed = photos.flatMap(photo => photo.asset ? [photo.asset] : []);
+        let failures = 0;
+        for (const photo of unsavedPhotos) {
+          if (!mounted.current || controller.signal.aborted) return;
+          setPhotos(current => current.map(item => item.id === photo.id
+            ? { ...item, status: "uploading", error: undefined } : item));
+          try {
+            const created = await knowledgeApi.uploadAsset(courseId, photo.file, {
+              title: photo.title.trim() ||
+                filenameStem(photo.file.name),
+              tags: parseTags(tags),
+            }, controller.signal);
+            if (!mounted.current || controller.signal.aborted) return;
+            completed.push(created);
+            setPhotos(current => current.map(item => item.id === photo.id
+              ? { ...item, status: "saved", asset: created, error: undefined } : item));
+            onCreated(created);
+          } catch (caught) {
+            if (!mounted.current || controller.signal.aborted) return;
+            failures += 1;
+            setPhotos(current => current.map(item => item.id === photo.id
+              ? { ...item, status: "failed", error: messageFor(caught) } : item));
+          }
+        }
+        if (!failures) setSavedAssets(completed);
+        else setFeedback({ kind: "error", message: `已保存 ${completed.length} 张，${failures} 张未保存。可以重试未保存的图片。` });
+        return;
+      }
       let asset: AssetDetail;
       if (mode === "note") {
         asset = await knowledgeApi.createNote(courseId, {
@@ -235,7 +331,7 @@ export default function CaptureDialog({
           tags: parseTags(tags),
         });
       } else {
-        const chosenFile = mode === "file" ? file : image;
+        const chosenFile = file;
         if (!chosenFile) return;
         asset = await knowledgeApi.uploadAsset(courseId, chosenFile, {
           title: title.trim(),
@@ -243,13 +339,15 @@ export default function CaptureDialog({
         });
       }
 
-      setSavedAsset(asset);
+      if (!mounted.current) return;
+      setSavedAssets([asset]);
       onCreated(asset);
     } catch (caught) {
       setFeedback({ kind: "error", message: messageFor(caught) });
     } finally {
       saving.current = false;
-      setBusy(false);
+      uploadController.current = null;
+      if (mounted.current) setBusy(false);
     }
   };
 
@@ -290,44 +388,53 @@ export default function CaptureDialog({
 
         {savedAsset ? (
           <>
-            <div
-              className="capture-result"
-              role="status"
-              tabIndex={-1}
-              ref={resultRef}
-              aria-describedby={savedAsset.status !== "ready" ? "capture-result-note" : undefined}
-            >
-              <span className="capture-result-check">
-                <Check size={28} aria-hidden="true" />
-              </span>
-              <h3>
-                {savedAsset.kind === "image"
-                  ? "图片已保存"
-                  : savedAsset.kind === "note"
-                    ? "笔记已保存"
-                    : "文件已保存"}
-              </h3>
-              <strong className="capture-result-title">{savedAsset.title}</strong>
-              <p>已保存到 <strong>{savedAsset.courseTitle}</strong></p>
-              {savedAsset.status === "ready" ? (
-                <p>已入库，提取 {savedAsset.knowledgeCount} 个知识片段</p>
+            <div className="capture-body capture-result-body">
+              <div
+                className="capture-result"
+                role="status"
+                tabIndex={-1}
+                ref={resultRef}
+                aria-describedby={incompleteAsset ? "capture-result-note" : undefined}
+              >
+                <span className="capture-result-check">
+                  <Check size={28} aria-hidden="true" />
+                </span>
+                <h3>
+                  {savedAssets.length > 1 ? `${savedAssets.length} 张图片已保存` : savedAsset.kind === "image"
+                    ? "图片已保存"
+                    : savedAsset.kind === "note"
+                      ? "笔记已保存"
+                      : "文件已保存"}
+                </h3>
+                {savedAssets.length === 1 ? <strong className="capture-result-title">{savedAsset.title}</strong> : (
+                  <ul className="capture-saved-photos">
+                    {savedAssets.map(asset => <li key={asset.id}><strong>{asset.title}</strong>
+                      {onViewAsset ? <button className="text-button" type="button"
+                        aria-label={`查看 ${asset.title}`} onClick={() => onViewAsset(asset.id)}>查看资料</button> : null}
+                    </li>)}
+                  </ul>
+                )}
+                <p>已保存到 <strong>{savedAsset.courseTitle}</strong></p>
+                {!incompleteAsset ? (
+                  <p>已入库，提取 {savedAssets.reduce((total, asset) => total + asset.knowledgeCount, 0)} 个知识片段</p>
+                ) : null}
+              </div>
+              {incompleteAsset ? (
+                <div className="capture-result-note">
+                  <Info size={18} aria-hidden="true" />
+                  <p id="capture-result-note">
+                    {incompleteAsset.status === "ready_image_only"
+                      ? imageOcrNotice(incompleteAsset.error)
+                      : incompleteAsset.status === "processing"
+                        ? "资料内容正在处理，请稍后在知识库查看提取结果。"
+                        : "原文件已保存，但内容解析失败，暂不能用于搜索和智能学习。可查看原文件，或换一种格式重新添加。"}
+                  </p>
+                </div>
               ) : null}
             </div>
-            {savedAsset.status !== "ready" ? (
-              <div className="capture-result-note">
-                <Info size={18} aria-hidden="true" />
-                <p id="capture-result-note">
-                  {savedAsset.status === "ready_image_only"
-                    ? imageOcrNotice(savedAsset.error)
-                    : savedAsset.status === "processing"
-                      ? "资料内容正在处理，请稍后在知识库查看提取结果。"
-                      : "原文件已保存，但内容解析失败，暂不能用于搜索和智能学习。可查看原文件，或换一种格式重新添加。"}
-                </p>
-              </div>
-            ) : null}
             <footer className="capture-actions capture-result-actions">
               <button className="text-button" type="button" onClick={continueAdding}>继续添加</button>
-              {onViewAsset ? (
+              {onViewAsset && savedAssets.length === 1 ? (
                 <button className="secondary-button" type="button" onClick={() => onViewAsset(savedAsset.id)}>查看资料</button>
               ) : null}
               <button className="primary-button" type="button" onClick={onClose}>完成</button>
@@ -335,11 +442,13 @@ export default function CaptureDialog({
           </>
         ) : (
           <>
-            <fieldset className="capture-form" disabled={busy}>
-              <div className="capture-tabs" role="tablist" aria-label="知识添加方式">
+            <div className="capture-body">
+              <fieldset className="capture-form" disabled={busy}>
+                <div className="capture-tabs" role="tablist" aria-label="知识添加方式">
                 <button
                   role="tab"
                   aria-selected={mode === "file"}
+                  disabled={hasSavedPhotos}
                   onClick={() => changeMode("file")}
                   type="button"
                 >
@@ -358,22 +467,23 @@ export default function CaptureDialog({
                 <button
                   role="tab"
                   aria-selected={mode === "note"}
+                  disabled={hasSavedPhotos}
                   onClick={() => changeMode("note")}
                   type="button"
                 >
                   <NotebookPen size={17} />
                   快速笔记
                 </button>
-              </div>
+                </div>
 
-              <div className="capture-course-row">
+                <div className="capture-course-row">
                 <label>
                   存放文件夹
                   <select
                     ref={folderRef}
                     value={selectedCourse?.id ?? ""}
                     onChange={(event) => setCourseId(event.target.value)}
-                    disabled={!courses.length}
+                    disabled={!courses.length || (mode === "image" && hasSavedPhotos)}
                   >
                     {!selectedCourse ? <option value="" disabled>
                       {courses.length ? "请选择文件夹" : coursesLoading ? "正在加载文件夹…" :
@@ -399,9 +509,9 @@ export default function CaptureDialog({
                     新建知识文件夹
                   </button>
                 ) : null}
-              </div>
+                </div>
 
-              {mode === "file" ? (
+                {mode === "file" ? (
                 <label className="capture-dropzone">
                   <FileUp size={30} aria-hidden="true" />
                   <strong>{file ? file.name : "选择文件或图片"}</strong>
@@ -417,45 +527,31 @@ export default function CaptureDialog({
                     onChange={(event) => chooseFile(event)}
                   />
                 </label>
-              ) : null}
+                ) : null}
 
-              {mode === "image" ? (
-                <label className="capture-dropzone capture-camera">
-                  <Camera size={30} aria-hidden="true" />
-                  <strong>{image ? image.name : "拍照或从相册选择"}</strong>
-                  <span id="capture-image-formats">
-                    {IMAGE_FORMATS} · 单张图片最多 {MAX_UPLOAD_MB} MB，上传后尝试识别文字
-                  </span>
-                  <input
-                    aria-label="拍照或选择图片"
-                    aria-describedby={selectionError ? "capture-image-formats capture-selection-error" : "capture-image-formats"}
-                    aria-invalid={Boolean(selectionError)}
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    onChange={(event) => chooseFile(event, true)}
-                  />
-                </label>
-              ) : null}
+                {mode === "image" ? (
+                <PhotoAlbumPicker photos={photos} disabled={busy} invalid={Boolean(selectionError)}
+                  onChoose={choosePhotos}
+                  onRename={renamePhoto}
+                  onRemove={removePhoto} />
+                ) : null}
 
-              {selectionError ? (
+                {selectionError ? (
                 <div className="capture-feedback error" id="capture-selection-error" role="alert">
                   <AlertCircle size={18} aria-hidden="true" />
                   {selectionError}
                 </div>
-              ) : null}
+                ) : null}
 
-              <div className="capture-fields">
-                <label>
+                <div className={`capture-fields${mode === "image" ? " capture-image-fields" : ""}`}>
+                {mode !== "image" ? <label>
                   资料标题
                   <input
                     value={title}
                     onChange={(event) => setTitle(event.target.value)}
-                    placeholder={
-                      mode === "note" ? "例如：课堂重点" : "留空则使用文件名"
-                    }
+                    placeholder={mode === "note" ? "例如：课堂重点" : "留空则使用文件名"}
                   />
-                </label>
+                </label> : null}
                 <label>
                   标签
                   <input
@@ -475,9 +571,9 @@ export default function CaptureDialog({
                     />
                   </label>
                 ) : null}
-              </div>
+                </div>
 
-              {feedback ? (
+                {feedback ? (
                 <div
                   className={`capture-feedback ${feedback.kind}`}
                   role="alert"
@@ -485,8 +581,9 @@ export default function CaptureDialog({
                   <AlertCircle size={18} />
                   {feedback.message}
                 </div>
-              ) : null}
-            </fieldset>
+                ) : null}
+              </fieldset>
+            </div>
 
             <footer className="capture-actions">
               <button
@@ -509,7 +606,7 @@ export default function CaptureDialog({
                   : mode === "note"
                     ? "保存笔记"
                     : mode === "image"
-                      ? "保存图片"
+                      ? `${photos.some(photo => photo.status === "failed") ? "重试未保存的图片" : "保存图片"}${photos.length > 1 ? `（${unsavedPhotos.length} 张）` : ""}`
                       : "开始上传"}
               </button>
             </footer>

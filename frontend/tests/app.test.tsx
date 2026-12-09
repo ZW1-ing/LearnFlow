@@ -125,6 +125,11 @@ function installApi(
 
 afterEach(() => {
   window.localStorage.clear();
+  window.history.replaceState(
+    null,
+    "",
+    `${window.location.pathname}${window.location.search}`,
+  );
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -298,7 +303,7 @@ test("learner-dependent pages guide the user to create a personal profile", asyn
   );
 
   expect(
-    screen.getByRole("button", { name: "建立我的学习画像" }),
+    await screen.findByRole("button", { name: "建立我的学习画像" }),
   ).toBeInTheDocument();
 });
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import html as html_module
 import ipaddress
@@ -18,7 +20,13 @@ from uuid import uuid4
 
 import httpx
 
-from .chaoxing_materials import material_extension, navigation_url, parse_materials_page, size_bytes
+from .chaoxing_materials import (
+    material_extension,
+    navigation_url,
+    parse_materials_page,
+    parse_response_html,
+    size_bytes,
+)
 from .ingestion import SUPPORTED_EXTENSIONS
 from .learning_domain import FinishLogin, PreviewCourse, PreviewFile, QrLoginTicket
 
@@ -41,13 +49,18 @@ DEFAULT_MATERIALS_URL = (
 MAX_IMPORT_FILE_BYTES = 100 * 1024 * 1024
 MAX_QR_BYTES = 1024 * 1024
 MAX_CATALOG_RESPONSE_BYTES = 2 * 1024 * 1024
-MAX_CATALOG_TOTAL_PAGES = 40
+MAX_CATALOG_TOTAL_PAGES = 80
 CATALOG_DEADLINE_SECONDS = 45
 MAX_CATALOG_PAGES_PER_COURSE = 8
 MAX_CHAPTERS_PER_COURSE = 40
 LOGIN_TTL = timedelta(minutes=5)
 ALLOWED_HOST_SUFFIXES = (".chaoxing.com", ".cldisk.com")
 VIDEO_EXTENSIONS = {".mp4", ".m3u8", ".flv", ".avi", ".mov", ".mkv", ".webm"}
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+INLINE_NOTE_URL_PREFIX = "learnflow-note:"
+MAX_CHAPTER_INLINE_NOTE_BYTES = 256 * 1024
+MAX_CHAPTER_INLINE_IMAGES = 20
+_RESOURCE_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,256}$")
 
 
 class ChaoxingAdapterError(ValueError):
@@ -112,6 +125,15 @@ class _Anchor:
     href: str
     text: str
     tag: str = "a"
+
+
+@dataclass
+class ChapterAttachmentBatch:
+    documents: list[PreviewFile]
+    video_links: list[str]
+    chapters_read: int
+    chapters_total: int
+    next_offset: int | None
 
 
 class _LinkParser(HTMLParser):
@@ -304,23 +326,43 @@ def _chapter_items(html: str) -> list[tuple[str, str]]:
     return items
 
 
-def _card_attachments(html: str) -> list[dict]:
+def _parse_chapter_response(html: str):
+    page = parse_response_html(html)
+    if page.loading or any(
+        text.startswith(("访问受限", "请完成验证码", "读取失败，请重试"))
+        for text in page.visible_text
+    ):
+        raise ChaoxingAdapterError("upstream_changed")
+    return page
+
+
+def _card_attachments(html: str, *, strict: bool = False, page=None) -> list[dict]:
     """Extract the attachment JSON embedded in a knowledge/cards response.
 
     Each resource is a ``data="{...}"`` attribute carrying objectid, name,
     type and size.
     """
     attachments: list[dict] = []
-    for blob in re.findall(r'data="(\{[^"]+\})"', html):
+    if page is None and strict:
+        page = _parse_chapter_response(html)
+    blobs = (
+        [attributes["data"] for attributes in page.elements if attributes.get("data", "").strip().startswith("{")]
+        if page is not None else re.findall(r'data="(\{[^"]+\})"', html)
+    )
+    for blob in blobs:
         try:
-            payload = json.loads(html_module.unescape(blob))
-        except (TypeError, ValueError):
+            payload = json.loads(blob if strict else html_module.unescape(blob))
+        except (TypeError, ValueError) as exc:
+            if strict:
+                raise ChaoxingAdapterError("upstream_changed") from exc
             continue
         if not isinstance(payload, dict):
             continue
         object_id = str(payload.get("objectid") or "").strip()
         name = str(payload.get("name") or "").strip()
         if not object_id or not name:
+            if strict and ("objectid" in payload or "name" in payload):
+                raise ChaoxingAdapterError("upstream_changed")
             continue
         try:
             size = int(payload.get("size") or 0)
@@ -334,7 +376,21 @@ def _card_attachments(html: str) -> list[dict]:
                 "size": size,
             }
         )
+    if page is not None and not attachments and not any(
+        "ans-cc" in attributes.get("class", "").split() for attributes in page.elements
+    ) and not any(text in {"暂无附件", "本章节暂无资料"} for text in page.visible_text):
+        raise ChaoxingAdapterError("upstream_changed")
     return attachments
+
+
+def _safe_resource_id(value: str) -> str:
+    if (
+        not isinstance(value, str)
+        or value in {".", ".."}
+        or not _RESOURCE_ID_PATTERN.fullmatch(value)
+    ):
+        raise ChaoxingAdapterError("upstream_changed")
+    return quote(value, safe="")
 
 
 def _https_url(value: str) -> str:
@@ -583,6 +639,13 @@ class ChaoxingAdapter:
         except (httpx.HTTPError, ValueError):
             state.message = "upstream_unavailable"
             return FinishLogin(status=state.status, message=state.message)
+        if payload.get("containTwoFactorLogin") or payload.get("doubleFactorLogin"):
+            with self._lock:
+                if self._logins.get(login_id) is not state:
+                    raise ChaoxingAdapterError("login_not_found")
+                state.status = "verification_required"
+                state.message = "verification_required"
+            return FinishLogin(status="verification_required", message=state.message)
         if bool(payload.get("status")):
             with self._lock:
                 if self._logins.get(login_id) is not state:
@@ -596,13 +659,6 @@ class ChaoxingAdapter:
                     for cookie in state.client.cookies.jar
                 }
             return FinishLogin(status="connected", remote_nickname=state.remote_nickname)
-        if payload.get("containTwoFactorLogin") or payload.get("doubleFactorLogin"):
-            with self._lock:
-                if self._logins.get(login_id) is not state:
-                    raise ChaoxingAdapterError("login_not_found")
-                state.status = "verification_required"
-                state.message = "verification_required"
-            return FinishLogin(status="verification_required", message=state.message)
         response_type = payload.get("type")
         if response_type == 4:
             with self._lock:
@@ -812,6 +868,92 @@ class ChaoxingAdapter:
             include_chapters=self.materials_url_template is None,
         )
 
+    def chapter_materials(
+        self, cookies: dict[str, str], *, course_id: str, class_id: str,
+        cpi: str, title: str = "", teacher: str = "", offset: int = 0,
+        max_chapters: int = 5,
+    ) -> ChapterAttachmentBatch:
+        """Read a resumable, bounded batch of authorized chapter attachments."""
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise ValueError("invalid_chapter_offset")
+        if isinstance(max_chapters, bool) or not isinstance(max_chapters, int) or max_chapters < 1:
+            raise ValueError("invalid_chapter_batch_size")
+        if not course_id or not class_id:
+            raise ChaoxingAdapterError("upstream_changed")
+        client = self._client_with_cookies(cookies)
+        owned = self.client is None
+        deadline = time.monotonic() + CATALOG_DEADLINE_SECONDS * 2
+        budget = {"pages": 1}
+        try:
+            if MAX_CATALOG_TOTAL_PAGES < 1:
+                raise ChaoxingAdapterError("catalog_budget_exceeded")
+            course_url = self.folder_url_template.format(
+                course_id=quote(course_id, safe=""), class_id=quote(class_id, safe=""),
+                cpi=quote(cpi, safe=""),
+            )
+            _, body = _bounded_get(
+                client, course_url, allowed_hosts=self.allowed_hosts,
+                max_bytes=MAX_CATALOG_RESPONSE_BYTES,
+                headers={"Referer": self.course_api_url},
+                query_scope={"courseid": course_id, "clazzid": class_id, "classid": class_id},
+            )
+            if time.monotonic() >= deadline:
+                raise ChaoxingAdapterError("upstream_timeout")
+            if "登录" in body and "二维码" in body:
+                raise ChaoxingAdapterError("session_expired")
+            page = _parse_chapter_response(body)
+            for key, expected in (("courseid", course_id), ("classid", class_id), ("clazzid", class_id)):
+                if page.values.get(key) and page.values[key] != expected:
+                    raise ChaoxingAdapterError("upstream_changed")
+            chapters: dict[str, str] = {}
+            for attributes in page.elements:
+                callback = attributes.get("onclick", "")
+                if "toOld" not in callback:
+                    continue
+                call = re.fullmatch(
+                    r"\s*(?:return\s+)?toOld\s*\(\s*(?P<cq>['\"]?)(?P<course>\d+)(?P=cq)\s*,"
+                    r"\s*(?P<kq>['\"]?)(?P<knowledge>\d+)(?P=kq)\s*,"
+                    r"\s*(?P<lq>['\"]?)(?P<class>\d+)(?P=lq)"
+                    r"(?:\s*,[^)]*)?\)\s*;?\s*",
+                    callback,
+                )
+                if not call or call["course"] != course_id or call["class"] != class_id:
+                    raise ChaoxingAdapterError("upstream_changed")
+                chapters.setdefault(call["knowledge"], attributes.get("title", "").strip())
+            if not chapters and not any(
+                text in {
+                    "暂无章节", "暂无章节内容", "暂无课程章节",
+                    "课程暂无章节", "尚未发布章节",
+                }
+                for text in page.visible_text
+            ):
+                raise ChaoxingAdapterError("upstream_changed")
+            total = len(chapters)
+            if offset > total:
+                raise ChaoxingAdapterError("upstream_changed")
+            selected = list(chapters.items())[offset:offset + min(max_chapters, 5)]
+            documents, videos = self._collect_chapter_attachments(
+                client, chapters=selected, course_id=course_id, class_id=class_id,
+                cpi=cpi, documents=[], videos=[], seen_documents=set(), seen_videos=set(),
+                deadline=deadline, budget=budget, strict=True,
+            )
+            read = offset + len(selected)
+            return ChapterAttachmentBatch(
+                documents=documents, video_links=videos, chapters_read=read,
+                chapters_total=total, next_offset=read if read < total else None,
+            )
+        except httpx.TimeoutException as exc:
+            raise ChaoxingAdapterError("upstream_timeout") from exc
+        except httpx.HTTPError as exc:
+            raise ChaoxingAdapterError("upstream_unavailable") from exc
+        except ChaoxingAdapterError:
+            raise
+        except ValueError as exc:
+            raise ChaoxingAdapterError("upstream_changed") from exc
+        finally:
+            if owned:
+                client.close()
+
     def _course_from_card(
         self,
         client: httpx.Client,
@@ -984,6 +1126,7 @@ class ChaoxingAdapter:
         self._collect_course_materials(
             client, course_id=course_id, class_id=class_id, cpi=cpi,
             entries=material_entries, documents=documents, seen_documents=seen_documents,
+            videos=videos, seen_videos=seen_videos,
             deadline=deadline, budget=budget,
         )
         if include_chapters:
@@ -1015,6 +1158,7 @@ class ChaoxingAdapter:
     def _collect_course_materials(
         self, client: httpx.Client, *, course_id: str, class_id: str, cpi: str,
         entries: list[str], documents: list[PreviewFile], seen_documents: set[str],
+        videos: list[str], seen_videos: set[str],
         deadline: float, budget: dict[str, int],
     ) -> None:
         if self.materials_url_template is None or not class_id:
@@ -1045,7 +1189,8 @@ class ChaoxingAdapter:
                 for key, value in safe.params.multi_items()
             ):
                 raise ChaoxingAdapterError("upstream_changed")
-            key = (safe.path, safe.params.get("dataId", "0"), safe.params.get("pages", "1"))
+            params = {key.casefold(): value for key, value in safe.params.multi_items()}
+            key = (safe.path, params.get("dataid", "0"), params.get("pages", "1"))
             if key in visited:
                 continue
             if time.monotonic() >= deadline:
@@ -1063,8 +1208,8 @@ class ChaoxingAdapter:
                     )},
                     query_scope={
                         **scope,
-                        "dataid": safe.params.get("dataId", "0"),
-                        "pages": safe.params.get("pages", "1"),
+                        "dataid": params.get("dataid", "0"),
+                        "pages": params.get("pages", "1"),
                     },
                 )
                 if time.monotonic() >= deadline:
@@ -1089,7 +1234,7 @@ class ChaoxingAdapter:
                 suffix = material_extension(row)
                 permitted = attributes.get("isdown", "1") != "0"
                 remote_url = None
-                if permitted and suffix != ".url":
+                if suffix != ".url" and (permitted or suffix in VIDEO_EXTENSIONS):
                     remote_url = next((
                         urljoin(final_url, link) for link in row.links
                         if urlparse(link).path.endswith("/coursedata/downloadData")
@@ -1108,6 +1253,11 @@ class ChaoxingAdapter:
                     ):
                         raise ChaoxingAdapterError("upstream_changed")
                     remote_url = str(safe_download)
+                if suffix in VIDEO_EXTENSIONS:
+                    if remote_url and remote_url not in seen_videos:
+                        seen_videos.add(remote_url)
+                        videos.append(remote_url)
+                    continue
                 supported = permitted and suffix in SUPPORTED_EXTENSIONS and remote_url is not None
                 reason = (
                     "download_not_allowed" if not permitted else
@@ -1140,6 +1290,7 @@ class ChaoxingAdapter:
         seen_videos: set[str],
         deadline: float,
         budget: dict[str, int],
+        strict: bool = False,
     ) -> tuple[list[PreviewFile], list[str]]:
         """Walk the chapter list and pull each chapter's attachments.
 
@@ -1174,6 +1325,10 @@ class ChaoxingAdapter:
                     headers={"Referer": self.folder_url_template.format(
                         course_id=course_id, class_id=class_id, cpi=cpi
                     )},
+                    query_scope={
+                        "courseid": course_id, "clazzid": class_id, "classid": class_id,
+                        "knowledgeid": knowledge_id,
+                    },
                 )
             except httpx.TimeoutException as exc:
                 raise ChaoxingAdapterError("upstream_timeout") from exc
@@ -1181,7 +1336,22 @@ class ChaoxingAdapter:
                 raise ChaoxingAdapterError("upstream_unavailable") from exc
             if "登录" in body and "二维码" in body:
                 raise ChaoxingAdapterError("session_expired")
-            for attachment in _card_attachments(body):
+            if time.monotonic() >= deadline:
+                raise ChaoxingAdapterError("upstream_timeout")
+            page = _parse_chapter_response(body) if strict else None
+            attachments = _card_attachments(body, strict=strict, page=page)
+            if page is not None:
+                self._chapter_page_content(
+                    page=page,
+                    chapter_url=chapter_url,
+                    course_id=course_id,
+                    class_id=class_id,
+                    knowledge_id=knowledge_id,
+                    title=title,
+                    documents=documents,
+                    seen_documents=seen_documents,
+                )
+            for attachment in attachments:
                 name = attachment["name"]
                 # Prefix with the chapter so an imported file is traceable back
                 # to where it came from.
@@ -1190,26 +1360,28 @@ class ChaoxingAdapter:
                 if not suffix.startswith("."):
                     suffix = f".{suffix}" if suffix else ""
                 if suffix in VIDEO_EXTENSIONS:
-                    if name in seen_videos:
+                    identity = attachment["objectid"]
+                    if identity in seen_videos:
                         continue
-                    seen_videos.add(name)
+                    seen_videos.add(identity)
                     videos.append(
-                        self._resource_url(client, attachment["objectid"], deadline)
+                        self._resource_url(
+                            client, attachment["objectid"], deadline,
+                            budget=budget if strict else None,
+                        )
                         or f"{public_chapter_url}#{attachment['objectid']}"
                     )
                     continue
-                if not suffix:
-                    continue
                 file_id = hashlib.sha256(
-                    f"{course_id}:{attachment['objectid']}".encode()
+                    f"{course_id}:{class_id}:{attachment['objectid']}".encode()
                 ).hexdigest()[:24]
                 if file_id in seen_documents:
                     continue
                 seen_documents.add(file_id)
-                supported = suffix in SUPPORTED_EXTENSIONS
                 remote = self._resource_url(
-                    client, attachment["objectid"], deadline
-                ) or f"{chapter_url}#{attachment['objectid']}"
+                    client, attachment["objectid"], deadline, budget=budget if strict else None,
+                )
+                supported = suffix in SUPPORTED_EXTENSIONS and remote is not None
                 documents.append(
                     PreviewFile(
                         id=file_id,
@@ -1218,26 +1390,96 @@ class ChaoxingAdapter:
                         size_bytes=attachment["size"],
                         supported=supported,
                         excluded_reason=(
-                            None if supported else "unsupported_file_type"
+                            None if supported else
+                            "source_unavailable" if remote is None else "unsupported_file_type"
                         ),
                         remote_url=remote,
                     )
                 )
         return documents, videos
 
+    def _chapter_page_content(
+        self,
+        *,
+        page,
+        chapter_url: str,
+        course_id: str,
+        class_id: str,
+        knowledge_id: str,
+        title: str,
+        documents: list[PreviewFile],
+        seen_documents: set[str],
+    ) -> None:
+        """Turn a text/image-only chapter card into importable local content."""
+        text = "\n".join(part for part in page.card_text if part).strip()
+        if text:
+            body = f"# {title or '章节正文'}\n\n{text}\n".encode()
+            if len(body) > MAX_CHAPTER_INLINE_NOTE_BYTES:
+                raise ChaoxingAdapterError("catalog_budget_exceeded")
+            token = base64.urlsafe_b64encode(body).decode().rstrip("=")
+            file_id = hashlib.sha256(
+                f"{course_id}:{class_id}:{knowledge_id}:chapter-note".encode()
+            ).hexdigest()[:24]
+            if file_id not in seen_documents:
+                seen_documents.add(file_id)
+                documents.append(PreviewFile(
+                    id=file_id,
+                    name=f"{title or '章节'} · 章节正文.md"[:120],
+                    extension=".md",
+                    size_bytes=len(body),
+                    supported=True,
+                    remote_url=f"{INLINE_NOTE_URL_PREFIX}{token}",
+                ))
+
+        image_number = 0
+        for source in page.card_images:
+            if image_number >= MAX_CHAPTER_INLINE_IMAGES:
+                break
+            try:
+                safe_url = str(validate_chaoxing_url(
+                    _https_url(urljoin(chapter_url, source)),
+                    allowed_hosts=self.allowed_hosts,
+                ))
+            except ChaoxingAdapterError:
+                continue
+            suffix = Path(urlparse(safe_url).path).suffix.casefold()
+            if suffix not in IMAGE_EXTENSIONS:
+                continue
+            image_number += 1
+            file_id = hashlib.sha256(
+                f"{course_id}:{class_id}:{knowledge_id}:image:{safe_url}".encode()
+            ).hexdigest()[:24]
+            if file_id in seen_documents:
+                continue
+            seen_documents.add(file_id)
+            documents.append(PreviewFile(
+                id=file_id,
+                name=f"{title or '章节'} · 内嵌图片{image_number}{suffix}"[:120],
+                extension=suffix,
+                size_bytes=0,
+                supported=True,
+                remote_url=safe_url,
+            ))
+
     def _resource_url(
         self,
         client: httpx.Client,
         object_id: str,
         deadline: float,
+        *, budget: dict[str, int] | None = None,
     ) -> str | None:
         """Resolve an attachment's download URL through ananas/status."""
+        resource_id = _safe_resource_id(object_id)
         if time.monotonic() >= deadline:
             raise ChaoxingAdapterError("upstream_timeout")
+        if budget is not None:
+            if budget["pages"] >= MAX_CATALOG_TOTAL_PAGES:
+                raise ChaoxingAdapterError("catalog_budget_exceeded")
+            budget["pages"] += 1
         try:
             _, body = _bounded_get(
                 client,
-                f"https://mooc1.chaoxing.com/ananas/status/{object_id}?flag=normal",
+                f"https://mooc1.chaoxing.com/ananas/status/{resource_id}?flag=normal",
                 allowed_hosts=self.allowed_hosts,
                 max_bytes=64 * 1024,
                 # Without a chaoxing referer the status endpoint answers 403.
@@ -1247,10 +1489,14 @@ class ChaoxingAdapter:
             raise ChaoxingAdapterError("upstream_timeout") from exc
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code in {404, 410}:
+                if time.monotonic() >= deadline:
+                    raise ChaoxingAdapterError("upstream_timeout") from exc
                 return None
             raise ChaoxingAdapterError("upstream_unavailable") from exc
         except httpx.HTTPError as exc:
             raise ChaoxingAdapterError("upstream_unavailable") from exc
+        if time.monotonic() >= deadline:
+            raise ChaoxingAdapterError("upstream_timeout")
         if "登录" in body and "二维码" in body:
             raise ChaoxingAdapterError("session_expired")
         try:
@@ -1280,6 +1526,12 @@ class ChaoxingAdapter:
         *,
         expected_size: int = 0,
     ) -> str:
+        if source_url.startswith(INLINE_NOTE_URL_PREFIX):
+            return self._download_inline_note(
+                source_url[len(INLINE_NOTE_URL_PREFIX):],
+                destination,
+                expected_size=expected_size,
+            )
         if expected_size > MAX_IMPORT_FILE_BYTES:
             destination.unlink(missing_ok=True)
             raise ChaoxingAdapterError("file_too_large")
@@ -1332,6 +1584,40 @@ class ChaoxingAdapter:
         finally:
             if owned:
                 client.close()
+
+    def _download_inline_note(
+        self,
+        token: str,
+        destination: Path,
+        *,
+        expected_size: int,
+    ) -> str:
+        """Materialize an adapter-generated chapter note without a network fetch."""
+        try:
+            content = base64.b64decode(
+                token + "=" * (-len(token) % 4),
+                altchars=b"-_",
+                validate=True,
+            )
+        except (binascii.Error, ValueError) as exc:
+            raise ChaoxingAdapterError("upstream_changed") from exc
+        if (
+            not content
+            or len(content) > MAX_CHAPTER_INLINE_NOTE_BYTES
+            or len(content) > MAX_IMPORT_FILE_BYTES
+            or (expected_size and len(content) != expected_size)
+        ):
+            raise ChaoxingAdapterError("file_too_large" if content else "empty_file")
+        temporary = destination.with_suffix(destination.suffix + ".part")
+        temporary.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            temporary.write_bytes(content)
+            os.replace(temporary, destination)
+            return hashlib.sha256(content).hexdigest()
+        except Exception:
+            temporary.unlink(missing_ok=True)
+            destination.unlink(missing_ok=True)
+            raise
 
 
 def decode_connector_key(value: str | None) -> bytes | None:

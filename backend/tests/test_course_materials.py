@@ -544,3 +544,149 @@ def test_a_materials_response_after_the_deadline_is_not_accepted(monkeypatch):
 
     with pytest.raises(ValueError, match="^upstream_timeout$"):
         read_course(adapter(handler))
+
+
+def test_legacy_pagination_allows_whitespace_around_the_javascript_call():
+    def handler(request):
+        if request.url.path.endswith("/studentcourse"):
+            return httpx.Response(200, text="<html></html>")
+        current = int(request.url.params.get("pages", "1"))
+        body = listing(resource(str(200 + current), f"第{current}页.pdf", "pdf"))
+        body = body.replace('<input id="currentPageNo" value="1">', "")
+        body = body.replace('<input id="totalPages" value="1">', "")
+        return httpx.Response(200, text=body + f'<script>page . showPage ({current}, 2, "change")</script>')
+
+    result = read_course(adapter(handler))
+
+    assert [file.name for file in result.documents] == ["第1页.pdf", "第2页.pdf"]
+
+
+def test_unrecognized_pagination_controls_fail_instead_of_silently_reading_only_one_page():
+    def handler(request):
+        if request.url.path.endswith("/studentcourse"):
+            return httpx.Response(200, text="<html></html>")
+        body = listing(resource("201", "第一页.pdf", "pdf"))
+        body = body.replace('<input id="currentPageNo" value="1">', "")
+        body = body.replace('<input id="totalPages" value="1">', "")
+        return httpx.Response(200, text=body + (
+            '<nav class="course-pagination"><button>上一页</button>'
+            "<button>下一页</button></nav>"
+        ))
+
+    with pytest.raises(ValueError, match="^upstream_changed$"):
+        read_course(adapter(handler))
+
+
+def test_lowercase_folder_and_mixed_case_pagination_parameters_are_replaced():
+    folders = []
+
+    def handler(request):
+        if request.url.path.endswith("/studentcourse"):
+            return httpx.Response(200, text=(
+                '<a href="https://mooc1.chaoxing.com/coursedata?courseId=100'
+                '&amp;classId=200&amp;dataid=0&amp;Pages=2&amp;enc=sample">资料</a>'
+            ))
+        keys = [key.casefold() for key, _ in request.url.params.multi_items()]
+        assert keys.count("dataid") == 1
+        assert keys.count("pages") == 1
+        current = request.url.params.get("dataId", request.url.params.get("dataid", "0"))
+        folders.append(current)
+        return httpx.Response(200, text=listing(
+            folder() if current == "0" else resource("210", "实验.pdf", "pdf"),
+            folder=current,
+        ))
+
+    result = read_course(adapter(handler))
+
+    assert folders == ["0", "10"]
+    assert [file.name for file in result.documents] == ["教师课件/实验.pdf"]
+
+
+@pytest.mark.parametrize("shape", ["li", "document", "paragraph", "table"])
+def test_optional_html_end_tags_do_not_hide_complete_material_rows(shape):
+    def handler(request):
+        if request.url.path.endswith("/studentcourse"):
+            return httpx.Response(200, text="<html></html>")
+        body = listing(resource("220", "完整讲义.pdf", "pdf"))
+        if shape == "li":
+            body = body.replace("</li>", "")
+        elif shape == "document":
+            body = "<!doctype html><html><head><title>资料</title></head><body>" + body
+        elif shape == "paragraph":
+            body = "<div><p>资料说明</div>" + body
+        else:
+            body = listing(
+                '<table><tbody><tr type="pdf" id="220"><td><a title="完整讲义.pdf">文件</a>'
+                '<td class="dataBody_size_stu">2 MB</table>'
+            )
+        return httpx.Response(200, text=body)
+
+    result = read_course(adapter(handler))
+
+    assert [file.name for file in result.documents] == ["完整讲义.pdf"]
+    assert result.contents_loaded is True
+
+
+def test_unmatched_form_close_outside_material_rows_does_not_reject_a_complete_page():
+    def handler(request):
+        if request.url.path.endswith("/studentcourse"):
+            return httpx.Response(200, text="<html></html>")
+        return httpx.Response(
+            200,
+            text=listing(resource("221", "当前页面完整讲义.pdf", "pdf")) + "</form>",
+        )
+
+    result = read_course(adapter(handler))
+
+    assert [file.name for file in result.documents] == ["当前页面完整讲义.pdf"]
+
+
+def test_extra_list_item_close_inside_a_complete_row_is_ignored():
+    def handler(request):
+        if request.url.path.endswith("/studentcourse"):
+            return httpx.Response(200, text="<html></html>")
+        row = resource("222", "列表结构兼容讲义.pdf", "pdf").replace(
+            "</ul>", "</li></ul>"
+        )
+        return httpx.Response(200, text=listing(row))
+
+    result = read_course(adapter(handler))
+
+    assert [file.name for file in result.documents] == ["列表结构兼容讲义.pdf"]
+
+
+def test_default_catalog_budget_reads_more_than_forty_pages():
+    def handler(request):
+        if request.url.path.endswith("/studentcourse"):
+            return httpx.Response(200, text="<html></html>")
+        page = int(request.url.params.get("pages", "1"))
+        return httpx.Response(
+            200,
+            text=listing(
+                resource(str(300 + page), f"第{page}页.pdf", "pdf"),
+                page=page,
+                total=41,
+            ),
+        )
+
+    result = read_course(adapter(handler))
+
+    assert len(result.documents) == 41
+
+
+def test_materials_video_rows_are_returned_as_source_links():
+    def handler(request):
+        if request.url.path.endswith("/studentcourse"):
+            return httpx.Response(200, text="<html></html>")
+        return httpx.Response(
+            200,
+            text=listing(resource("330", "课程录像.mp4", "mp4")),
+        )
+
+    result = read_course(adapter(handler))
+
+    assert result.documents == []
+    assert len(result.video_links) == 1
+    assert result.video_links[0].startswith(
+        "https://mooc1.chaoxing.com/coursedata/downloadData?"
+    )

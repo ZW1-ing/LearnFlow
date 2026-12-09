@@ -13,6 +13,35 @@ _EMPTY_MESSAGES = {
     "暂时没有资料", "该目录下暂无资料", "该文件夹暂无资料",
     "该文件夹下暂无文件", "文件夹为空", "目录为空", "当前目录为空",
 }
+# Only HTML's optional closes are inferred. An unfinished div, ul, table,
+# resource row or token still makes the response incomplete.
+_OPTIONAL_END_PARENTS = {
+    "li": {"ul", "ol", "menu"},
+    "dt": {"dl"}, "dd": {"dl"},
+    "td": {"tr", "thead", "tbody", "tfoot", "table"},
+    "th": {"tr", "thead", "tbody", "tfoot", "table"},
+    "tr": {"thead", "tbody", "tfoot", "table"},
+    "thead": {"table"}, "tbody": {"table"}, "tfoot": {"table"},
+    "option": {"select", "datalist", "optgroup"}, "optgroup": {"select"},
+    "head": {"html"}, "body": {"html"},
+}
+_OPTIONAL_START_CLOSES = {
+    "li": {"li"}, "dt": {"dt", "dd"}, "dd": {"dt", "dd"},
+    "td": {"td", "th", "tr", "thead", "tbody", "tfoot"},
+    "th": {"td", "th", "tr", "thead", "tbody", "tfoot"},
+    "tr": {"tr", "thead", "tbody", "tfoot"},
+    "thead": {"tbody", "tfoot"}, "tbody": {"tbody", "tfoot"},
+    "option": {"option", "optgroup"}, "optgroup": {"optgroup"},
+    "head": {"body"},
+    "p": {"address", "article", "aside", "blockquote", "div", "dl", "fieldset",
+          "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header",
+          "hr", "main", "nav", "ol", "p", "pre", "section", "table", "ul"},
+}
+# Legacy Chaoxing pages can contain an extra form close after a complete
+# resource list. Browsers ignore it, and it cannot imply a truncated row when
+# no material row or matching form is open.
+_IGNORABLE_UNMATCHED_END_TAGS = {"form"}
+_IGNORABLE_UNMATCHED_END_PARENTS = {"li": {"ul", "ol", "menu"}}
 
 
 @dataclass
@@ -38,9 +67,18 @@ class _MaterialsHTML(HTMLParser):
         self.hidden_depth = 0
         self.empty = False
         self.loading = False
+        self.elements: list[dict[str, str]] = []
+        self.visible_text: list[str] = []
+        self.card_depth = 0
+        self.card_text: list[str] = []
+        self.card_images: list[str] = []
 
     def handle_starttag(self, tag, attrs):
+        while self.tags and tag in _OPTIONAL_START_CLOSES.get(self.tags[-1], set()):
+            self._close_current()
         attributes = {key: value or "" for key, value in attrs}
+        if self.card_depth and tag == "img" and attributes.get("src"):
+            self.card_images.append(attributes["src"])
         if tag == "input" and attributes.get("id"):
             self.values[attributes["id"].casefold()] = attributes.get("value", "")
         if tag in _VOID_TAGS:
@@ -62,6 +100,10 @@ class _MaterialsHTML(HTMLParser):
         ):
             self.hidden_depth = self.depth
         classes = attributes.get("class", "").split()
+        if not self.hidden_depth and not self.script_depth:
+            self.elements.append(attributes)
+        if "ans-cc" in classes and not self.card_depth:
+            self.card_depth = self.depth
         if self.row is None and (
             "dataBody_td" in classes or tag == "tr" and attributes.get("type")
         ):
@@ -87,9 +129,36 @@ class _MaterialsHTML(HTMLParser):
     def handle_endtag(self, tag):
         if tag in _VOID_TAGS:
             return
+        if (
+            tag not in self.tags
+            and (
+                (tag in _IGNORABLE_UNMATCHED_END_TAGS and self.row is None)
+                or (
+                    self.tags
+                    and self.tags[-1]
+                    in _IGNORABLE_UNMATCHED_END_PARENTS.get(tag, set())
+                )
+            )
+        ):
+            return
+        while self.tags and self.tags[-1] != tag:
+            current = self.tags[-1]
+            paragraph_parent = (
+                current == "p" and len(self.tags) > 1 and self.tags[-2] == tag
+                and tag not in {"a", "audio", "del", "ins", "map", "noscript", "video"}
+                and "-" not in tag
+            )
+            if tag not in _OPTIONAL_END_PARENTS.get(current, set()) and not paragraph_parent:
+                break
+            self._close_current()
         if not self.tags or self.tags[-1] != tag:
             self.malformed = True
             return
+        self._close_current()
+
+    def _close_current(self):
+        if self.card_depth and self.depth == self.card_depth:
+            self.card_depth = 0
         if self.row and self.depth == self.row_depth:
             self.rows.append(self.row)
             self.row = None
@@ -102,10 +171,21 @@ class _MaterialsHTML(HTMLParser):
         self.tags.pop()
         self.depth = max(0, self.depth - 1)
 
+    def close(self):
+        super().close()
+        # Optional document wrappers can end at EOF after complete rows. Do
+        # not infer row/container ends, since that would hide truncation.
+        while self.tags and self.tags[-1] in {"html", "head", "body", "p"} and self.row is None:
+            self._close_current()
+
     def handle_data(self, data):
         if self.script_depth or self.hidden_depth:
             return
-        text = "".join(data.split()).rstrip("。！.!")
+        raw_text = "".join(data.split())
+        text = raw_text.rstrip("。！.!")
+        self.visible_text.append(text)
+        if self.card_depth and raw_text:
+            self.card_text.append(raw_text)
         self.empty |= text in _EMPTY_MESSAGES
         self.loading |= "正在加载" in text
         if self.row and self.size_depth:
@@ -114,7 +194,11 @@ class _MaterialsHTML(HTMLParser):
 
 def navigation_url(url: str, **updates: str) -> str:
     parsed = urlsplit(url)
-    params = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    changed = {key.casefold() for key in updates}
+    params = {
+        key: value for key, value in parse_qsl(parsed.query, keep_blank_values=True)
+        if key.casefold() not in changed
+    }
     params.update(updates)
     return urlunsplit(parsed._replace(query=urlencode(params)))
 
@@ -156,21 +240,40 @@ class MaterialPage:
     next_page: str | None
 
 
-def parse_materials_page(
-    html: str, url: str, *, course_id: str, class_id: str
-) -> MaterialPage:
+def _has_pagination_hint(parser: _MaterialsHTML) -> bool:
+    markers = {"上一页", "下一页", "上页", "下页", "首页", "末页"}
+    if any(text in markers for text in parser.visible_text):
+        return True
+    for attributes in parser.elements:
+        values = " ".join(
+            attributes.get(key, "") for key in ("id", "class", "href", "onclick")
+        ).casefold()
+        if any(token in values for token in (
+            "pagination", "pager", "page-next", "page-prev", "next-page", "prev-page",
+        )):
+            return True
+    return False
+
+
+def parse_response_html(html: str) -> _MaterialsHTML:
+    """Parse complete upstream HTML, allowing only optional HTML end tags."""
     parser = _MaterialsHTML()
     parser.feed(html)
     incomplete_token = bool(parser.rawdata.strip())
     parser.close()
+    if parser.row is not None or parser.malformed or parser.depth != 0 or incomplete_token:
+        raise ValueError("upstream_changed")
+    return parser
+
+
+def parse_materials_page(
+    html: str, url: str, *, course_id: str, class_id: str
+) -> MaterialPage:
+    parser = parse_response_html(html)
     values = parser.values
     params = {key.casefold(): value for key, value in parse_qsl(urlsplit(url).query)}
     if (
-        parser.row is not None
-        or parser.malformed
-        or parser.depth != 0
-        or incomplete_token
-        or values.get("courseid") != course_id
+        values.get("courseid") != course_id
         or (values.get("classid") or values.get("clazzid")) != class_id
         or "dataid" not in values
         or not parser.rows and (not parser.empty or parser.loading)
@@ -185,9 +288,14 @@ def parse_materials_page(
         requested = int(params.get("pages") or "1")
         current = int(values.get("currentpageno") or requested)
         total = int(values.get("totalpages") or current)
-        legacy = re.search(r"\bpage\.showPage\(\s*(\d+)\s*,\s*(\d+)", html)
+        legacy = re.search(r"\bpage\s*\.\s*showPage\s*\(\s*(\d+)\s*,\s*(\d+)", html)
         if legacy and "totalpages" not in values:
             current, total = int(legacy[1]), int(legacy[2])
+        has_known_pagination = (
+            "currentpageno" in values or "totalpages" in values or legacy is not None
+        )
+        if not has_known_pagination and (requested != 1 or _has_pagination_hint(parser)):
+            raise ValueError
         if current != requested or current < 1 or total < current:
             raise ValueError
     except ValueError as exc:

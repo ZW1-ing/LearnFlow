@@ -4,6 +4,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zipfile import ZipFile
 
+from PIL import Image
+
 from app.chaoxing_adapter import ChaoxingAdapterError
 from app.knowledge_store import KnowledgeStore
 from app.learning_domain import FolderMapping, PreviewCourse, PreviewFile
@@ -137,6 +139,93 @@ def test_worker_partial_failure_retries_only_failed_items(tmp_path):
     assert retried.status == "completed"
     assert all(item.status == "completed" for item in items)
     assert [item.attempts for item in items] == [1, 2, 1]
+
+
+def test_failed_extraction_keeps_original_and_same_checksum_retry_recovers(tmp_path, monkeypatch):
+    knowledge, learning, _adapter, service, job, worker = _worker(tmp_path)
+    import app.learning_worker as worker_module
+
+    original_extract = worker_module.extract_text
+
+    def unavailable(_path, _mime):
+        raise RuntimeError("synthetic_parser_failure")
+
+    monkeypatch.setattr(worker_module, "extract_text", unavailable)
+    worker.run_once(job_id=job.id)
+
+    failed_job = learning.get_job("w1", "u1", job.id)
+    assert failed_job.status == "partial_failed"
+    file_items = [item for item in learning.list_job_items("w1", "u1", job.id) if item.kind == "file"]
+    assert all(item.status == "failed" and item.error_code == "extract_failed" for item in file_items)
+    for item in file_items:
+        asset = knowledge.get_asset(item.asset_id, "w1")
+        assert asset.status == "failed"
+        assert asset.file_available is True
+
+    monkeypatch.setattr(worker_module, "extract_text", original_extract)
+    service.retry_failed("w1", "u1", job.id)
+    worker.run_once(job_id=job.id)
+
+    assert learning.get_job("w1", "u1", job.id).status == "completed"
+    for item in file_items:
+        asset = knowledge.get_asset(item.asset_id, "w1")
+        assert asset.status == "ready"
+        assert "学习通资料" in asset.content
+        assert asset.file_available is True
+        assert asset.error is None
+
+
+def test_same_checksum_reimport_repairs_missing_original(tmp_path):
+    knowledge, learning, _adapter, service, job, worker = _worker(tmp_path)
+    worker.run_once(job_id=job.id)
+    item = next(item for item in learning.list_job_items("w1", "u1", job.id) if item.kind == "file")
+    path, _mime, _name = knowledge.asset_file(item.asset_id, "w1")
+    original = path.read_bytes()
+    path.unlink()
+
+    replacement_job = service.create_import(
+        "w1", "u1", job.preview_id,
+        [FolderMapping(preview_course_id="remote-course", mode="merge", target_course_id=item.target_course_id)],
+    )
+    worker.run_once(job_id=replacement_job.id)
+
+    repaired = knowledge.get_asset(item.asset_id, "w1")
+    assert repaired.file_available is True
+    repaired_path, _mime, _name = knowledge.asset_file(item.asset_id, "w1")
+    assert repaired_path.read_bytes() == original
+    assert learning.get_job("w1", "u1", replacement_job.id).status == "completed"
+
+
+def test_image_only_pdf_import_preserves_original_with_explicit_text_warning(tmp_path):
+    knowledge, learning, adapter, service, _old_job, worker = _worker(tmp_path)
+    source = tmp_path / "scan.pdf"
+    Image.new("RGB", (80, 80), "white").save(source, "PDF")
+    payload = source.read_bytes()
+    adapter.courses = [PreviewCourse(
+        id="scan-course", title="扫描课件", documents=[PreviewFile(
+            id="scan-file", name="scan.pdf", extension=".pdf", size_bytes=len(payload),
+            supported=True, remote_url="https://mooc1.chaoxing.com/files/scan.pdf",
+        )],
+    )]
+
+    def download(_cookies, _url, destination, *, expected_size):
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(payload)
+        return hashlib.sha256(payload).hexdigest()
+
+    adapter.download = download
+    preview = service.create_preview("w1", "u1")
+    job = service.create_import("w1", "u1", preview.id, [FolderMapping(preview_course_id="scan-course")])
+    worker.run_once(job_id=job.id)
+
+    item = learning.list_job_items("w1", "u1", job.id)[0]
+    asset = knowledge.get_asset(item.asset_id, "w1")
+    assert asset.file_available is True
+    assert knowledge.asset_file(item.asset_id, "w1")[0].read_bytes() == payload
+    assert asset.content == ""
+    assert asset.error == "no_extractable_text"
+    assert asset.status == "ready"
+    assert learning.get_job("w1", "u1", job.id).status == "completed"
 
 
 def test_worker_marks_job_session_expired(tmp_path):

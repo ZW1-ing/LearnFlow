@@ -18,6 +18,11 @@ import type {
 } from "../types";
 import type { WorkspaceState, WorkspaceTarget } from "../workspace";
 
+interface StoredAssessmentProgress {
+  answers: Record<string, number>;
+  result: AssessmentResult | null;
+}
+
 interface Props {
   learner: Learner | null;
   onNeedLearner: () => void;
@@ -25,6 +30,59 @@ interface Props {
   onAssessmentComplete: (score: number) => void;
   onNavigate: (target: WorkspaceTarget) => void;
   workspace?: WorkspaceState;
+}
+
+const assessmentStoragePrefix = "learnflow_assessment";
+
+function assessmentStorageKey(learnerId: string, runId?: string): string {
+  return [assessmentStoragePrefix, learnerId, runId || "sample"].join(":");
+}
+
+function emptyAssessmentProgress(): StoredAssessmentProgress {
+  return { answers: {}, result: null };
+}
+
+function readAssessmentProgress(key: string): StoredAssessmentProgress {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key) ?? "null") as {
+      answers?: Record<string, unknown>;
+      result?: AssessmentResult | null;
+    } | null;
+    if (!parsed) return emptyAssessmentProgress();
+    const answers: Record<string, number> = {};
+    for (const [questionId, value] of Object.entries(parsed.answers ?? {})) {
+      if (Number.isInteger(value) && (value as number) >= 0) {
+        answers[questionId] = value as number;
+      }
+    }
+    return {
+      answers,
+      result: parsed.result && typeof parsed.result === "object"
+        ? parsed.result
+        : null,
+    };
+  } catch {
+    return emptyAssessmentProgress();
+  }
+}
+
+function writeAssessmentProgress(
+  key: string,
+  progress: StoredAssessmentProgress,
+): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(progress));
+  } catch {
+    // Storage may be unavailable; the live assessment still works.
+  }
+}
+
+function clearAssessmentProgress(key: string): void {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Storage may be unavailable; the live assessment still works.
+  }
 }
 
 export default function AssessmentPage({
@@ -35,26 +93,38 @@ export default function AssessmentPage({
   onNavigate,
   workspace,
 }: Props) {
+  const runId = workspace?.latestRunId ?? undefined;
+  const personalContext = workspace !== undefined;
+  const storageKey = learner ? assessmentStorageKey(learner.id, runId) : null;
   const [questions, setQuestions] = useState<AssessmentQuestion[]>([]);
-  const [answers, setAnswers] = useState<Record<string, number>>({});
-  const [result, setResult] = useState<AssessmentResult | null>(null);
+  const [answers, setAnswers] = useState<Record<string, number>>(
+    () => storageKey ? readAssessmentProgress(storageKey).answers : {},
+  );
+  const [result, setResult] = useState<AssessmentResult | null>(
+    () => storageKey ? readAssessmentProgress(storageKey).result : null,
+  );
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [quizUnavailable, setQuizUnavailable] = useState(false);
   const questionRequest = useRef<AbortController | null>(null);
   const submission = useRef<AbortController | null>(null);
-  const runId = workspace?.latestRunId ?? undefined;
-  const personalContext = workspace !== undefined;
 
   const loadQuestions = useCallback(async () => {
     questionRequest.current?.abort();
+    questionRequest.current = null;
+    const stored = storageKey ? readAssessmentProgress(storageKey) : emptyAssessmentProgress();
     setQuestions([]);
-    setAnswers({});
-    setResult(null);
+    setAnswers(stored.answers);
+    setResult(stored.result);
     setQuizUnavailable(false);
     if (!learner || (personalContext && !runId)) {
       setLoading(false);
+      return;
+    }
+    if (stored.result) {
+      setLoading(false);
+      setError(null);
       return;
     }
     const controller = new AbortController();
@@ -68,7 +138,15 @@ export default function AssessmentPage({
         controller.signal,
       );
       if (controller.signal.aborted || questionRequest.current !== controller) return;
+      const validAnswers: Record<string, number> = {};
+      for (const [questionId, selected] of Object.entries(stored.answers)) {
+        const question = items.find((item) => item.id === questionId);
+        if (question && selected < question.options.length) {
+          validAnswers[questionId] = selected;
+        }
+      }
       setQuestions(items);
+      setAnswers(validAnswers);
       setQuizUnavailable(personalContext && items.length === 0);
     } catch (caught) {
       if (controller.signal.aborted || questionRequest.current !== controller) return;
@@ -83,7 +161,7 @@ export default function AssessmentPage({
         questionRequest.current = null;
       }
     }
-  }, [learner?.id, personalContext, runId]);
+  }, [learner?.id, personalContext, runId, storageKey]);
 
   useEffect(() => {
     setSubmitting(false);
@@ -94,6 +172,10 @@ export default function AssessmentPage({
       submission.current = null;
     };
   }, [loadQuestions]);
+
+  useEffect(() => {
+    if (storageKey) writeAssessmentProgress(storageKey, { answers, result });
+  }, [answers, result, storageKey]);
 
   if (!learner) {
     return (
@@ -136,12 +218,14 @@ export default function AssessmentPage({
         learner.id, answers, personalContext ? runId : undefined, controller.signal,
       );
       if (controller.signal.aborted || submission.current !== controller) return;
+      if (storageKey) writeAssessmentProgress(storageKey, { answers, result: value });
       setResult(value);
       onProfileUpdated(value.updated_profile);
       onAssessmentComplete(value.score);
     } catch (caught) {
       if (controller.signal.aborted || submission.current !== controller) return;
-      setError(caught instanceof Error ? caught.message : "评估提交失败");
+      const detail = caught instanceof Error ? caught.message : "未知错误";
+      setError(`评估提交失败：${detail}。请重试。`);
     } finally {
       if (!controller.signal.aborted && submission.current === controller) {
         setSubmitting(false);
@@ -168,8 +252,12 @@ export default function AssessmentPage({
               <button
                 className="secondary-button"
                 onClick={() => {
+                  if (storageKey) clearAssessmentProgress(storageKey);
                   setResult(null);
                   setAnswers({});
+                  setQuestions([]);
+                  setError(null);
+                  void loadQuestions();
                 }}
               >
                 <RotateCcw size={16} />
@@ -207,6 +295,31 @@ export default function AssessmentPage({
                 </div>
               </div>
             ))}
+          </div>
+          <div className="assessment-review-list">
+            <div className="section-heading compact-heading">
+              <div>
+                <span className="eyebrow">ANSWER REVIEW</span>
+                <h2>逐题回顾</h2>
+              </div>
+            </div>
+            <div className="assessment-list">
+              {(result.review ?? []).map((item, index) => (
+                <article key={item.id}>
+                  <div className="question-meta">
+                    <span>QUESTION {String(index + 1).padStart(2, "0")}</span>
+                    <strong>{item.knowledge_point}</strong>
+                  </div>
+                  <h3>{item.stem}</h3>
+                  <p>
+                    <strong>{item.correct ? "回答正确" : "回答错误"}</strong>
+                  </p>
+                  <p>你的答案：{item.options[item.selected_answer]}</p>
+                  <p>正确答案：{item.options[item.correct_answer]}</p>
+                  <p>解析：{item.explanation || "本题未提供解析。"}</p>
+                </article>
+              ))}
+            </div>
           </div>
         </section>
       </div>

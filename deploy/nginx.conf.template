@@ -6,6 +6,7 @@ server {
     listen 80;
     server_name __SERVER_NAME__ localhost 127.0.0.1;
     server_tokens off;
+    include /etc/learnflow/nginx-tls/*.conf;
 
     root /opt/learnflow/current/frontend/dist;
     index index.html;
@@ -23,6 +24,12 @@ server {
     gzip_comp_level 5;
     gzip_min_length 1024;
     gzip_types text/css application/javascript application/json image/svg+xml text/plain;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/lib/learnflow-acme;
+        default_type text/plain;
+        try_files $uri =404;
+    }
 
     location = /healthz {
         access_log off;

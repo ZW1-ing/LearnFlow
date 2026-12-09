@@ -1,4 +1,7 @@
+import hashlib
 from pathlib import Path
+
+from PIL import Image
 
 from app.ingestion import TextExtraction
 from app.knowledge_domain import CourseCreate, NoteCreate
@@ -13,6 +16,144 @@ def _store(tmp_path, seed_dir: Path | None = None):
     )
     store.initialize()
     return store
+
+
+def test_failed_replacement_preserves_healthy_external_content(tmp_path):
+    store = _store(tmp_path)
+    course = store.create_course(CourseCreate(title="课程"))
+    original = store.upload_dir / "original.md"
+    original.write_text("健康正文", encoding="utf-8")
+    arguments = dict(
+        course_id=course.id, workspace_id="default", external_source="chaoxing",
+        external_id="remote-1", source_url="https://mooc1.chaoxing.com/1.md",
+        checksum="old", title="健康讲义", original_name="1.md", mime_type="text/markdown",
+        file_relpath="original.md", extraction=TextExtraction(text="健康正文", status="ready"),
+        tags=["学习通"], size_bytes=12,
+    )
+    asset, _created = store.upsert_external_asset(**arguments)
+    old_detail = store.get_asset(asset.id)
+    replacement = store.upload_dir / "replacement.md"
+    replacement.write_text("无法解析的新版", encoding="utf-8")
+
+    returned, _created = store.upsert_external_asset(**{
+        **arguments, "checksum": "new", "file_relpath": "replacement.md",
+        "extraction": TextExtraction(text="", status="failed", error="extract_failed"),
+    })
+
+    detail = store.get_asset(asset.id)
+    assert returned.id == asset.id
+    assert detail.content == "健康正文"
+    assert detail.status == "ready"
+    assert detail.chunks == old_detail.chunks
+    assert original.read_text(encoding="utf-8") == "健康正文"
+    assert store.asset_file(asset.id)[0] == original
+    assert not replacement.exists()
+
+
+def test_same_checksum_failed_retry_repairs_missing_original(tmp_path):
+    store = _store(tmp_path)
+    course = store.create_course(CourseCreate(title="课程"))
+    original = store.upload_dir / "deduplicated-original.md"
+    original.write_text("可恢复正文", encoding="utf-8")
+    checksum = hashlib.sha256(original.read_bytes()).hexdigest()
+    asset, _created = store.upsert_external_asset(
+        course_id=course.id,
+        workspace_id="default",
+        external_source="chaoxing",
+        external_id="remote-deduplicated",
+        source_url="https://mooc1.chaoxing.com/deduplicated.md",
+        checksum=checksum,
+        title="可恢复资料",
+        original_name="deduplicated.md",
+        mime_type="text/markdown",
+        file_relpath="deduplicated-original.md",
+        extraction=TextExtraction(text="可恢复正文", status="ready"),
+        tags=["学习通"],
+        size_bytes=len(original.read_bytes()),
+    )
+    original.unlink()
+    replacement = store.upload_dir / "deduplicated-retry.md"
+    replacement.write_text("可恢复正文", encoding="utf-8")
+
+    returned, created = store.upsert_external_asset(
+        course_id=course.id,
+        workspace_id="default",
+        external_source="chaoxing",
+        external_id="remote-deduplicated",
+        source_url="https://mooc1.chaoxing.com/deduplicated.md",
+        checksum=checksum,
+        title="可恢复资料",
+        original_name="deduplicated.md",
+        mime_type="text/markdown",
+        file_relpath="deduplicated-retry.md",
+        extraction=TextExtraction(text="", status="failed", error="extract_failed"),
+        tags=["学习通"],
+        size_bytes=len(replacement.read_bytes()),
+    )
+
+    detail = store.get_asset(asset.id)
+    assert created is False
+    assert returned.id == asset.id
+    assert detail.content == "可恢复正文"
+    assert detail.status == "ready"
+    assert detail.file_available is True
+    assert store.asset_file(asset.id)[0] == replacement
+    assert replacement.is_file()
+
+
+def test_transient_ocr_failure_does_not_replace_successful_text(tmp_path):
+    store = _store(tmp_path)
+    course = store.create_course(CourseCreate(title="图片课程"))
+    original = store.upload_dir / "ocr-original.png"
+    Image.new("RGB", (20, 20), "white").save(original, "PNG")
+    checksum = hashlib.sha256(original.read_bytes()).hexdigest()
+    asset, _created = store.upsert_external_asset(
+        course_id=course.id,
+        workspace_id="default",
+        external_source="chaoxing",
+        external_id="remote-ocr",
+        source_url="https://mooc1.chaoxing.com/ocr.png",
+        checksum=checksum,
+        title="扫描图片",
+        original_name="ocr.png",
+        mime_type="image/png",
+        file_relpath="ocr-original.png",
+        extraction=TextExtraction(text="已有 OCR 正文", status="ready"),
+        tags=["学习通"],
+        size_bytes=original.stat().st_size,
+        kind="image",
+    )
+    replacement = store.upload_dir / "ocr-retry.png"
+    replacement.write_bytes(original.read_bytes())
+
+    returned, created = store.upsert_external_asset(
+        course_id=course.id,
+        workspace_id="default",
+        external_source="chaoxing",
+        external_id="remote-ocr",
+        source_url="https://mooc1.chaoxing.com/ocr.png",
+        checksum=checksum,
+        title="扫描图片",
+        original_name="ocr.png",
+        mime_type="image/png",
+        file_relpath="ocr-retry.png",
+        extraction=TextExtraction(
+            text="",
+            status="ready_image_only",
+            error="ocr_unavailable: temporary",
+        ),
+        tags=["学习通"],
+        size_bytes=replacement.stat().st_size,
+        kind="image",
+    )
+
+    detail = store.get_asset(asset.id)
+    assert created is False
+    assert returned.id == asset.id
+    assert detail.content == "已有 OCR 正文"
+    assert detail.status == "ready"
+    assert detail.file_available is True
+    assert not replacement.exists()
 
 
 def test_store_seeds_default_course_once(tmp_path):

@@ -507,9 +507,13 @@ async def test_api_preserves_public_preview_shape_and_reports_failed_reads(
         assert preview.status_code == 201
         payload = preview.json()
         assert set(payload["courses"][0]) == {
-            "id", "title", "teacher", "documents", "videoLinks", "contentsLoaded"
+            "id", "title", "teacher", "documents", "videoLinks", "contentsLoaded",
+            "chaptersRead", "chaptersTotal", "chaptersNextOffset",
         }
         assert payload["courses"][0]["contentsLoaded"] is False
+        assert payload["courses"][0]["chaptersRead"] == 0
+        assert payload["courses"][0]["chaptersTotal"] is None
+        assert payload["courses"][0]["chaptersNextOffset"] is None
         endpoint = (
             f"/api/learning/chaoxing/previews/{payload['id']}"
             "/courses/100:200/documents"

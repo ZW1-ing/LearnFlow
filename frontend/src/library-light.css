@@ -2,9 +2,9 @@
 html[data-theme="light"] { --library-edge: #7c9286; }
 
 html[data-theme="light"] .app-shell {
-  --library-inset: #f0f5f0;
+  --library-inset: color-mix(in srgb, var(--lf-hover) 55%, var(--lf-surface));
   --library-focus: var(--lf-active);
-  --library-tint-line: #a8c7b5;
+  --library-tint-line: color-mix(in srgb, var(--lf-accent) 28%, var(--lf-line));
   --library-good: var(--lf-accent);
   --library-warn: #754712;
   --library-warning-fill: #fff3da;
@@ -18,11 +18,11 @@ html[data-theme="light"] .app-shell :is(
   .knowledge-search-hero, .courses-page > .knowledge-section-heading:first-child,
   .course-detail-hero, .asset-detail-hero
 ) {
-  background: radial-gradient(ellipse at top right, #dcece3, transparent 66%), var(--lf-surface);
+  background: radial-gradient(ellipse at top right, color-mix(in srgb, var(--lf-active) 85%, transparent), transparent 70%), var(--lf-surface);
 }
 
 html[data-theme="light"] .app-shell .library-search-mark {
-  background: linear-gradient(145deg, var(--lf-panel), #d6e9dd);
+  background: linear-gradient(145deg, var(--lf-panel), var(--lf-active));
 }
 
 html[data-theme="light"] .app-shell .library-collection-art { color: #487760; }
@@ -44,7 +44,7 @@ html[data-theme="light"] .app-shell :is(
   .learning-mapping-row :is(input, select):focus
 ) {
   border-color: var(--lf-accent);
-  box-shadow: 0 0 0 3px #14634724;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--lf-accent) 16%, transparent);
 }
 
 html[data-theme="light"] .app-shell .knowledge-search-form .primary-button:disabled {
@@ -118,7 +118,7 @@ html[data-theme="light"] .asset-image-toolbar button:focus-visible {
 }
 
 html[data-theme="light"] .app-shell .capture-backdrop { background: #14282166; }
-html[data-theme="light"] .app-shell .capture-dialog { box-shadow: 0 24px 72px #14282140; }
+html[data-theme="light"] .app-shell .capture-dialog { box-shadow: 0 24px 72px color-mix(in srgb, var(--lf-ink) 18%, transparent); }
 html[data-theme="light"] .app-shell .capture-dropzone { border-color: var(--library-edge); }
 html[data-theme="light"] .app-shell .learning-qr-card { background: var(--lf-panel); }
 html[data-theme="light"] .app-shell .learning-qr-card img { border-color: var(--lf-line); }

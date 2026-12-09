@@ -7,10 +7,12 @@ import {
   LoaderCircle,
   RefreshCw,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { knowledgeApi } from "../api";
 import AssetImagePreview from "../components/AssetImagePreview";
+import DocumentPreview from "../components/DocumentPreview";
+import SafeSourceContent from "../components/SafeSourceContent";
 import { imageOcrNotice } from "../knowledge-feedback";
 import type { AssetDetail } from "../types";
 
@@ -30,22 +32,29 @@ export default function AssetDetailPage({ assetId, onBack }: Props) {
   const [asset, setAsset] = useState<AssetDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const assetRequest = useRef<AbortController | null>(null);
   const [previewTrigger, setPreviewTrigger] = useState<HTMLButtonElement | null>(null);
 
   const load = useCallback(async () => {
+    assetRequest.current?.abort();
+    const controller = new AbortController();
+    assetRequest.current = controller;
     setLoading(true);
     setError(null);
     try {
-      setAsset(await knowledgeApi.getAsset(assetId));
+      const next = await knowledgeApi.getAsset(assetId, controller.signal);
+      if (!controller.signal.aborted) setAsset(next);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "资料加载失败");
+      if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : "资料加载失败");
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [assetId]);
 
   useEffect(() => {
+    setPreviewTrigger(null);
     void load();
+    return () => assetRequest.current?.abort();
   }, [load]);
 
   const fileUrl = knowledgeApi.assetFileUrl(assetId);
@@ -144,9 +153,21 @@ export default function AssetDetailPage({ assetId, onBack }: Props) {
                   <span>点击查看完整照片</span>
                 </button>
               ) : null}
-              <pre className="asset-source-text">
-                {asset.content || "这份资料暂时没有可显示的文字内容。"}
-              </pre>
+              {asset.kind === "file" ? <DocumentPreview
+                fileUrl={fileUrl}
+                fileName={asset.originalName ?? asset.title}
+                fileAvailable={asset.fileAvailable}
+              /> : asset.kind === "image" && !asset.fileAvailable ? (
+                <p className="document-preview-feedback" role="alert">原始图片暂不可用，请重新导入资料以恢复原图。</p>
+              ) : null}
+              {asset.kind === "note" || asset.mimeType === "text/markdown" ? (
+                <SafeSourceContent content={asset.content || "这份资料暂时没有可显示的文字内容。"} />
+              ) : (
+                <>
+                  {asset.kind === "file" ? <h3>提取文字</h3> : null}
+                  <pre className="asset-source-text">{asset.content || "这份资料暂时没有可显示的文字内容。"}</pre>
+                </>
+              )}
             </section>
 
             <aside className="asset-side-panel">

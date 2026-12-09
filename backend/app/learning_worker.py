@@ -380,15 +380,21 @@ class LearningWorker:
                 size_bytes=size,
                 kind="image" if suffix in IMAGE_FORMATS else "file",
             )
+            extraction_failed = extraction.status == "failed"
             store.update_job_item(
                 workspace_id=workspace_id,
                 user_id=user_id,
                 job_id=job_id,
                 item_id=item.id,
-                status="completed" if created else "skipped",
+                status="failed" if extraction_failed else "completed" if created else "skipped",
                 attempts=item.attempts + 1,
                 checksum=checksum,
                 asset_id=_asset.id,
+                error_code="extract_failed" if extraction_failed else None,
+                error_message=(
+                    "正文提取失败，原文件已保留，可重试解析。"
+                    if extraction_failed else None
+                ),
             )
         except Exception:
             if final is not None:

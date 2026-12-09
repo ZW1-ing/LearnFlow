@@ -35,6 +35,7 @@ if ! id learnflow >/dev/null 2>&1; then
 fi
 
 install -d -m 755 "$app_root" "$release_root" "$env_dir"
+install -d -m 755 "$env_dir/nginx-tls" /var/lib/learnflow-acme/.well-known/acme-challenge
 install -d -o learnflow -g learnflow -m 750 "$data_dir"
 install -d -o learnflow -g learnflow -m 750 /var/backups/learnflow
 mkdir -p "$release_dir"
@@ -86,9 +87,15 @@ systemctl reload nginx
 
 if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
   ufw allow 80/tcp
+  if [[ -f "$env_dir/nginx-tls/listen.conf" ]]; then
+    ufw allow 443/tcp
+  fi
 fi
 if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld; then
   firewall-cmd --permanent --add-service=http
+  if [[ -f "$env_dir/nginx-tls/listen.conf" ]]; then
+    firewall-cmd --permanent --add-service=https
+  fi
   firewall-cmd --reload
 fi
 

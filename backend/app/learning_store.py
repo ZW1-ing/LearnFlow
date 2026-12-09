@@ -41,6 +41,39 @@ def _parse_expiry(value: str) -> datetime:
     return parsed.astimezone(UTC)
 
 
+def _chapter_state(course: PreviewCourse) -> str:
+    if course.chapters_total is None:
+        return "{}"
+    return json.dumps({
+        "read": course.chapters_read,
+        "total": course.chapters_total,
+        "next_offset": course.chapters_next_offset,
+        "file_ids": list(dict.fromkeys([
+            *course.chapter_file_ids,
+            *(file.id for file in course.documents if file.source == "chapter"),
+        ])),
+        "video_links": course.chapter_video_links,
+        "read_at": course.chapters_read_at,
+    }, ensure_ascii=False)
+
+
+def _course_from_row(row, documents: list[PreviewFile]) -> PreviewCourse:
+    state = json.loads(row["chapter_state_json"] or "{}")
+    chapter_ids = state.get("file_ids", [])
+    return PreviewCourse(
+        id=row["external_id"], title=row["title"], teacher=row["teacher"],
+        cpi=row["cpi"], contents_read_at=row["contents_read_at"],
+        documents=[file.model_copy(update={
+            "source": "chapter" if file.id in chapter_ids else "materials",
+        }) for file in documents],
+        video_links=json.loads(row["video_links_json"] or "[]"),
+        chapters_read=state.get("read", 0), chapters_total=state.get("total"),
+        chapters_next_offset=state.get("next_offset"),
+        chapter_file_ids=chapter_ids, chapter_video_links=state.get("video_links", []),
+        chapters_read_at=state.get("read_at"),
+    )
+
+
 class LearningStore:
     def __init__(self, db_path: Path, connector_key: bytes | None):
         if connector_key is not None and len(connector_key) != 32:
@@ -101,6 +134,7 @@ class LearningStore:
                     teacher TEXT NOT NULL DEFAULT '',
                     cpi TEXT NOT NULL DEFAULT '',
                     contents_read_at TEXT,
+                    chapter_state_json TEXT NOT NULL DEFAULT '{}',
                     video_links_json TEXT NOT NULL,
                     position INTEGER NOT NULL,
                     PRIMARY KEY (preview_id, id)
@@ -205,6 +239,11 @@ class LearningStore:
                 "contents_read_at",
                 "TEXT",
             )
+            self._ensure_column(
+                "learning_preview_courses",
+                "chapter_state_json",
+                "TEXT NOT NULL DEFAULT '{}'",
+            )
             # Legacy nonempty snapshots prove a read; empty ones may be unread.
             self.connection.execute(
                 """
@@ -214,6 +253,7 @@ class LearningStore:
                     WHERE p.id = learning_preview_courses.preview_id
                 )
                 WHERE contents_read_at IS NULL
+                  AND chapter_state_json = '{}'
                   AND (
                       video_links_json != '[]'
                       OR EXISTS (
@@ -354,16 +394,31 @@ class LearningStore:
         user_id: str,
         provider: str = "chaoxing",
     ) -> StoredConnection | None:
-        with self._lock:
-            row = self.connection.execute(
-                """
-                SELECT * FROM learning_connections
-                WHERE workspace_id = ? AND user_id = ? AND provider = ?
-                """,
-                (workspace_id, user_id, provider),
-            ).fetchone()
-        if row is None:
-            return None
+        while True:
+            with self._lock:
+                row = self.connection.execute(
+                    """
+                    SELECT * FROM learning_connections
+                    WHERE workspace_id = ? AND user_id = ? AND provider = ?
+                    """,
+                    (workspace_id, user_id, provider),
+                ).fetchone()
+            if row is None:
+                return None
+            try:
+                expired = _parse_expiry(row["expires_at"]) <= datetime.now(UTC)
+            except ValueError:
+                expired = True
+            if not expired or self._set_connection_status(
+                workspace_id,
+                user_id,
+                provider,
+                "expired",
+                connection_generation=row["connection_generation"],
+            ):
+                break
+            # A newer login or revocation won the race. Read its state rather
+            # than clearing its credentials or returning the obsolete snapshot.
         base = StoredConnection(
             id=f"{workspace_id}:{user_id}:{provider}",
             provider="chaoxing",
@@ -377,19 +432,13 @@ class LearningStore:
             updated_at=row["updated_at"],
             cookies=None,
         )
-        try:
-            expired = _parse_expiry(row["expires_at"]) <= datetime.now(UTC)
-        except ValueError:
-            expired = True
-        if expired:
-            self._set_connection_status(workspace_id, user_id, provider, "expired")
+        if expired or row["status"] == "expired":
             return base.model_copy(update={"status": "expired", "cookies": None})
         if (
             self.connector_key is None
             or row["session_nonce"] is None
             or row["session_ciphertext"] is None
         ):
-            self._set_connection_status(workspace_id, user_id, provider, "error")
             return base.model_copy(update={"status": "error", "cookies": None})
         try:
             plaintext = AESGCM(self.connector_key).decrypt(
@@ -401,7 +450,8 @@ class LearningStore:
             if not isinstance(cookies, dict):
                 raise ValueError("invalid_session_shape")
         except (InvalidTag, ValueError, TypeError, json.JSONDecodeError):
-            self._set_connection_status(workspace_id, user_id, provider, "error")
+            # Missing/rotated keys and unreadable ciphertext are local read
+            # failures; preserve durable credentials for a valid-key retry.
             return base.model_copy(update={"status": "error", "cookies": None})
         return base.model_copy(update={"cookies": cookies, "status": "connected"})
 
@@ -420,6 +470,22 @@ class LearningStore:
                 """,
                 (utc_now(), utc_now(), workspace_id, user_id, provider),
             )
+
+    def expire_connection(
+        self,
+        workspace_id: str,
+        user_id: str,
+        connection_generation: str | None,
+        provider: str = "chaoxing",
+    ) -> bool:
+        """Expire the session observed by one request without clearing a relogin."""
+        return self._set_connection_status(
+            workspace_id,
+            user_id,
+            provider,
+            "expired",
+            connection_generation=connection_generation,
+        )
 
     def revoke_connection(
         self,
@@ -442,17 +508,28 @@ class LearningStore:
         user_id: str,
         provider: str,
         status: str,
-    ) -> None:
+        *,
+        connection_generation: str | None,
+    ) -> bool:
         with self._lock, self.connection:
-            self.connection.execute(
+            result = self.connection.execute(
                 """
                 UPDATE learning_connections
                 SET status = ?, session_nonce = NULL,
                     session_ciphertext = NULL, updated_at = ?
                 WHERE workspace_id = ? AND user_id = ? AND provider = ?
+                  AND connection_generation IS ?
                 """,
-                (status, utc_now(), workspace_id, user_id, provider),
+                (
+                    status,
+                    utc_now(),
+                    workspace_id,
+                    user_id,
+                    provider,
+                    connection_generation,
+                ),
             )
+            return result.rowcount == 1
 
     def latest_course_contents(
         self,
@@ -461,7 +538,7 @@ class LearningStore:
         *,
         connection_generation: str | None = None,
     ) -> dict[str, PreviewCourse]:
-        """Return the latest completed course reads, keyed by course id.
+        """Return latest Materials and successful chapter checkpoints by course.
 
         Reading a course's chapters is expensive (one request per chapter), so
         re-opening the dialog retains that work only for the active connection.
@@ -478,14 +555,14 @@ class LearningStore:
                 """
                 SELECT c.id, c.external_id, c.title, c.teacher, c.cpi,
                        c.contents_read_at,
-                       c.video_links_json, c.preview_id,
+                       c.video_links_json, c.chapter_state_json, c.preview_id,
                        p.created_at
                   FROM learning_preview_courses c
                   JOIN learning_previews p ON p.id = c.preview_id
                  WHERE c.workspace_id = ? AND c.user_id = ?
                    AND p.archive_relpath IS NULL
                    AND p.connection_generation = ?
-                   AND c.contents_read_at IS NOT NULL
+                   AND (c.contents_read_at IS NOT NULL OR c.chapter_state_json != '{}')
                  ORDER BY c.contents_read_at DESC, p.rowid DESC
                 """,
                 (workspace_id, user_id, generation),
@@ -519,22 +596,38 @@ class LearningStore:
                 )
             )
 
-        contents: dict[str, PreviewCourse] = {}
+        materials: dict[str, PreviewCourse] = {}
+        chapters: dict[str, PreviewCourse] = {}
         for row in course_rows:
             external = row["external_id"]
-            if external in contents:
-                continue
             documents = files_by_preview.get((row["preview_id"], row["id"]), [])
-            videos = json.loads(row["video_links_json"] or "[]")
-            contents[external] = PreviewCourse(
-                id=external,
-                title=row["title"],
-                teacher=row["teacher"],
-                cpi=row["cpi"],
-                contents_read_at=row["contents_read_at"],
-                documents=documents,
-                video_links=videos,
-            )
+            course = _course_from_row(row, documents)
+            if course.contents_read_at is not None and external not in materials:
+                materials[external] = course
+            if course.chapters_total is not None and (
+                external not in chapters
+                or (course.chapters_read_at or "") > (chapters[external].chapters_read_at or "")
+            ):
+                chapters[external] = course
+        contents: dict[str, PreviewCourse] = {}
+        for external in materials.keys() | chapters.keys():
+            material = materials.get(external)
+            chapter = chapters.get(external)
+            base = material or chapter
+            material_files = [file for file in material.documents if file.source == "materials"] if material else []
+            chapter_files = [file for file in chapter.documents if file.id in chapter.chapter_file_ids] if chapter else []
+            material_videos = [link for link in material.video_links if link not in material.chapter_video_links] if material else []
+            contents[external] = base.model_copy(update={
+                "documents": list({file.id: file for file in [*material_files, *chapter_files]}.values()),
+                "video_links": list(dict.fromkeys([*material_videos, *(chapter.chapter_video_links if chapter else [])])),
+                "contents_read_at": material.contents_read_at if material else None,
+                "chapters_read": chapter.chapters_read if chapter else 0,
+                "chapters_total": chapter.chapters_total if chapter else None,
+                "chapters_next_offset": chapter.chapters_next_offset if chapter else None,
+                "chapter_file_ids": chapter.chapter_file_ids if chapter else [],
+                "chapter_video_links": chapter.chapter_video_links if chapter else [],
+                "chapters_read_at": chapter.chapters_read_at if chapter else None,
+            })
         return contents
 
     def create_preview(
@@ -581,17 +674,15 @@ class LearningStore:
             )
             for course_position, course in enumerate(courses):
                 contents_read_at = course.contents_read_at
-                if contents_read_at is None and (
-                    course.documents or course.video_links
-                ):
+                if contents_read_at is None and course.contents_loaded:
                     contents_read_at = now
                 self.connection.execute(
                     """
                     INSERT INTO learning_preview_courses
                         (id, preview_id, workspace_id, user_id, external_id,
                          title, teacher, cpi, contents_read_at,
-                         video_links_json, position)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         video_links_json, chapter_state_json, position)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         course.id,
@@ -604,6 +695,7 @@ class LearningStore:
                         course.cpi,
                         contents_read_at,
                         json.dumps(course.video_links, ensure_ascii=False),
+                        _chapter_state(course),
                         course_position,
                     ),
                 )
@@ -649,70 +741,117 @@ class LearningStore:
         video_links: list[str],
         connection_generation: str | None = None,
     ) -> None:
-        """Swap in the documents fetched for one preview course.
-
-        The catalog lists courses without walking their chapters, because a
-        real account can hold dozens of courses and each chapter costs a
-        request. Documents are filled in per course when the learner selects
-        it.
-        """
+        """Replace Materials while retaining separately fetched chapters."""
         with self._lock, self.connection:
-            if connection_generation is not None:
-                self._require_connection_generation(
-                    workspace_id, user_id, connection_generation
-                )
+            # Reserve the write before reading either scope, including when
+            # another worker uses a different SQLite connection.
+            self.connection.execute("BEGIN IMMEDIATE")
+            course = self._course_for_write(
+                workspace_id, user_id, preview_id, course_id, connection_generation,
+            )
+            chapter_files = [file for file in course.documents if file.id in course.chapter_file_ids]
+            merged = course.model_copy(update={
+                "documents": list({file.id: file for file in [*chapter_files, *documents]}.values()),
+                "video_links": list(dict.fromkeys([*video_links, *course.chapter_video_links])),
+                "contents_read_at": utc_now(),
+            })
+            self._write_preview_course(workspace_id, user_id, preview_id, merged)
+
+    def merge_preview_course_chapters(
+        self,
+        *,
+        preview_id: str,
+        course_id: str,
+        workspace_id: str,
+        user_id: str,
+        documents: list[PreviewFile],
+        video_links: list[str],
+        expected_offset: int,
+        chapters_read: int,
+        chapters_total: int,
+        next_offset: int | None,
+        connection_generation: str,
+    ) -> bool:
+        """Commit one successful batch only if its server offset is current."""
+        with self._lock, self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            course = self._course_for_write(
+                workspace_id, user_id, preview_id, course_id, connection_generation,
+            )
+            if course.chapters_total is not None and course.chapters_next_offset is None:
+                return False
+            if (course.chapters_next_offset or 0) != expected_offset:
+                return False
             row = self.connection.execute(
-                """
-                SELECT 1 FROM learning_preview_courses
-                 WHERE id = ? AND preview_id = ?
-                   AND workspace_id = ? AND user_id = ?
-                """,
-                (course_id, preview_id, workspace_id, user_id),
+                "SELECT chapter_state_json FROM learning_preview_courses"
+                " WHERE preview_id = ? AND id = ? AND workspace_id = ? AND user_id = ?",
+                (preview_id, course_id, workspace_id, user_id),
             ).fetchone()
-            if row is None:
-                raise ValueError("preview_course_not_found")
-            self.connection.execute(
-                "DELETE FROM learning_preview_files"
-                " WHERE preview_id = ? AND course_id = ?",
-                (preview_id, course_id),
+            merged = course.model_copy(update={
+                "documents": list({file.id: file for file in [*course.documents, *documents]}.values()),
+                "video_links": list(dict.fromkeys([*course.video_links, *video_links])),
+                "chapter_file_ids": list(dict.fromkeys([*course.chapter_file_ids, *(file.id for file in documents)])),
+                "chapter_video_links": list(dict.fromkeys([*course.chapter_video_links, *video_links])),
+                "chapters_read": chapters_read,
+                "chapters_total": chapters_total,
+                "chapters_next_offset": next_offset,
+                "chapters_read_at": utc_now(),
+            })
+            result = self.connection.execute(
+                "UPDATE learning_preview_courses SET chapter_state_json = ?"
+                " WHERE preview_id = ? AND id = ? AND workspace_id = ? AND user_id = ?"
+                " AND chapter_state_json = ?",
+                (_chapter_state(merged), preview_id, course_id, workspace_id, user_id, row["chapter_state_json"]),
             )
+            if result.rowcount != 1:
+                return False
+            self._write_preview_course(workspace_id, user_id, preview_id, merged)
+            return True
+
+    def _course_for_write(
+        self, workspace_id: str, user_id: str, preview_id: str,
+        course_id: str, connection_generation: str | None,
+    ) -> PreviewCourse:
+        if connection_generation is not None:
+            self._require_connection_generation(workspace_id, user_id, connection_generation)
+        preview = self.get_preview(workspace_id, user_id, preview_id)
+        if preview is None:
+            raise ValueError("preview_not_found")
+        if connection_generation is not None and preview.connection_generation not in {None, connection_generation}:
+            raise ValueError("preview_not_found")
+        course = next((course for course in preview.courses if course.id == course_id), None)
+        if course is None:
+            raise ValueError("preview_course_not_found")
+        return course
+
+    def _write_preview_course(
+        self, workspace_id: str, user_id: str, preview_id: str, course: PreviewCourse,
+    ) -> None:
+        self.connection.execute(
+            "DELETE FROM learning_preview_files"
+            " WHERE preview_id = ? AND course_id = ? AND workspace_id = ? AND user_id = ?",
+            (preview_id, course.id, workspace_id, user_id),
+        )
+        self.connection.execute(
+            "UPDATE learning_preview_courses"
+            " SET video_links_json = ?, contents_read_at = ?, chapter_state_json = ?"
+            " WHERE id = ? AND preview_id = ? AND workspace_id = ? AND user_id = ?",
+            (json.dumps(course.video_links, ensure_ascii=False), course.contents_read_at,
+             _chapter_state(course), course.id, preview_id, workspace_id, user_id),
+        )
+        for position, file in enumerate(course.documents):
             self.connection.execute(
-                "UPDATE learning_preview_courses"
-                " SET video_links_json = ?, contents_read_at = ?"
-                " WHERE id = ? AND preview_id = ?",
-                (
-                    json.dumps(video_links, ensure_ascii=False),
-                    utc_now(),
-                    course_id,
-                    preview_id,
-                ),
+                """
+                INSERT INTO learning_preview_files
+                    (id, preview_id, course_id, workspace_id, user_id,
+                     name, extension, size_bytes, remote_url,
+                     archive_member, supported, excluded_reason, position)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (file.id, preview_id, course.id, workspace_id, user_id,
+                 file.name, file.extension, max(file.size_bytes, 0), file.remote_url,
+                 file.archive_member, int(file.supported), file.excluded_reason, position),
             )
-            for position, file in enumerate(documents):
-                self.connection.execute(
-                    """
-                    INSERT INTO learning_preview_files
-                        (id, preview_id, course_id, workspace_id, user_id,
-                         name, extension, size_bytes, remote_url,
-                         archive_member, supported, excluded_reason,
-                         position)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        file.id,
-                        preview_id,
-                        course_id,
-                        workspace_id,
-                        user_id,
-                        file.name,
-                        file.extension,
-                        max(file.size_bytes, 0),
-                        file.remote_url,
-                        file.archive_member,
-                        int(file.supported),
-                        file.excluded_reason,
-                        position,
-                    ),
-                )
 
     def get_preview(
         self,
@@ -765,18 +904,7 @@ class LearningStore:
                     archive_member=row["archive_member"],
                 )
             )
-        courses = [
-            PreviewCourse(
-                id=row["external_id"],
-                title=row["title"],
-                teacher=row["teacher"],
-                cpi=row["cpi"],
-                contents_read_at=row["contents_read_at"],
-                documents=by_course.get(row["id"], []),
-                video_links=json.loads(row["video_links_json"]),
-            )
-            for row in course_rows
-        ]
+        courses = [_course_from_row(row, by_course.get(row["id"], [])) for row in course_rows]
         return ImportPreview(
             id=preview["id"],
             courses=courses,

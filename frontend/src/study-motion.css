@@ -1,4 +1,22 @@
 @media (prefers-reduced-motion: no-preference) {
+  .app-shell[data-motion="playing"] :is(
+    .profile-side > .radar-card, .profile-side > .dimension-list,
+    .studio-layout > .timeline-panel, .studio-layout > .resource-workspace,
+    .path-summary, .path-list > li, .result-layout > .mastery-panel, .tutor-aside
+  ) {
+    animation: workspace-group-appear 380ms cubic-bezier(.2, .8, .2, 1) backwards;
+  }
+  .app-shell[data-motion="playing"] .path-list > li:nth-child(2) { animation-delay: 35ms; }
+  .app-shell[data-motion="playing"] .path-list > li:nth-child(3) { animation-delay: 70ms; }
+  .app-shell[data-motion="playing"] .path-list > li:nth-child(4) { animation-delay: 105ms; }
+
+  .app-shell[data-motion="playing"] .agent-timeline > li[data-status="running"] > .timeline-icon {
+    animation: study-working-halo 2.4s ease-out infinite;
+  }
+  .app-shell[data-motion="playing"] .profile-dimension-dots > i.complete {
+    animation: study-radar-point 280ms ease-out;
+  }
+
   /* Profile: grow the data shape from the center, leaving the reference axes still. */
   .app-shell[data-motion="playing"] .radar > polygon:not([fill="none"]) {
     transform-box: view-box;
@@ -76,5 +94,10 @@
   @keyframes study-mastery-fill {
     from { transform: scaleX(.16); }
     to { transform: scaleX(1); }
+  }
+
+  @keyframes study-working-halo {
+    0%, 100% { box-shadow: 0 0 0 0 transparent; }
+    35% { box-shadow: 0 0 0 5px var(--study-highlight); }
   }
 }

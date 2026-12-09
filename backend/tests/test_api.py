@@ -120,6 +120,17 @@ async def test_path_tutor_and_assessment_complete_the_learning_loop(tmp_path):
         assert assessment["score"] == 100
         assert assessment["updated_profile"]["mastery"]
         assert assessment["recommendation"]
+        assert len(assessment["review"]) == len(questions)
+        assert assessment["review"][0] == {
+            "id": "q1",
+            "stem": questions[0]["stem"],
+            "knowledge_point": questions[0]["knowledge_point"],
+            "options": questions[0]["options"],
+            "selected_answer": 0,
+            "correct_answer": 0,
+            "correct": True,
+            "explanation": "监督学习使用带标签样本，无监督学习通常不依赖人工标签。",
+        }
 
 
 @pytest.mark.asyncio

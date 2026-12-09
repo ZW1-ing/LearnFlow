@@ -25,6 +25,8 @@ const learner: Learner = {
       d: dimension,
       e: dimension,
       f: dimension,
+      g: dimension,
+      h: dimension,
     },
     mastery: {},
   },

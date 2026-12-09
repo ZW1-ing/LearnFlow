@@ -27,6 +27,12 @@
   background: #16292f;
 }
 
+/* Replace the old unconditional hover offsets with preference-aware motion. */
+.app-shell :is(.primary-button, .secondary-button, .knowledge-course-row,
+  .recent-asset-list > button, .mindmap-branches button):hover {
+  transform: none;
+}
+
 @media (max-width: 900px) {
   .app-shell .topbar > div:first-child { min-width: 0; }
   .workspace-motion-control { width: 44px; min-height: 44px; }
@@ -39,6 +45,8 @@
 @keyframes workspace-appear { from { opacity: .67; } }
 @keyframes workspace-nav-mark { from { opacity: .4; scale: .62; } }
 @keyframes workspace-sheet-appear { from { opacity: .68; translate: 0 8px; } }
+@keyframes workspace-group-appear { from { opacity: .55; translate: 0 7px; } }
+@keyframes workspace-backdrop-appear { from { opacity: .6; } }
 
 @media (prefers-reduced-motion: no-preference) {
   .motion-control { display: grid; }
@@ -48,8 +56,80 @@
   .app-shell[data-motion="playing"] .nav-item[aria-current="page"]::after {
     animation: workspace-nav-mark 180ms ease-out;
   }
-  .app-shell[data-motion="playing"] :is(.mobile-menu, .capture-dialog) {
-    animation: workspace-sheet-appear 180ms ease-out;
+  .app-shell[data-motion="playing"] :is(.mobile-menu, .capture-dialog, .theme-dialog[open]) {
+    animation: workspace-sheet-appear 220ms cubic-bezier(.2, .8, .2, 1);
+  }
+  .app-shell[data-motion="playing"] .theme-dialog[open]::backdrop {
+    animation: workspace-backdrop-appear 180ms ease-out;
+  }
+
+  /* Stagger whole groups, leaving forms and fixed return controls in place. */
+  .app-shell[data-motion="playing"] :is(
+    .dashboard-hero-content, .knowledge-stats article,
+    .knowledge-dashboard-grid > .knowledge-panel, .knowledge-tags-panel,
+    .course-card-grid > .course-card, .library-browse-grid > li
+  ) {
+    animation: workspace-group-appear 380ms cubic-bezier(.2, .8, .2, 1) backwards;
+  }
+  .app-shell[data-motion="playing"] :is(
+    .knowledge-stats article, .knowledge-dashboard-grid > .knowledge-panel,
+    .course-card-grid > .course-card, .library-browse-grid > li
+  ):nth-child(2) { animation-delay: 35ms; }
+  .app-shell[data-motion="playing"] :is(
+    .knowledge-stats article, .course-card-grid > .course-card, .library-browse-grid > li
+  ):nth-child(3) { animation-delay: 70ms; }
+  .app-shell[data-motion="playing"] :is(
+    .knowledge-stats article, .course-card-grid > .course-card, .library-browse-grid > li
+  ):nth-child(4) { animation-delay: 105ms; }
+  .app-shell[data-motion="playing"] :is(
+    .course-card-grid > .course-card, .library-browse-grid > li
+  ):nth-child(5) { animation-delay: 140ms; }
+  .app-shell[data-motion="playing"] :is(
+    .course-card-grid > .course-card, .library-browse-grid > li
+  ):nth-child(6) { animation-delay: 175ms; }
+
+  .app-shell[data-motion="playing"] :is(
+    .primary-button, .secondary-button, .text-button, .icon-button,
+    .theme-trigger, .theme-option, .learner-chip, .logout-button,
+    .course-card, .knowledge-course-row, .recent-asset-list > button,
+    .library-browse-card, .learning-tool-link, .learning-tool-next-action,
+    .knowledge-filter button, .knowledge-tags-panel button, .mobile-navigation button
+  ) {
+    transition: background-color 180ms ease, border-color 180ms ease,
+      color 180ms ease, box-shadow 200ms ease, translate 200ms ease, scale 160ms ease;
+  }
+
+  .app-shell[data-motion="playing"] :is(
+    .primary-button, .secondary-button, .icon-button, .learning-tool-next-action
+  ):active:not(:disabled) {
+    scale: .985;
+  }
+
+  .app-shell[data-motion="playing"] :is(
+    .knowledge-search-form, .dashboard-command-bar form, .chat-composer, .tutor-composer
+  ) {
+    transition: border-color 180ms ease, box-shadow 180ms ease;
+  }
+  .app-shell[data-motion="playing"] .learning-tool-link[aria-current="page"] .learning-tool-indicator > svg {
+    animation: workspace-nav-mark 240ms cubic-bezier(.2, .8, .2, 1);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  .app-shell[data-motion="playing"] :is(
+    .course-card, .knowledge-course-row, .recent-asset-list > button, .library-browse-card
+  ):hover {
+    translate: 0 -2px;
+    box-shadow: 0 6px 18px color-mix(in srgb, var(--lf-ink) 7%, transparent);
+  }
+  .app-shell[data-motion="playing"] :is(.primary-button, .secondary-button):hover:not(:disabled) {
+    translate: 0 -1px;
+  }
+  .app-shell[data-motion="playing"] .learning-tool-link:hover .learning-tool-icon {
+    translate: 0 -1px;
+  }
+  .app-shell[data-motion="playing"] .learning-tool-icon {
+    transition: translate 180ms ease;
   }
 }
 
@@ -61,8 +141,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* The system preference takes priority over legacy component specificity. */
   .app-shell *, .app-shell *::after, .app-shell *::before, .auth-loading .spin {
-    animation: none;
-    transition: none;
+    animation: none !important;
+    transition: none !important;
   }
 }

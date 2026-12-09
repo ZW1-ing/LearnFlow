@@ -90,8 +90,11 @@ test("workspace motion follows navigation, pause and reduced motion", async ({ p
   await expect(page.getByRole("button", { name: "播放动效" })).toBeVisible();
   await expect(page.locator('.workspace-page[data-page="courses"]')).toHaveCSS("animation-name", "none");
   await page.reload();
+  await expect(page).toHaveURL(/#courses$/);
+  await expect(page.locator('.workspace-page[data-page="courses"]')).toBeVisible();
   const play = page.getByRole("button", { name: "播放动效" });
   await expect(play).toBeVisible();
+  await navigate(page, "知识首页");
   await expect.poll(animationCount).toBe(0);
   await play.press("Enter");
   await expect.poll(animationCount).toBeGreaterThan(0);
@@ -444,12 +447,12 @@ for (const viewport of [
     const capture = page.getByRole("dialog", { name: "添加知识" });
     await capture.getByRole("tab", { name: "拍照/图片" }).click();
     await capture.getByRole("combobox").selectOption({ label: folder });
-    await capture.getByLabel("拍照或选择图片").setInputFiles({
+    await capture.getByLabel("从相册选择图片").setInputFiles({
       name: "long-study-photo.png",
       mimeType: "image/png",
       buffer: image,
     });
-    await capture.getByLabel("资料标题", { exact: true }).fill("完整课堂长照片");
+    await capture.getByLabel("图片名称 1", { exact: true }).fill("完整课堂长照片");
     const uploadResponse = page.waitForResponse((response) =>
       response.request().method() === "POST" && /\/courses\/[^/]+\/assets$/.test(response.url()),
     );

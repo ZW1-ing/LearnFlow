@@ -1,16 +1,16 @@
 /* Knowledge library, folders, source reader and quick capture. */
 .app-shell {
-  --library-inset: #131b26;
-  --library-focus: #253c37;
+  --library-inset: color-mix(in srgb, var(--lf-bg) 55%, var(--lf-surface));
+  --library-focus: color-mix(in srgb, var(--lf-active) 80%, var(--lf-surface));
   --library-good: #aaf2bd;
   --library-warn: #f5ce8b;
   --library-danger: #f2a9a7;
-  --library-radius: 18px;
-  --library-padding: clamp(16px, 2.7vw, 30px);
+  --library-radius: 20px;
+  --library-padding: clamp(20px, 2.9vw, 34px);
 }
 
 .app-shell :is(.courses-page, .course-detail-page, .knowledge-browser, .asset-detail) {
-  gap: clamp(16px, 2.1vw, 25px);
+  gap: clamp(20px, 2.3vw, 30px);
 }
 
 .app-shell :is(.knowledge-search-hero, .courses-page > .knowledge-section-heading:first-child, .course-detail-hero, .asset-detail-hero) {
@@ -18,7 +18,7 @@
   overflow: hidden;
   border: 1px solid var(--lf-line);
   border-radius: var(--library-radius);
-  background: radial-gradient(ellipse at 100% 0%, #263b3c 0%, transparent 54%), var(--lf-surface);
+  background: radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--lf-accent) 10%, transparent) 0%, transparent 64%), var(--lf-surface);
   color: var(--lf-ink);
 }
 
@@ -60,7 +60,7 @@
   margin-inline: auto 3px;
   border-radius: 25%;
   border: 1px solid color-mix(in srgb, var(--lf-accent) 28%, var(--lf-line));
-  background: linear-gradient(145deg, #354b49, var(--library-inset));
+  background: linear-gradient(145deg, var(--library-focus), var(--library-inset));
   color: var(--lf-accent);
   rotate: -7deg;
   box-shadow: 6px 6px 0 -1px var(--lf-surface), 6px 6px 0 0 var(--lf-line);
@@ -70,21 +70,23 @@
 
 .app-shell .knowledge-search-form {
   grid-column: 1 / -1;
-  min-height: 52px;
-  padding: 5px 5px 5px 14px;
+  min-height: 58px;
+  padding: 6px 6px 6px 16px;
+  border-radius: 15px;
   border-color: var(--lf-line);
   background: var(--library-inset);
   color: var(--lf-muted);
-  box-shadow: none;
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--lf-ink) 3%, transparent);
 }
 
 .app-shell .knowledge-search-form:focus-within {
   border-color: var(--lf-accent);
-  box-shadow: 0 0 0 3px #aaf2bd26;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--lf-accent) 16%, transparent);
 }
 
 .app-shell .knowledge-search-form input {
-  padding: 8px 0;
+  min-height: 44px;
+  padding: 10px 0;
   color: var(--lf-ink);
 }
 
@@ -104,7 +106,7 @@
   background: transparent;
 }
 
-.app-shell .knowledge-filter > div:first-child { font-size: 13px; }
+.app-shell .knowledge-filter > div:first-child { font-size: 13px; font-weight: 600; }
 .app-shell .knowledge-filter > div > svg { color: var(--lf-accent); }
 
 .app-shell :is(.knowledge-filter button, .course-tag-row span, .asset-card-tags span, .knowledge-result-footer span, .asset-detail-tags span, .course-detail-meta span, .asset-detail-meta span) {
@@ -118,6 +120,11 @@
 .app-shell .knowledge-filter button:is(:focus-visible, :active):not([aria-pressed="true"]) {
   border-color: var(--lf-muted);
   background: var(--library-inset);
+}
+
+.app-shell .knowledge-filter button {
+  min-height: 44px;
+  padding: 9px 14px;
 }
 
 .app-shell .knowledge-filter button[aria-pressed="true"] {
@@ -167,13 +174,13 @@
 
 .knowledge-results-heading h2 { margin: 0; color: var(--lf-ink); font-size: 19px; }
 
-.library-browse { display: grid; min-width: 0; gap: 14px; }
+.library-browse { display: grid; min-width: 0; gap: 18px; }
 .library-browse .knowledge-results-heading { flex-wrap: wrap; gap: 6px 16px; }
 .library-browse .knowledge-results-heading p { margin: 5px 0 0; line-height: 1.45; }
 .library-browse-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 285px), 1fr));
-  gap: 12px;
+  gap: 14px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -183,13 +190,13 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 11px;
+  gap: 13px;
   width: 100%;
   height: 100%;
-  min-height: 84px;
-  padding: 12px;
+  min-height: 94px;
+  padding: 16px;
   border: 1px solid var(--lf-line);
-  border-radius: 14px;
+  border-radius: 16px;
   background: var(--lf-surface);
   color: var(--lf-ink);
   text-align: left;
@@ -211,8 +218,8 @@
 .library-browse-card[data-kind="image"] .library-browse-icon {
   background: color-mix(in srgb, var(--lf-violet, #8c73c2) 22%, var(--lf-surface));
 }
-.library-browse-copy { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
-.library-browse-copy strong { font-size: 14px; line-height: 1.4; }
+.library-browse-copy { display: grid; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
+.library-browse-copy strong { font-size: 15px; line-height: 1.45; }
 .library-browse-copy small { color: var(--lf-muted); font-size: 12px; line-height: 1.4; }
 .library-browse-more, .library-search-reset { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .library-browse-more { justify-content: center; color: var(--lf-muted); font-size: 12px; }
@@ -225,19 +232,19 @@
   border-radius: var(--library-radius);
   background: var(--lf-surface);
   color: var(--lf-ink);
-  box-shadow: none;
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--lf-ink) 3%, transparent);
 }
 
-.app-shell .knowledge-result-list article { padding: clamp(15px, 2.2vw, 24px); }
+.app-shell .knowledge-result-list article { padding: clamp(18px, 2.3vw, 26px); }
 .app-shell .knowledge-result-source { color: var(--lf-accent); overflow-wrap: anywhere; }
 .app-shell .knowledge-result-list h3 { font-size: clamp(16px, 1.9vw, 21px); overflow-wrap: anywhere; }
-.app-shell .knowledge-result-list p { color: var(--lf-muted); font-size: 14px; }
+.app-shell .knowledge-result-list p { color: var(--lf-muted); font-size: 14px; line-height: 1.75; }
 
 .app-shell :is(.knowledge-result-footer button, .folder-knowledge-list button, .knowledge-back) {
-  min-height: 40px;
-  padding: 5px 10px;
+  min-height: 44px;
+  padding: 8px 12px;
   border: 1px solid var(--lf-line);
-  border-radius: 9px;
+  border-radius: 11px;
   background: var(--lf-panel);
   color: var(--lf-accent);
   font-size: 12px;
@@ -268,27 +275,28 @@
 }
 
 .app-shell .courses-page .knowledge-section-actions { flex-wrap: wrap; }
-.app-shell .course-card-grid { gap: clamp(12px, 1.7vw, 18px); }
+.app-shell .course-card-grid { gap: clamp(16px, 1.9vw, 22px); }
 
 .app-shell .course-card {
-  min-height: 246px;
-  padding: clamp(15px, 2vw, 20px);
+  min-height: 264px;
+  padding: clamp(18px, 2.2vw, 24px);
 }
 
 .app-shell .course-card-top { color: var(--lf-muted); font-size: 12px; }
 
 .app-shell :is(.course-card, .course-detail-hero) .course-monogram,
 .app-shell :is(.asset-detail-icon, .asset-kind-icon, .folder-knowledge-icon) {
-  border: 1px solid #aaf2bd24;
+  border: 1px solid color-mix(in srgb, var(--lf-accent) 18%, var(--lf-line));
   background: var(--library-focus);
   color: var(--lf-accent);
 }
 
 .app-shell .course-card h3 {
-  margin: 14px 0 5px;
+  margin: 17px 0 7px;
   font-size: clamp(17px, 1.9vw, 22px);
   overflow-wrap: anywhere;
   letter-spacing: -.02em;
+  line-height: 1.4;
 }
 
 .app-shell .course-card > p {
@@ -306,8 +314,8 @@
 .app-shell .course-card-actions .secondary-button { justify-content: space-between; white-space: nowrap; }
 
 .app-shell .course-delete {
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   border-color: var(--lf-line);
   color: var(--lf-muted);
   background: var(--lf-panel);
@@ -324,16 +332,41 @@
 .app-shell .folder-knowledge-list article {
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
+  gap: 12px;
+  padding: 16px;
   border-color: var(--lf-line);
   background: var(--library-inset);
 }
 
-.app-shell .folder-knowledge-list button { grid-column: 2; justify-self: start; min-height: 34px; }
+.app-shell :is(
+  .workspace-page,
+  .page-stack,
+  .course-detail-page,
+  .folder-knowledge-panel,
+  .folder-knowledge-list,
+  .folder-knowledge-list article,
+  .folder-knowledge-list article > div
+) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.app-shell .folder-knowledge-list :is(strong, p, small) {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
+}
+
+.app-shell .folder-knowledge-list button { grid-column: 2; justify-self: start; min-height: 44px; }
 .app-shell .folder-knowledge-list strong { font-size: 14px; overflow-wrap: anywhere; }
 .app-shell :is(.folder-knowledge-list p, .asset-card-main p, .asset-chunk-list p) { color: var(--lf-muted); font-size: 13px; }
 .app-shell :is(.folder-knowledge-list small, .folder-knowledge-empty, .asset-card-tags small) { color: var(--lf-muted); font-size: 12px; }
-.app-shell .asset-card h3 { overflow-wrap: anywhere; }
-.app-shell .asset-card-meta { color: var(--lf-muted); font-size: 12px; }
+.app-shell .asset-card { gap: 18px; padding: clamp(16px, 2vw, 22px); }
+.app-shell .asset-card h3 { overflow-wrap: anywhere; line-height: 1.45; }
+.app-shell .asset-card-meta { flex-wrap: wrap; gap: 5px 12px; color: var(--lf-muted); font-size: 12px; line-height: 1.5; }
+.app-shell .asset-card-actions { flex-wrap: wrap; gap: 8px; }
+.app-shell .asset-card-actions button { min-height: 44px; }
 .app-shell .asset-card-meta span[data-status="ready"] { color: var(--library-good); }
 .app-shell .asset-card-meta span[data-status="failed"] { color: var(--library-danger); }
 
@@ -369,7 +402,7 @@
   --library-folder-open: 1;
   --library-folder-closed: 0;
   --library-folder-shift: 0px;
-  border-color: #669586;
+  border-color: color-mix(in srgb, var(--lf-accent) 55%, var(--lf-line));
 }
 
 .app-shell .library-action-back { --library-arrow-direction: -3px; }
@@ -394,11 +427,11 @@
     --library-folder-open: 1;
     --library-folder-closed: 0;
     --library-folder-shift: 0px;
-    border-color: #669586;
+    border-color: color-mix(in srgb, var(--lf-accent) 55%, var(--lf-line));
   }
   .app-shell :is(.courses-page, .course-detail-page) .course-delete:hover { border-color: #92565d; color: var(--library-danger); }
   .app-shell .courses-page .course-rename:hover { border-color: var(--lf-accent); color: var(--lf-accent); }
-  .app-shell .course-detail-hero .primary-button:hover { background: #c7f9d0; }
+  .app-shell .course-detail-hero .primary-button:hover { background: var(--lf-accent-hover); }
   .app-shell .library-action:hover { --library-arrow-shift: var(--library-arrow-direction, 3px); }
 }
 
@@ -467,6 +500,8 @@
   border: 1px solid var(--lf-line);
   background: var(--lf-surface);
   color: var(--lf-ink);
+  padding: clamp(22px, 3.4vw, 36px);
+  border-radius: 26px;
   box-shadow: 0 24px 72px #05070d9c;
   max-height: min(880px, calc(100dvh - 44px));
   overscroll-behavior: contain;
@@ -479,7 +514,7 @@
   aspect-ratio: 1;
   display: grid;
   place-items: center;
-  border: 1px solid #aaf2bd2e;
+  border: 1px solid color-mix(in srgb, var(--lf-accent) 22%, var(--lf-line));
   border-radius: 12px;
   background: var(--library-focus);
   color: var(--lf-accent);
@@ -490,6 +525,9 @@
 .app-shell .capture-header p { color: var(--lf-muted); line-height: 1.65; }
 
 .app-shell .capture-close {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
   border-color: var(--lf-line);
   background: var(--lf-panel);
   color: var(--lf-muted);
@@ -500,16 +538,16 @@
 .app-shell .capture-tabs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 5px;
-  margin: 20px 0 17px;
-  padding: 5px;
+  gap: 6px;
+  margin: 24px 0 22px;
+  padding: 6px;
   border: 1px solid var(--lf-line);
   border-radius: 13px;
   background: var(--library-inset);
 }
 
 .app-shell .capture-tabs button {
-  min-height: 42px;
+  min-height: 46px;
   justify-content: center;
   gap: 6px;
   padding: 7px 4px;
@@ -522,7 +560,7 @@
 
 .app-shell .capture-tabs button:not([aria-selected="true"]):hover { background: var(--lf-panel); color: var(--lf-ink); }
 .app-shell .capture-tabs button[aria-selected="true"] {
-  border-color: #aaf2bd53;
+  border-color: color-mix(in srgb, var(--lf-accent) 38%, var(--lf-line));
   background: var(--library-focus);
   color: var(--lf-accent);
   font-weight: 650;
@@ -556,7 +594,8 @@
 .app-shell :is(.capture-form, .course-create-form, .course-inline-edit) :is(input:not([type="file"]), select, textarea),
 .app-shell .learning-mapping-row :is(input, select) {
   min-height: 44px;
-  padding: 9px 11px;
+  padding: 11px 13px;
+  border-radius: 11px;
   border-color: var(--lf-line);
   background: var(--library-inset);
   color: var(--lf-ink);
@@ -567,11 +606,13 @@
 .app-shell .capture-course-row p { margin-bottom: 9px; color: var(--lf-muted); font-size: 12px; }
 .app-shell .capture-course-row p strong { color: var(--lf-ink); }
 .app-shell .capture-form textarea { min-height: 104px; }
+.app-shell .capture-image-fields > label { grid-column: 1 / -1; }
 
 .app-shell :is(.capture-dropzone, .capture-camera) {
-  min-height: 130px;
-  padding: 15px;
-  border-color: #84ad99;
+  min-height: 146px;
+  padding: 20px;
+  border-radius: 15px;
+  border-color: color-mix(in srgb, var(--lf-accent) 48%, var(--lf-line));
   background: var(--library-inset);
   color: var(--lf-accent);
 }
@@ -669,7 +710,72 @@
   .app-shell .course-detail-hero .course-monogram svg { width: 23px; }
   .app-shell .course-detail-hero > .primary-button { grid-column: 1 / -1; justify-self: start; }
   .app-shell .folder-knowledge-panel { padding: 15px; }
-  .app-shell .capture-dialog { max-height: min(92dvh, calc(100dvh - env(safe-area-inset-top, 0px) - 8px)); }
+  .app-shell .capture-backdrop {
+    align-items: stretch;
+    padding: 0;
+  }
+  .app-shell .capture-dialog {
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    padding: max(10px, env(safe-area-inset-top, 0px)) 18px 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  .app-shell .capture-dialog {
+    display: flex;
+    flex-direction: column;
+  }
+  .app-shell .capture-header {
+    flex: 0 0 auto;
+    padding: 4px 2px 12px;
+  }
+  .app-shell .capture-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    -webkit-overflow-scrolling: touch;
+    padding: 0 2px;
+  }
+  .app-shell .capture-actions {
+    position: relative;
+    z-index: 2;
+    flex: 0 0 auto;
+    margin-top: 0;
+    padding: 12px 2px max(12px, env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--lf-line);
+    background: var(--lf-surface);
+    box-shadow: 0 -12px 24px color-mix(in srgb, var(--lf-surface) 88%, transparent);
+  }
+  .app-shell .capture-result-body {
+    padding-top: 4px;
+  }
+}
+
+@media (max-width: 320px) {
+  .app-shell .topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app-shell .topbar-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .app-shell .workspace {
+    padding-inline: 12px;
+  }
+  .app-shell .course-detail-hero,
+  .app-shell .folder-knowledge-panel {
+    padding: 14px;
+  }
 }
 
 @media (max-width: 560px) {

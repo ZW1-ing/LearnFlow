@@ -92,16 +92,19 @@ async function formRequest<T>(
   path: string,
   body: FormData,
   method = "POST",
+  signal?: AbortSignal,
 ): Promise<T> {
   const generation = accountGeneration;
   const response = await fetch(`${API_BASE}${path}`, {
     method,
     body,
     credentials: "include",
+    signal,
   });
   if (
     response.status === 401 &&
     generation === accountGeneration &&
+    !signal?.aborted &&
     typeof window !== "undefined"
   ) {
     window.dispatchEvent(new Event("learnflow:unauthorized"));
@@ -390,12 +393,13 @@ export const knowledgeApi = {
     courseId: string,
     file: File,
     options: { title?: string; tags?: string[] } = {},
+    signal?: AbortSignal,
   ): Promise<AssetDetail> {
     const body = new FormData();
     body.append("file", file);
     if (options.title?.trim()) body.append("title", options.title.trim());
     if (options.tags?.length) body.append("tags", options.tags.join(","));
-    return formRequest(`/courses/${encodeURIComponent(courseId)}/assets`, body);
+    return formRequest(`/courses/${encodeURIComponent(courseId)}/assets`, body, "POST", signal);
   },
 
   createNote(
@@ -412,8 +416,8 @@ export const knowledgeApi = {
     });
   },
 
-  getAsset(assetId: string): Promise<AssetDetail> {
-    return request(`/assets/${encodeURIComponent(assetId)}`);
+  getAsset(assetId: string, signal?: AbortSignal): Promise<AssetDetail> {
+    return request(`/assets/${encodeURIComponent(assetId)}`, { signal });
   },
 
   deleteAsset(assetId: string): Promise<void> {
@@ -480,11 +484,24 @@ export const learningConnectorApi = {
   loadCourseDocuments(
     previewId: string,
     courseId: string,
+    signal?: AbortSignal,
   ): Promise<LearningImportPreview> {
     return request(
       `/learning/chaoxing/previews/${encodeURIComponent(previewId)}` +
         `/courses/${encodeURIComponent(courseId)}/documents`,
-      { method: "POST" },
+      { method: "POST", signal },
+    );
+  },
+
+  loadCourseChapters(
+    previewId: string,
+    courseId: string,
+    signal?: AbortSignal,
+  ): Promise<LearningImportPreview> {
+    return request(
+      `/learning/chaoxing/previews/${encodeURIComponent(previewId)}` +
+        `/courses/${encodeURIComponent(courseId)}/chapters`,
+      { method: "POST", signal },
     );
   },
 

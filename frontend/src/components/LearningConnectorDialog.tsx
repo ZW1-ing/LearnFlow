@@ -55,14 +55,24 @@ interface PreviewSession {
   id: string;
   source: PreviewSource;
   blocked: boolean;
+  paused?: boolean;
 }
 interface CourseReadState {
-  status: "pending" | "reading" | "empty" | "resources" | "failed";
+  status: "pending" | "reading" | "empty" | "resources" | "failed" | "paused";
   error?: string;
+}
+interface ChapterReadState {
+  status: "reading" | "paused" | "failed";
+  error?: string;
+}
+interface ChapterReadRequest {
+  courseId: string;
+  controller: AbortController | null;
 }
 
 const LOGIN_POLL_MS = 1500;
 const JOB_POLL_MS = 1200;
+const CONTENT_READ_TIMEOUT_MS = 100_000;
 const ACTIVE_JOB_STATUSES = new Set([
   "queued",
   "reading",
@@ -83,6 +93,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   upstream_changed: "学习通页面结构发生变化，请稍后重试或使用 ZIP 导入。",
   preview_not_found: "课程预览已过期，请重新读取。",
   invalid_preview: "读取结果与当前课程不一致，请重新读取课程。",
+  incomplete_course_read: "课程资料尚未读取完整，请重试。",
   invalid_document_selection: "选中的文件已不在可导入清单中，请重新读取课程并选择文件。",
   rate_limited: "课程资料读取过于频繁，请稍后重试。",
   rate_limit_exceeded: "学习通读取次数已达上限，请稍后重试。",
@@ -98,6 +109,38 @@ function errorMessage(caught: unknown): string {
     return ERROR_MESSAGES[caught.message] ?? `操作失败：${caught.message}`;
   }
   return caught instanceof Error ? caught.message : "操作失败，请稍后重试";
+}
+
+function boundedContentRead<T>(
+  read: (signal: AbortSignal) => Promise<T>,
+  controller: AbortController,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  let onAbort: () => void;
+  const interrupted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(new DOMException("资料读取已暂停", "AbortError"));
+    controller.signal.addEventListener("abort", onAbort, { once: true });
+    timer = setTimeout(() => {
+      reject(new ApiError("upstream_timeout", 504));
+      controller.abort();
+    }, CONTENT_READ_TIMEOUT_MS);
+  });
+  const request = Promise.resolve().then(() => {
+    if (controller.signal.aborted) throw new DOMException("资料读取已暂停", "AbortError");
+    return read(controller.signal);
+  });
+  return Promise.race([request, interrupted]).finally(() => {
+    clearTimeout(timer);
+    controller.signal.removeEventListener("abort", onAbort);
+  });
+}
+
+function readFailureScope(caught: unknown): "course" | "paused" | "blocked" {
+  if (!(caught instanceof ApiError)) return "course";
+  if (caught.status === 429 || caught.message === "upstream_changed") return "paused";
+  return caught.status === 401 || caught.status === 410 ||
+    ["session_expired", "verification_required", "preview_not_found", "invalid_preview", "connector_disabled"].includes(caught.message)
+    ? "blocked" : "course";
 }
 
 function formatBytes(value: number): string {
@@ -133,6 +176,8 @@ function courseReadLabel(course: LearningPreviewCourse, read?: CourseReadState):
       return contentsLoaded(course) ? "刷新失败，缓存资料可能已过期" : "资料读取失败";
     case "pending":
       return contentsLoaded(course) ? "缓存资料待刷新 · 等待读取" : "资料尚未读取 · 等待读取";
+    case "paused":
+      return "资料尚未读取 · 等待读取，可手动重试";
     case "empty":
       return "资料目录为空";
     case "resources":
@@ -148,6 +193,7 @@ function excludedReason(reason: string | null): string {
     external_link: "外部链接，暂不导入",
     download_not_allowed: "学习通未开放下载",
     file_too_large: "文件超过导入大小限制",
+    source_unavailable: "未取得可下载原件",
   }[reason ?? ""] ?? "暂不支持导入";
 }
 
@@ -190,7 +236,9 @@ export default function LearningConnectorDialog({
   const jobRefreshRef = useRef<symbol | null>(null);
   const completedNoticeRef = useRef<string | null>(null);
   const courseReadRef = useRef<string | null>(null);
+  const courseReadControllerRef = useRef<AbortController | null>(null);
   const courseReadQueueRef = useRef<string[]>([]);
+  const chapterReadRef = useRef<ChapterReadRequest | null>(null);
   const previewSessionRef = useRef<PreviewSession | null>(null);
   const previewRef = useRef<LearningImportPreview | null>(null);
   const dialogGenerationRef = useRef(0);
@@ -205,6 +253,9 @@ export default function LearningConnectorDialog({
   const [previewSource, setPreviewSource] = useState<PreviewSource | null>(null);
   const [courseReadStates, setCourseReadStates] = useState<Record<string, CourseReadState>>({});
   const [courseReadBlocked, setCourseReadBlocked] = useState<string | null>(null);
+  const [courseReadHardBlocked, setCourseReadHardBlocked] = useState(false);
+  const [chapterReadStates, setChapterReadStates] = useState<Record<string, ChapterReadState>>({});
+  const [chapterReadCourse, setChapterReadCourse] = useState<string | null>(null);
   const [selectedCourses, setSelectedCourses] = useState<Set<string>>(
     new Set(),
   );
@@ -223,6 +274,12 @@ export default function LearningConnectorDialog({
     previewSessionRef.current = null;
     courseReadRef.current = null;
     courseReadQueueRef.current = [];
+    courseReadControllerRef.current?.abort();
+    courseReadControllerRef.current = null;
+    const chapterRead = chapterReadRef.current;
+    chapterReadRef.current = null;
+    chapterRead?.controller?.abort();
+    setChapterReadCourse(null);
   }, []);
 
   const stopJobRefresh = useCallback(() => {
@@ -260,6 +317,8 @@ export default function LearningConnectorDialog({
     setPreviewSource(null);
     setCourseReadStates({});
     setCourseReadBlocked(null);
+    setCourseReadHardBlocked(false);
+    setChapterReadStates({});
     setSelectedCourses(new Set());
     setMappings({});
     setJobDetail(null);
@@ -269,13 +328,19 @@ export default function LearningConnectorDialog({
     completedNoticeRef.current = null;
   }, [stopCourseReads, stopJobRefresh, updateLogin]);
 
-  const loadStatus = useCallback(async () => {
+  const loadStatus = useCallback(async (
+    isRequestCurrent?: () => boolean,
+    disconnectedNotice?: string,
+  ) => {
     const generation = dialogGenerationRef.current;
+    const isCurrent = () =>
+      dialogGenerationRef.current === generation && (isRequestCurrent?.() ?? true);
+    if (!isCurrent()) return;
     setPhase("loading");
     setError(null);
     try {
       const result = await learningConnectorApi.status();
-      if (dialogGenerationRef.current !== generation) return;
+      if (!isCurrent()) return;
       if (!result.enabled) {
         setPhase("disabled");
         return;
@@ -285,15 +350,26 @@ export default function LearningConnectorDialog({
         setPhase("connected");
         return;
       }
+      setRemoteNickname(null);
       setPhase("disconnected");
+      if (disconnectedNotice) setNotice(disconnectedNotice);
     } catch (caught) {
-      if (dialogGenerationRef.current !== generation) return;
+      if (!isCurrent()) return;
       setError(errorMessage(caught));
       // A failed status probe is not the same as "not connected". Falling
       // through to 未连接 used to render a QR button that could only fail.
       setPhase("unreachable");
     }
   }, []);
+
+  const recoverLogin = useCallback(async (isCurrent: () => boolean) => {
+    if (!isCurrent()) return;
+    // A one-time ticket can disappear after a successful login even when its
+    // response never reaches this dialog. The durable connection is authoritative.
+    updateLogin(null);
+    setNotice(null);
+    await loadStatus(isCurrent, "二维码已失效，请重新生成。");
+  }, [loadStatus, updateLogin]);
 
   const reloadStatus = useCallback(() => {
     void loadStatus();
@@ -365,10 +441,30 @@ export default function LearningConnectorDialog({
     return () => window.clearInterval(timer);
   }, [open, phase]);
 
+  const pauseCourseQueue = useCallback((session: PreviewSession, caught: unknown) => {
+    const scope = readFailureScope(caught);
+    if (scope === "course") return;
+    session.blocked = scope === "blocked";
+    session.paused = scope === "paused";
+    courseReadQueueRef.current = [];
+    setCourseReadBlocked(errorMessage(caught));
+    setCourseReadHardBlocked(session.blocked);
+    if (session.paused) {
+      setCourseReadStates((current) => Object.fromEntries(Object.entries(current).map(([id, state]) => [
+        id, state.status === "pending" ? { status: "paused" } : state,
+      ])));
+    }
+  }, []);
+
   const loadCourseDocuments = useCallback(
-    async (courseId: string): Promise<void> => {
+    async (courseId: string, manual = false): Promise<void> => {
       const session = previewSessionRef.current;
-      if (!session || session.source !== "remote" || session.blocked) return;
+      if (!session || session.source !== "remote" || session.blocked || chapterReadRef.current) return;
+      if (session.paused) {
+        if (!manual) return;
+        session.paused = false;
+        setCourseReadBlocked(null);
+      }
       const readKey = `${session.id}:${courseId}`;
       if (courseReadRef.current) {
         if (courseReadRef.current !== readKey && !courseReadQueueRef.current.includes(courseId)) {
@@ -377,16 +473,23 @@ export default function LearningConnectorDialog({
         }
         return;
       }
+      const controller = new AbortController();
+      courseReadControllerRef.current = controller;
       courseReadRef.current = readKey;
       setCourseReadStates((current) => ({ ...current, [courseId]: { status: "reading" } }));
       const isCurrent = () =>
         previewSessionRef.current === session && courseReadRef.current === readKey;
       try {
-        const updated = await learningConnectorApi.loadCourseDocuments(session.id, courseId);
+        const updated = await boundedContentRead(
+          (signal) => learningConnectorApi.loadCourseDocuments(session.id, courseId, signal), controller,
+        );
         if (!isCurrent()) return;
         const course = updated.courses.find((item) => item.id === courseId);
         if (updated.id !== session.id || !course) {
           throw new ApiError("invalid_preview", 409);
+        }
+        if (course.contentsLoaded === false) {
+          throw new ApiError("incomplete_course_read", 502);
         }
         const current = previewRef.current;
         const refreshed = {
@@ -394,7 +497,7 @@ export default function LearningConnectorDialog({
           courses: updated.courses.map((item) => ({
             ...item,
             contentsLoaded: item.id === courseId
-              ? true
+              ? item.contentsLoaded ?? true
               : item.contentsLoaded ?? current?.courses.find((previous) => previous.id === item.id)?.contentsLoaded,
           })),
         };
@@ -408,24 +511,89 @@ export default function LearningConnectorDialog({
         if (!isCurrent()) return;
         const message = errorMessage(caught);
         setCourseReadStates((current) => ({ ...current, [courseId]: { status: "failed", error: message } }));
-        if (caught instanceof ApiError && (
-          caught.status === 401 || caught.status === 410 ||
-          ["session_expired", "verification_required", "preview_not_found", "invalid_preview", "connector_disabled", "rate_limit_exceeded"].includes(caught.message)
-        )) {
-          session.blocked = true;
-          courseReadQueueRef.current = [];
-          setCourseReadBlocked(message);
-        }
+        pauseCourseQueue(session, caught);
       } finally {
         if (isCurrent()) {
           courseReadRef.current = null;
-          const nextCourse = courseReadQueueRef.current.shift();
+          courseReadControllerRef.current = null;
+          const nextCourse = !session.blocked && !session.paused ? courseReadQueueRef.current.shift() : undefined;
           if (nextCourse) void loadCourseDocuments(nextCourse);
         }
       }
     },
-    [],
+    [pauseCourseQueue],
   );
+
+  const pauseChapterRead = useCallback(() => {
+    const active = chapterReadRef.current;
+    if (!active) return;
+    chapterReadRef.current = null;
+    active.controller?.abort();
+    setChapterReadCourse(null);
+    setChapterReadStates((current) => ({ ...current, [active.courseId]: { status: "paused" } }));
+  }, []);
+
+  const loadCourseChapters = useCallback(async (courseId: string): Promise<void> => {
+    const session = previewSessionRef.current;
+    if (!session || session.source !== "remote" || session.blocked || chapterReadRef.current ||
+      courseReadRef.current || courseReadQueueRef.current.length) return;
+    if (session.paused) {
+      session.paused = false;
+      setCourseReadBlocked(null);
+    }
+    const read: ChapterReadRequest = { courseId, controller: null };
+    chapterReadRef.current = read;
+    setChapterReadCourse(courseId);
+    setChapterReadStates((current) => ({ ...current, [courseId]: { status: "reading" } }));
+    const isCurrent = () => previewSessionRef.current === session && chapterReadRef.current === read;
+    try {
+      while (isCurrent()) {
+        const previous = previewRef.current?.courses.find((course) => course.id === courseId);
+        const previousOffset = previous?.chaptersRead ?? 0;
+        const controller = new AbortController();
+        read.controller = controller;
+        const updated = await boundedContentRead(
+          (signal) => learningConnectorApi.loadCourseChapters(session.id, courseId, signal), controller,
+        );
+        if (!isCurrent()) return;
+        const course = updated.courses.find((item) => item.id === courseId);
+        if (updated.id !== session.id || !course ||
+          !Number.isInteger(course.chaptersRead) || !Number.isInteger(course.chaptersTotal) ||
+          course.chaptersRead! < previousOffset || course.chaptersRead! > course.chaptersTotal! ||
+          course.chaptersTotal! < 0 ||
+          (course.chaptersNextOffset !== null && (
+            course.chaptersNextOffset !== course.chaptersRead ||
+            course.chaptersRead! >= course.chaptersTotal!
+          )) || (course.chaptersNextOffset === null && course.chaptersRead !== course.chaptersTotal)) {
+          throw new ApiError("invalid_preview", 409);
+        }
+        if (course.chaptersNextOffset !== null && course.chaptersRead === previousOffset) {
+          throw new ApiError("upstream_changed", 502);
+        }
+        previewRef.current = updated;
+        setPreview(updated);
+        if (course.chaptersNextOffset === null) {
+          setChapterReadStates((current) => {
+            const next = { ...current };
+            delete next[courseId];
+            return next;
+          });
+          return;
+        }
+      }
+    } catch (caught) {
+      if (!isCurrent()) return;
+      setChapterReadStates((current) => ({
+        ...current, [courseId]: { status: "failed", error: errorMessage(caught) },
+      }));
+      pauseCourseQueue(session, caught);
+    } finally {
+      if (isCurrent()) {
+        chapterReadRef.current = null;
+        setChapterReadCourse(null);
+      }
+    }
+  }, [pauseCourseQueue]);
 
   const openPreview = useCallback(
     (result: LearningImportPreview, source: PreviewSource) => {
@@ -435,6 +603,8 @@ export default function LearningConnectorDialog({
       setPreview(result);
       setPreviewSource(source);
       setCourseReadBlocked(null);
+      setCourseReadHardBlocked(false);
+      setChapterReadStates({});
       setCourseReadStates(Object.fromEntries(result.courses.map((course) => [
         course.id,
         { status: source === "remote" ? "pending" : course.documents.length + course.videoLinks.length ? "resources" : "empty" } satisfies CourseReadState,
@@ -522,37 +692,30 @@ export default function LearningConnectorDialog({
         setNotice("等待使用学习通 App 扫码…");
         return;
       }
-      // The server no longer knows this login (expired, restarted, or the
-      // runtime data was reset). Reset to a usable state instead of leaving
-      // the user on a screen whose only button can never succeed.
       const reason = result.message ?? result.status;
+      if (["login_not_found", "login_expired", "expired"].includes(reason)) {
+        await recoverLogin(isCurrent);
+        return;
+      }
       updateLogin(null);
       setPhase("disconnected");
-      if (reason === "login_not_found" || reason === "login_expired") {
-        setNotice("二维码已失效，请重新生成。");
-        setError(null);
-      } else {
-        setNotice(null);
-        setError(
-          ERROR_MESSAGES[reason] ?? "扫码未完成，请重新生成二维码。",
-        );
-      }
+      setNotice(null);
+      setError(
+        ERROR_MESSAGES[reason] ?? "扫码未完成，请重新生成二维码。",
+      );
     } catch (caught) {
       if (!isCurrent()) return;
       // A vanished login surfaces as a thrown ApiError, not as a status field.
       const code = caught instanceof ApiError ? caught.message : null;
       if (code === "login_not_found" || code === "login_expired") {
-        updateLogin(null);
-        setPhase("disconnected");
-        setNotice("二维码已失效，请重新生成。");
-        setError(null);
+        await recoverLogin(isCurrent);
       } else {
         setError(errorMessage(caught));
       }
     } finally {
       if (isCurrent()) pollingRef.current = null;
     }
-  }, [loadPreview, login, updateLogin]);
+  }, [loadPreview, login, recoverLogin, updateLogin]);
 
   useEffect(() => {
     if (!open || phase !== "qr" || !login) return;
@@ -655,25 +818,25 @@ export default function LearningConnectorDialog({
     const generation = dialogGenerationRef.current;
     refreshingLoginRef.current = true;
     pollingRef.current = null;
+    const isCurrent = () =>
+      dialogGenerationRef.current === generation && refreshingLoginRef.current;
     setBusy("login-refresh");
     setError(null);
     try {
       const refreshed = await learningConnectorApi.refreshLogin(login.id);
-      if (dialogGenerationRef.current !== generation) return;
+      if (!isCurrent()) return;
       updateLogin(refreshed);
       setNow(Date.now());
       setNotice("二维码已刷新，旧二维码立即失效。");
     } catch (caught) {
-      if (dialogGenerationRef.current !== generation) return;
+      if (!isCurrent()) return;
       if (caught instanceof ApiError && ["login_expired", "login_not_found"].includes(caught.message)) {
-        updateLogin(null);
-        setPhase("disconnected");
-        setNotice("二维码已失效，请重新生成。");
+        await recoverLogin(isCurrent);
       } else {
         setError(errorMessage(caught));
       }
     } finally {
-      if (dialogGenerationRef.current === generation) {
+      if (isCurrent()) {
         refreshingLoginRef.current = false;
         setBusy(null);
       }
@@ -767,7 +930,7 @@ export default function LearningConnectorDialog({
   };
 
   const startImport = async () => {
-    if (!preview || busy || courseReadRef.current || courseReadQueueRef.current.length || courseReadBlocked || importSelectionError) return;
+    if (!preview || busy || courseReadRef.current || chapterReadRef.current || courseReadQueueRef.current.length || courseReadBlocked || importSelectionError) return;
     const generation = dialogGenerationRef.current;
     const selectedMappings = preview.courses
       .filter((course) => selectedCourses.has(course.id))
@@ -889,11 +1052,42 @@ export default function LearningConnectorDialog({
   const failedCourseIds = preview?.courses
     .filter((course) => courseReadStates[course.id]?.status === "failed")
     .map((course) => course.id) ?? [];
-  const readsInProgress = readStates.some((read) => read.status === "pending" || read.status === "reading");
+  const materialsInProgress = readStates.some((read) => read.status === "pending" || read.status === "reading");
+  const readsInProgress = materialsInProgress || Boolean(chapterReadCourse);
   const retryCourseReads = (failedOnly: boolean) => {
-    if (busy || courseReadBlocked || previewSource !== "remote" || !preview) return;
+    if (busy || courseReadBlocked || chapterReadRef.current || previewSource !== "remote" || !preview) return;
     const courseIds = failedOnly ? failedCourseIds : preview.courses.map((course) => course.id);
     for (const id of courseIds) void loadCourseDocuments(id);
+  };
+
+  const chapterControls = (course: LearningPreviewCourse) => {
+    if (previewSource !== "remote") return null;
+    const state = chapterReadStates[course.id];
+    const active = chapterReadCourse === course.id;
+    const known = course.chaptersTotal != null;
+    const complete = known && course.chaptersNextOffset === null && course.chaptersRead === course.chaptersTotal;
+    const started = (course.chaptersRead ?? 0) > 0 || state?.status === "paused" || state?.status === "failed";
+    return (
+      <div className="learning-chapter-actions">
+        {known ? <p role="status">已读取 {course.chaptersRead ?? 0} / {course.chaptersTotal} 章</p> : null}
+        {complete ? (
+          <p>{course.chaptersTotal === 0 ? "暂无章节，章节附件已读取完整" : "章节附件已读取完整"}</p>
+        ) : (
+          <button
+            className="text-button"
+            type="button"
+            onClick={() => void loadCourseChapters(course.id)}
+            disabled={Boolean(busy) || courseReadHardBlocked || materialsInProgress || Boolean(chapterReadCourse)}
+          >
+            {active ? <LoaderCircle className="spin" size={14} /> : <FolderInput size={14} />}
+            {active ? "正在读取章节附件" : started ? "继续读取章节附件" : "读取章节附件"}
+          </button>
+        )}
+        {active ? <button className="text-button" type="button" onClick={pauseChapterRead}>暂停章节读取</button> : null}
+        {state?.status === "paused" ? <p>章节读取已暂停，已读附件保留。</p> : null}
+        {state?.error ? <p className="learning-inline-error" role="alert">{state.error}</p> : null}
+      </div>
+    );
   };
 
   if (!open) return null;
@@ -1217,6 +1411,7 @@ export default function LearningConnectorDialog({
                   个视频链接 · 预计 {formatBytes(preview.totalBytes)}
                 </p>
                 <p>选中课程后可展开文件清单，取消勾选不需要的文档。视频只能保存链接笔记。</p>
+                {previewSource === "remote" ? <p>资料目录与章节附件分别读取。确认导入后，可在资料页查看原文和图片。</p> : null}
               </div>
               <button
                 className="text-button"
@@ -1282,6 +1477,7 @@ export default function LearningConnectorDialog({
                               </label>
                             ) : <span>{file.name}</span>}
                             <small>
+                              {file.source === "chapter" ? "章节附件 · " : ""}
                               {file.supported
                                 ? formatBytes(file.sizeBytes)
                                 : `${file.sizeBytes ? `${formatBytes(file.sizeBytes)} · ` : ""}${excludedReason(file.excludedReason)}`}
@@ -1318,8 +1514,8 @@ export default function LearningConnectorDialog({
                     </details>
                     {previewSource === "remote" ? <button
                       className="text-button learning-load-docs"
-                      onClick={() => void loadCourseDocuments(course.id)}
-                      disabled={Boolean(busy) || Boolean(courseReadBlocked) || read?.status === "reading" || read?.status === "pending"}
+                      onClick={() => void loadCourseDocuments(course.id, true)}
+                      disabled={Boolean(busy) || courseReadHardBlocked || Boolean(chapterReadCourse) || read?.status === "reading" || read?.status === "pending"}
                       type="button"
                     >
                       {read?.status === "reading" ? (
@@ -1330,10 +1526,11 @@ export default function LearningConnectorDialog({
                       ) : (
                         <>
                           <RefreshCw size={14} />
-                          {read?.status === "failed" ? "重试读取" : read?.status === "pending" ? "等待读取" : loaded ? "刷新资料" : "读取资料"}
+                          {read?.status === "failed" || read?.status === "paused" ? "重试读取" : read?.status === "pending" ? "等待读取" : loaded ? "刷新资料" : "读取资料"}
                         </>
                       )}
                     </button> : null}
+                    {chapterControls(course)}
                   </article>
                 );
               })}
@@ -1393,16 +1590,17 @@ export default function LearningConnectorDialog({
                       {previewSource === "remote" ? (
                         <button
                           className="text-button"
-                          onClick={() => void loadCourseDocuments(course.id)}
-                          disabled={Boolean(busy) || Boolean(courseReadBlocked) || read?.status === "reading" || read?.status === "pending"}
+                          onClick={() => void loadCourseDocuments(course.id, true)}
+                          disabled={Boolean(busy) || courseReadHardBlocked || Boolean(chapterReadCourse) || read?.status === "reading" || read?.status === "pending"}
                           type="button"
                         >
                           {read?.status === "reading"
                             ? <LoaderCircle className="spin" size={14} />
                             : <RefreshCw size={14} />}
-                          {read?.status === "failed" ? "重试读取" : read?.status === "reading" ? "正在读取" : read?.status === "pending" ? "等待读取" : "刷新资料"}
+                          {read?.status === "failed" || read?.status === "paused" ? "重试读取" : read?.status === "reading" ? "正在读取" : read?.status === "pending" ? "等待读取" : "刷新资料"}
                         </button>
                       ) : null}
+                      {chapterControls(course)}
                     </div>
                     <select
                       aria-label={`${course.title} 导入方式`}

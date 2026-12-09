@@ -9,24 +9,24 @@
 
 .sidebar-learning-tools {
   min-width: 0;
-  padding: 9px 7px 7px;
-  border: 1px solid var(--lf-line);
-  border-radius: 13px;
-  background: linear-gradient(155deg, color-mix(in srgb, var(--lf-active) 55%, var(--lf-surface)), var(--lf-surface) 56%);
+  padding: 11px 4px 5px;
+  border: 1px solid color-mix(in srgb, var(--lf-line) 55%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--lf-surface) 58%, transparent);
 }
 
 .sidebar-tools-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
-  padding: 0 5px 7px;
+  gap: 8px;
+  padding: 0 8px 10px;
   color: var(--lf-ink);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 650;
 }
 
-.sidebar-tools-heading > span:last-child {
+.sidebar-tools-status {
   padding: 2px 7px;
   border: 1px solid var(--lf-line);
   border-radius: 99px;
@@ -39,7 +39,7 @@
 
 .learning-tools-list {
   display: grid;
-  gap: 3px;
+  gap: 5px;
   min-width: 0;
 }
 
@@ -49,10 +49,10 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 49px;
-  padding: 6px;
+  min-height: 68px;
+  padding: 9px 7px;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: 12px;
   color: var(--lf-ink);
   background: transparent;
   text-align: start;
@@ -60,13 +60,14 @@
 }
 
 .app-shell .learning-tool-link:focus-visible {
-  outline-offset: 0;
+  outline-offset: 2px;
 }
 
 .app-shell button.learning-tool-link[aria-current="page"] {
-  border-color: color-mix(in srgb, var(--lf-accent) 32%, var(--lf-line));
+  border-color: color-mix(in srgb, var(--lf-accent) 45%, var(--lf-line));
   color: var(--lf-accent);
   background: var(--lf-active);
+  box-shadow: inset 3px 0 0 var(--lf-accent);
 }
 
 .learning-tool-icon,
@@ -98,21 +99,66 @@ html[data-theme="light"] .learning-tool-link[data-tool-tone="gold"] { --tool-ton
 .learning-tool-copy {
   display: grid;
   min-width: 0;
-  gap: 2px;
+  gap: 4px;
 }
 
 .learning-tool-title {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 650;
-  line-height: 1.25;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .learning-tool-description {
   color: var(--lf-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 450;
-  line-height: 1.3;
+  line-height: 1.45;
   overflow-wrap: anywhere;
+}
+
+.learning-tool-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.learning-tool-status {
+  max-width: 64px;
+  padding: 2px 5px;
+  border: 1px solid var(--lf-line);
+  border-radius: 99px;
+  color: var(--lf-muted);
+  background: var(--lf-surface);
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1.35;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.learning-tool-link[data-status-state="ready"] .learning-tool-status {
+  border-color: color-mix(in srgb, var(--lf-accent) 35%, var(--lf-line));
+  color: var(--lf-accent);
+  background: color-mix(in srgb, var(--lf-accent) 10%, var(--lf-surface));
+}
+
+.learning-tool-link[data-status-state="working"] .learning-tool-status {
+  border-color: color-mix(in srgb, #a9cff8 35%, var(--lf-line));
+  color: #a9cff8;
+  background: color-mix(in srgb, #a9cff8 10%, var(--lf-surface));
+}
+
+.learning-tool-link[data-status-state="blocked"] .learning-tool-status {
+  opacity: .78;
+}
+
+html[data-theme="light"] .learning-tool-link[data-status-state="working"] .learning-tool-status {
+  border-color: #a9c6e5;
+  color: #285e94;
+  background: #edf5ff;
 }
 
 .learning-tool-indicator {
@@ -125,6 +171,82 @@ html[data-theme="light"] .learning-tool-link[data-tool-tone="gold"] { --tool-ton
   border-radius: 50%;
   color: var(--lf-on-accent);
   background: var(--lf-accent);
+}
+
+.app-shell .learning-tool-next-action,
+.app-shell .mobile-menu nav button.learning-tool-next-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 54px;
+  margin-top: 10px;
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--lf-accent) 34%, var(--lf-line));
+  border-radius: 12px;
+  color: var(--lf-on-accent);
+  background: linear-gradient(135deg, var(--lf-accent), color-mix(in srgb, var(--lf-accent) 84%, var(--lf-ink)));
+  text-align: start;
+  cursor: pointer;
+}
+
+.app-shell .learning-tool-next-action:disabled,
+.app-shell .mobile-menu nav button.learning-tool-next-action:disabled {
+  border-color: var(--lf-line);
+  color: var(--lf-muted);
+  background: var(--lf-surface);
+  cursor: wait;
+  opacity: .82;
+}
+
+.learning-tool-next-action > span {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+
+.app-shell .learning-tool-next-action :is(strong, small, svg) {
+  color: inherit;
+}
+
+.learning-tool-next-action small {
+  margin: 0;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  opacity: .72;
+}
+
+.learning-tool-next-action strong {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 750;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (min-width: 901px) {
+  .app-shell button.learning-tool-link {
+    grid-template-columns: 30px minmax(0, 1fr) auto 17px;
+    column-gap: 6px;
+    row-gap: 4px;
+  }
+
+  .learning-tool-copy,
+  .learning-tool-meta {
+    display: contents;
+  }
+
+  .learning-tool-icon {
+    grid-column: 1;
+    grid-row: 1 / 3;
+  }
+
+  .learning-tool-title { grid-column: 2; grid-row: 1; }
+  .learning-tool-status { grid-column: 3; grid-row: 1; }
+  .learning-tool-indicator { grid-column: 4; grid-row: 1; }
+  .learning-tool-description { grid-column: 2 / -1; grid-row: 2; }
 }
 
 @media (hover: hover) {
@@ -160,7 +282,7 @@ html[data-theme="light"] .learning-tool-link[data-tool-tone="gold"] { --tool-ton
     max-height: 100%;
     padding: 13px 12px 10px;
     background: var(--lf-surface);
-    box-shadow: 0 16px 44px #080f2038;
+    box-shadow: 0 16px 44px color-mix(in srgb, var(--lf-ink) 18%, transparent);
   }
 
   .app-shell .mobile-menu > header {
@@ -197,8 +319,8 @@ html[data-theme="light"] .learning-tool-link[data-tool-tone="gold"] { --tool-ton
 
   .app-shell .mobile-menu button.learning-tool-link {
     gap: 11px;
-    min-height: 54px;
-    padding: 7px 10px;
+    min-height: 68px;
+    padding: 10px;
     background: var(--lf-panel);
     border-color: var(--lf-line);
   }
@@ -211,5 +333,9 @@ html[data-theme="light"] .learning-tool-link[data-tool-tone="gold"] { --tool-ton
   .mobile-menu .learning-tool-icon { width: 34px; height: 34px; }
   .mobile-menu .learning-tool-title { font-size: 14px; }
   .mobile-menu .learning-tool-description { font-size: 12px; }
+  .mobile-menu .learning-tool-meta { flex-direction: row; }
+  .mobile-menu .learning-tool-status { font-size: 10px; }
+  .mobile-menu .learning-tool-next-action { min-height: 52px; margin-top: 8px; }
+  .mobile-menu .learning-tool-next-action strong { font-size: 13px; }
   .app-shell .mobile-menu > small { margin: 6px 4px 0; }
 }

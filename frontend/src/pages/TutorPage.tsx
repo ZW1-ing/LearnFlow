@@ -6,12 +6,14 @@ import {
   LoaderCircle,
   ShieldAlert,
   Sparkles,
+  Trash2,
+  X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 
-import { api } from "../api";
-import type { Course, Learner, TutorAnswer } from "../types";
+import { api, knowledgeApi } from "../api";
+import type { AssetDetail, Course, Learner, TutorAnswer, TutorSource } from "../types";
 import type { WorkspaceState, WorkspaceTarget } from "../workspace";
 
 interface Props {
@@ -27,6 +29,65 @@ interface Turn {
   answer: TutorAnswer | null;
 }
 
+interface StoredTutorConversation {
+  turns: Turn[];
+  question: string;
+}
+
+const tutorStoragePrefix = "learnflow_tutor";
+
+function tutorStorageKey(
+  learnerId: string | null,
+  sourceCourseId: string | null | undefined,
+  activeTopic: string,
+): string {
+  return [
+    tutorStoragePrefix,
+    learnerId ?? "anonymous",
+    sourceCourseId ?? "sample",
+    activeTopic || "default",
+  ].join(":");
+}
+
+function readTutorConversation(key: string): StoredTutorConversation {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key) ?? "null") as {
+      turns?: Turn[];
+      question?: string;
+    } | null;
+    if (!parsed || !Array.isArray(parsed.turns)) return { turns: [], question: "" };
+    return {
+      turns: parsed.turns.filter((turn) => (
+        typeof turn?.question === "string"
+        && turn.answer !== null
+        && typeof turn.answer?.text === "string"
+        && Array.isArray(turn.answer.sources)
+      )),
+      question: typeof parsed.question === "string" ? parsed.question : "",
+    };
+  } catch {
+    return { turns: [], question: "" };
+  }
+}
+
+function writeTutorConversation(
+  key: string,
+  turns: Turn[],
+  question: string,
+): void {
+  try {
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        turns: turns.filter((turn) => turn.answer !== null),
+        question,
+      }),
+    );
+  } catch {
+    // Storage may be unavailable in private browsing; the live session still works.
+  }
+}
+
 const suggestions = [
   "什么是监督学习？",
   "为什么测试集不能反复调参？",
@@ -40,24 +101,62 @@ export default function TutorPage({
   onNavigate,
   courses,
 }: Props) {
-  const [question, setQuestion] = useState("");
-  const [turns, setTurns] = useState<Turn[]>([]);
-  const [asking, setAsking] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const request = useRef<AbortController | null>(null);
   const sourceCourseId = workspace.sourceCourseId;
   const activeTopic = workspace.activeTopic;
+  const storageKey = tutorStorageKey(
+    learner?.id ?? null,
+    sourceCourseId,
+    activeTopic,
+  );
+  const [question, setQuestion] = useState(
+    () => readTutorConversation(storageKey).question,
+  );
+  const [turns, setTurns] = useState<Turn[]>(
+    () => readTutorConversation(storageKey).turns,
+  );
+  const [asking, setAsking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sourceDetail, setSourceDetail] = useState<{
+    turnIndex: number;
+    source: TutorSource;
+    asset: AssetDetail | null;
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const sourceRequest = useRef<AbortController | null>(null);
+  const pendingQuestion = useRef<string | null>(null);
+  const hydrationKey = useRef<string | null>(null);
 
   useEffect(() => {
-    setTurns([]);
-    setQuestion("");
-    setError(null);
+    request.current?.abort();
+    request.current = null;
+    sourceRequest.current?.abort();
+    sourceRequest.current = null;
+    pendingQuestion.current = null;
+    const stored = readTutorConversation(storageKey);
+    hydrationKey.current = storageKey;
+    setTurns(stored.turns);
+    setQuestion(stored.question);
     setAsking(false);
-    return () => {
-      request.current?.abort();
-      request.current = null;
-    };
-  }, [learner?.id, sourceCourseId, activeTopic]);
+    setError(null);
+    setSourceDetail(null);
+  }, [storageKey]);
+
+  useEffect(() => {
+    if (hydrationKey.current === storageKey) {
+      hydrationKey.current = null;
+      return;
+    }
+    writeTutorConversation(storageKey, turns, question || pendingQuestion.current || "");
+  }, [storageKey, turns, question]);
+
+  useEffect(() => () => {
+    request.current?.abort();
+    request.current = null;
+    sourceRequest.current?.abort();
+    sourceRequest.current = null;
+  }, []);
 
   if (!learner) {
     return (
@@ -90,6 +189,8 @@ export default function TutorPage({
     if (!text || request.current) return;
     const controller = new AbortController();
     request.current = controller;
+    pendingQuestion.current = text;
+    writeTutorConversation(storageKey, turns, text);
     setQuestion("");
     setAsking(true);
     setError(null);
@@ -100,16 +201,20 @@ export default function TutorPage({
         ? { courseId: sourceCourseId, topic: activeTopic || undefined }
         : undefined, controller.signal);
       if (controller.signal.aborted || request.current !== controller) return;
+      pendingQuestion.current = null;
       setTurns((current) =>
         current.map((turn, index) => (index === turnIndex ? { ...turn, answer } : turn)),
       );
-    } catch {
+    } catch (caught) {
       if (controller.signal.aborted || request.current !== controller) return;
+      pendingQuestion.current = null;
       setTurns((current) => current.slice(0, -1));
       setQuestion((draft) => draft || text);
-      setError("提问失败，可能是课程服务暂时不可用。请稍后重试。");
+      const detail = caught instanceof Error ? caught.message : "未知错误";
+      setError(`提问失败：${detail}。问题已保留，请重试。`);
     } finally {
       if (!controller.signal.aborted && request.current === controller) {
+        pendingQuestion.current = null;
         setAsking(false);
         request.current = null;
       }
@@ -117,7 +222,10 @@ export default function TutorPage({
   };
 
   const sourceTitle = courses?.find((course) => course.id === sourceCourseId)?.title
-    ?? (sourceCourseId ? "当前个人知识文件夹" : "人工智能导论");
+    ?? (sourceCourseId ? "当前个人知识文件夹" : "示例知识库·人工智能导论");
+  const sourceDescription = sourceCourseId
+    ? `回答来自《${sourceTitle}》知识库`
+    : "回答来自示例知识库《人工智能导论》";
   const topicSuggestions = sourceCourseId
     ? [
         `${activeTopic || sourceTitle}有哪些核心概念？`,
@@ -133,12 +241,33 @@ export default function TutorPage({
           <div>
             <span className="eyebrow">GROUNDED TUTOR</span>
             <h2>先找证据，再回答</h2>
-            <p>回答来自《{sourceTitle}》知识库；依据不足时系统会拒绝编造。</p>
+            <p>{sourceDescription}；依据不足时系统会拒绝编造。</p>
           </div>
-          <span className="verified">
-            <BookMarked size={16} />
-            当前主题：{workspace.activeTopic}
-          </span>
+          <div className="tutor-context">
+            {activeTopic ? (
+              <span className="verified">
+                <BookMarked size={16} />
+                当前主题：{activeTopic}
+              </span>
+            ) : null}
+            {turns.length ? (
+              <button
+                className="secondary-button tutor-clear"
+                disabled={asking}
+                onClick={() => {
+                  setTurns([]);
+                  setQuestion("");
+                  setError(null);
+                  sourceRequest.current?.abort();
+                  sourceRequest.current = null;
+                  setSourceDetail(null);
+                }}
+              >
+                <Trash2 size={15} aria-hidden="true" />
+                清空对话
+              </button>
+            ) : null}
+          </div>
         </div>
 
         <div className="tutor-log" aria-live="polite">
@@ -177,11 +306,122 @@ export default function TutorPage({
                       </div>
                       {turn.answer.sources.length ? (
                         <div className="source-list">
-                          {turn.answer.sources.map((source) => (
-                            <span key={`${source.path}-${source.knowledge_point}`}>
-                              {source.title} · {source.knowledge_point}
-                            </span>
-                          ))}
+                          {turn.answer.sources.map((source) => {
+                            const canOpenPersonalSource = Boolean(sourceCourseId);
+                            return (
+                              <span key={`${source.path}-${source.knowledge_point}`}>
+                                {source.title} · {source.knowledge_point}
+                                {canOpenPersonalSource ? (
+                                  <button
+                                    type="button"
+                                    className="library-action"
+                                    aria-label={`打开原资料：${source.title}`}
+                                    onClick={() => {
+                                      if (sourceDetail?.source.path === source.path) {
+                                        sourceRequest.current?.abort();
+                                        sourceRequest.current = null;
+                                        setSourceDetail(null);
+                                        return;
+                                      }
+                                      sourceRequest.current?.abort();
+                                      const sourceController = new AbortController();
+                                      sourceRequest.current = sourceController;
+                                      setSourceDetail({
+                                        turnIndex: index,
+                                        source,
+                                        asset: null,
+                                        loading: true,
+                                        error: null,
+                                      });
+                                      void knowledgeApi.getAsset(source.path, sourceController.signal)
+                                        .then((asset) => {
+                                          if (
+                                            sourceController.signal.aborted
+                                            || sourceRequest.current !== sourceController
+                                          ) return;
+                                          sourceRequest.current = null;
+                                          setSourceDetail((current) => (
+                                            current?.source.path === source.path
+                                              ? { turnIndex: index, source, asset, loading: false, error: null }
+                                              : current
+                                          ));
+                                        })
+                                        .catch((caught: unknown) => {
+                                          if (
+                                            sourceController.signal.aborted
+                                            || sourceRequest.current !== sourceController
+                                          ) return;
+                                          sourceRequest.current = null;
+                                          setSourceDetail((current) => (
+                                            current?.source.path === source.path
+                                              ? {
+                                                turnIndex: index,
+                                                source,
+                                                asset: null,
+                                                loading: false,
+                                                error: caught instanceof Error
+                                                  ? caught.message
+                                                  : "原资料加载失败",
+                                              }
+                                              : current
+                                          ));
+                                        });
+                                    }}
+                                  >
+                                    打开原资料
+                                  </button>
+                                ) : (
+                                  <small>{source.path}</small>
+                                )}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                      {sourceDetail?.turnIndex === index ? (
+                        <div className="error-panel" role="region" aria-label="原资料">
+                          <div className="section-heading compact-heading">
+                            <div>
+                              <span className="eyebrow">ORIGINAL SOURCE</span>
+                              <h3>{sourceDetail.source.title}</h3>
+                            </div>
+                            <button
+                              className="icon-button"
+                              aria-label="关闭原资料"
+                              onClick={() => {
+                                sourceRequest.current?.abort();
+                                sourceRequest.current = null;
+                                setSourceDetail(null);
+                              }}
+                            >
+                              <X size={17} />
+                            </button>
+                          </div>
+                          {sourceDetail.loading ? (
+                            <p role="status">
+                              <LoaderCircle className="spin" size={15} /> 正在打开原资料
+                            </p>
+                          ) : sourceDetail.error ? (
+                            <p role="alert">{sourceDetail.error}</p>
+                          ) : sourceDetail.asset ? (
+                            <>
+                              <p>{sourceDetail.asset.title}</p>
+                              <div className="markdown-body compact">
+                                {sourceDetail.asset.content
+                                  || "这份资料没有可显示的正文，可使用下方文件入口查看原件。"}
+                              </div>
+                              {sourceDetail.asset.fileAvailable ? (
+                                <a
+                                  className="library-action"
+                                  href={knowledgeApi.assetFileUrl(sourceDetail.source.path)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  打开文件原件
+                                </a>
+                              ) : null}
+                            </>
+                          ) : null}
                         </div>
                       ) : null}
                     </>
@@ -234,7 +474,8 @@ export default function TutorPage({
           />
           <button
             className="send-button"
-            aria-label="提问"
+            aria-label={error ? "重试提问" : "提问"}
+            title={error ? "重试提问" : "提问"}
             disabled={!question.trim() || asking}
             onClick={() => ask()}
           >

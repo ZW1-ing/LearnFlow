@@ -163,7 +163,7 @@ test.each([
   const onViewAsset = vi.fn();
   render(<CaptureDialog courses={[course]} onClose={vi.fn()} onCreated={onCreated} onViewAsset={onViewAsset} />);
   fireEvent.click(screen.getByRole("tab", { name: "拍照/图片" }));
-  fireEvent.change(screen.getByLabelText("拍照或选择图片"), {
+  fireEvent.change(screen.getByLabelText("从相册选择图片"), {
     target: { files: [new File(["photo"], "classroom.png", { type: "image/png" })] },
   });
   fireEvent.click(screen.getByRole("button", { name: "保存图片" }));
@@ -182,9 +182,8 @@ test.each([
   fireEvent.click(screen.getByRole("button", { name: "继续添加" }));
   expect(screen.getByRole("tab", { name: "拍照/图片" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByRole("combobox")).toHaveValue(course.id);
-  expect(screen.getByLabelText("资料标题")).toHaveValue("");
   expect(screen.getByLabelText("标签")).toHaveValue("");
-  expect(screen.getByLabelText<HTMLInputElement>("拍照或选择图片").files).toHaveLength(0);
+  expect(screen.getByLabelText<HTMLInputElement>("从相册选择图片").files).toHaveLength(0);
   expect(screen.getByRole("button", { name: "保存图片" })).toBeDisabled();
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
   expect(fetchMock).toHaveBeenCalledOnce();

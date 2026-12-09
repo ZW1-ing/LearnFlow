@@ -61,6 +61,7 @@ class PreviewFile(CamelModel):
     size_bytes: int = 0
     supported: bool = True
     excluded_reason: str | None = None
+    source: Literal["materials", "chapter"] = "materials"
     remote_url: str | None = Field(default=None, exclude=True)
     archive_member: str | None = Field(default=None, exclude=True)
 
@@ -73,11 +74,21 @@ class PreviewCourse(CamelModel):
     contents_read_at: str | None = Field(default=None, exclude=True, repr=False)
     documents: list[PreviewFile] = Field(default_factory=list)
     video_links: list[str] = Field(default_factory=list)
+    chapters_read: int = Field(default=0, ge=0)
+    chapters_total: int | None = Field(default=None, ge=0)
+    chapters_next_offset: int | None = Field(default=None, ge=0)
+    chapter_video_links: list[str] = Field(default_factory=list, exclude=True, repr=False)
+    chapter_file_ids: list[str] = Field(default_factory=list, exclude=True, repr=False)
+    chapters_read_at: str | None = Field(default=None, exclude=True, repr=False)
 
     @computed_field(alias="contentsLoaded")
     @property
     def contents_loaded(self) -> bool:
-        return self.contents_read_at is not None or bool(self.documents or self.video_links)
+        return (
+            self.contents_read_at is not None
+            or any(file.source == "materials" for file in self.documents)
+            or any(link not in self.chapter_video_links for link in self.video_links)
+        )
 
 
 class ImportPreview(CamelModel):

@@ -432,7 +432,9 @@ class ResourceBundle:
                     "answer": answer,
                     "explanation": _as_text(item.get("explanation"), 600),
                     "knowledge_point": (
-                        resolve_knowledge_point(item, known_points, context["topic"]) or ""
+                        resolve_knowledge_point(item, known_points, context["topic"])
+                        or context["topic"].strip()
+                        or "课程知识"
                         if context["personal_context"]
                         else _as_text(item.get("knowledge_point"), 80) or context["topic"]
                     ),

@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useCallback, useState } from "react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import CourseDetailPage from "../src/pages/CourseDetailPage";
 import PathPage from "../src/pages/PathPage";
@@ -50,6 +50,10 @@ const initialWorkspace: WorkspaceState = {
   latestRunId: "run-1",
   latestRunStatus: "running",
 };
+
+beforeEach(() => {
+  localStorage.clear();
+});
 
 function response(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -120,6 +124,7 @@ function StudioHarness({
 }
 
 afterEach(() => {
+  window.localStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });

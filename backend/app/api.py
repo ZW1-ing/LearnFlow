@@ -227,21 +227,35 @@ def build_router(
                 ):
                     continue
                 seen.add(question_id)
+
+                def clean_knowledge_point(value: object) -> str:
+                    return value.strip() if isinstance(value, str) else ""
+
+                if run.source_course_id:
+                    knowledge_point = (
+                        clean_knowledge_point(
+                            resolve_knowledge_point(
+                                question, known_points, resource.knowledge_point
+                            )
+                        )
+                        or clean_knowledge_point(resource.knowledge_point)
+                        or clean_knowledge_point(run.topic)
+                        or "课程知识"
+                    )
+                else:
+                    knowledge_point = (
+                        clean_knowledge_point(question.get("knowledge_point"))
+                        or clean_knowledge_point(resource.knowledge_point)
+                        or clean_knowledge_point(run.topic)
+                        or "课程知识"
+                    )
                 questions.append(
                     {
                         "id": question_id,
                         "stem": question["stem"],
                         "options": options,
                         "answer": answer,
-                        "knowledge_point": (
-                            resolve_knowledge_point(
-                                question, known_points, resource.knowledge_point
-                            ) or ""
-                            if run.source_course_id
-                            else question.get("knowledge_point")
-                            or resource.knowledge_point
-                            or run.topic
-                        ),
+                        "knowledge_point": knowledge_point,
                         "explanation": question.get("explanation", ""),
                     }
                 )

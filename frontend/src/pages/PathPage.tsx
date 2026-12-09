@@ -12,7 +12,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../api";
 import type { Learner, LearningPath } from "../types";
-import type { WorkspaceState, WorkspaceTarget } from "../workspace";
+import {
+  transitionRunContext,
+  type WorkspaceState,
+  type WorkspaceTarget,
+} from "../workspace";
 
 interface Props {
   learner: Learner | null;
@@ -52,7 +56,7 @@ export default function PathPage({
         : undefined, controller.signal);
       if (controller.signal.aborted || pathRequest.current !== controller) return;
       setPath(value);
-      onWorkspaceChange({ pathGenerated: true });
+      onWorkspaceChange({ pathGenerated: value.nodes.length > 0 });
     } catch (caught) {
       if (!controller.signal.aborted && pathRequest.current === controller) {
         setError(caught instanceof Error ? caught.message : "路径生成失败");
@@ -136,6 +140,7 @@ export default function PathPage({
   const totalCount = path?.nodes.length ?? 0;
   const progressPercent =
     totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+  const emptyPath = Boolean(path && path.nodes.length === 0);
 
   return (
     <div className="page-stack">
@@ -149,6 +154,17 @@ export default function PathPage({
           <Sparkles size={26} />
         </div>
       </section>
+
+      {!path && !loading && !error ? (
+        <div className="empty-page">
+          <Route size={28} />
+          <h2>根据你的资料计算学习顺序</h2>
+          <p>路径会从《{workspace?.activeTopic || "当前主题"}》开始，并保留已完成节点。</p>
+          <button className="primary-button" onClick={() => loadPath()}>
+            生成学习路径
+          </button>
+        </div>
+      ) : null}
 
       {loading ? (
         <div className="loading-panel">
@@ -172,7 +188,42 @@ export default function PathPage({
         </div>
       ) : null}
 
-      {path ? (
+      {emptyPath ? (
+        <div className="empty-page">
+          <Route size={28} />
+          <h2>还没有可执行的学习节点</h2>
+          <p>
+            《{workspace?.activeTopic || "当前主题"}》暂时没有足够资料生成路径。
+            先补充资料，或返回生成新的学习资源。
+          </p>
+          <div className="page-next-actions">
+            <button
+              className="primary-button"
+              onClick={() => {
+                onWorkspaceChange({
+                  pendingCaptureCourseId: workspace?.sourceCourseId ?? null,
+                  pathGenerated: false,
+                });
+                onNavigate("studio");
+              }}
+            >
+              添加资料
+            </button>
+            <button
+              className="secondary-button"
+              onClick={() => {
+                onWorkspaceChange({
+                  pendingCaptureCourseId: null,
+                  pathGenerated: false,
+                });
+                onNavigate("studio");
+              }}
+            >
+              返回生成
+            </button>
+          </div>
+        </div>
+      ) : path ? (
         <>
           <div className="path-summary">
             <div>
@@ -262,15 +313,13 @@ export default function PathPage({
                     <button
                       className="path-resource-action"
                       onClick={() => {
-                        if (workspace?.activeTopic !== node.topic) {
-                          onWorkspaceChange({
-                            activeTopic: node.topic,
-                            latestRunId: null,
-                            latestRunStatus: "idle",
-                            resourceCount: 0,
-                            lastAssessmentScore: null,
-                            lastAssessmentAt: null,
-                          });
+                        if (workspace && workspace.activeTopic !== node.topic) {
+                          onWorkspaceChange(
+                            transitionRunContext(workspace, {
+                              sourceCourseId: workspace.sourceCourseId ?? null,
+                              activeTopic: node.topic,
+                            }),
+                          );
                         }
                         onNavigate("studio");
                       }}

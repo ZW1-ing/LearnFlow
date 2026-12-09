@@ -1,5 +1,7 @@
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Event
 
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -114,6 +116,147 @@ def test_expired_connection_is_marked_and_never_returns_cookies(tmp_path):
     assert loaded is not None
     assert loaded.status == "expired"
     assert loaded.cookies is None
+
+
+@pytest.mark.parametrize("separate_stores", [False, True])
+@pytest.mark.parametrize("legacy_generation", [False, True])
+def test_stale_expired_read_preserves_and_returns_new_connection(
+    tmp_path, monkeypatch, separate_stores, legacy_generation
+):
+    """An expiry decision about an old snapshot cannot clear a later QR login."""
+    reader = _store(tmp_path)
+    writer = _store(tmp_path) if separate_stores else reader
+    _connect(reader)
+    with reader.connection:
+        reader.connection.execute(
+            """
+            UPDATE learning_connections
+            SET expires_at = ?, connection_generation =
+                CASE WHEN ? THEN NULL ELSE connection_generation END
+            WHERE workspace_id = 'w1' AND user_id = 'u1'
+            """,
+            ((datetime.now(UTC) - timedelta(seconds=1)).isoformat(), legacy_generation),
+        )
+    expiry_decided = Event()
+    allow_expiry_update = Event()
+    set_status = reader._set_connection_status
+
+    def pause_expiry_update(*args, **kwargs):
+        expiry_decided.set()
+        assert allow_expiry_update.wait(timeout=5)
+        return set_status(*args, **kwargs)
+
+    monkeypatch.setattr(reader, "_set_connection_status", pause_expiry_update)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        stale_read = executor.submit(reader.load_connection, "w1", "u1")
+        try:
+            assert expiry_decided.wait(timeout=5)
+            new_connection = writer.save_connection(
+                workspace_id="w1",
+                user_id="u1",
+                remote_nickname="New QR account",
+                cookies={"auth": "new-session-token"},
+                expires_at=_future(),
+            )
+            assert new_connection.status == "connected"
+        finally:
+            allow_expiry_update.set()
+        loaded = stale_read.result(timeout=5)
+
+    persisted = writer.load_connection("w1", "u1")
+    assert persisted is not None
+    assert persisted.status == "connected"
+    assert persisted.cookies == {"auth": "new-session-token"}
+    assert loaded is not None
+    assert loaded.status == "connected"
+    assert loaded.cookies == {"auth": "new-session-token"}
+    assert loaded.remote_nickname == "New QR account"
+    assert loaded.connection_generation == persisted.connection_generation
+
+
+@pytest.mark.parametrize("probe_key", [None, b"x" * 32], ids=["missing-key", "wrong-key"])
+def test_unreadable_key_probe_preserves_recoverable_credentials(tmp_path, probe_key):
+    """A local key problem must not turn a recoverable session into data loss."""
+    original = _store(tmp_path)
+    _connect(original)
+    before = tuple(original.connection.execute("SELECT * FROM learning_connections").fetchone())
+    original.close()
+    probe = _store(tmp_path, key=probe_key)
+
+    unreadable = probe.load_connection("w1", "u1")
+
+    assert unreadable is not None
+    assert unreadable.status == "error"
+    assert unreadable.cookies is None
+    after = tuple(probe.connection.execute("SELECT * FROM learning_connections").fetchone())
+    probe.close()
+    recovered_store = _store(tmp_path)
+    recovered = recovered_store.load_connection("w1", "u1")
+    assert recovered is not None
+    assert recovered.status == "connected"
+    assert recovered.cookies == {"auth": "session-token"}
+    assert after == before
+
+
+def test_stale_expired_read_returns_none_after_explicit_revoke(tmp_path, monkeypatch):
+    reader = _store(tmp_path)
+    writer = _store(tmp_path)
+    _connect(reader)
+    with reader.connection:
+        reader.connection.execute(
+            "UPDATE learning_connections SET expires_at = ?",
+            ((datetime.now(UTC) - timedelta(seconds=1)).isoformat(),),
+        )
+    set_status = reader._set_connection_status
+
+    def revoke_before_expiry_update(*args, **kwargs):
+        writer.revoke_connection("w1", "u1")
+        return set_status(*args, **kwargs)
+
+    monkeypatch.setattr(reader, "_set_connection_status", revoke_before_expiry_update)
+
+    assert reader.load_connection("w1", "u1") is None
+    assert writer.load_connection("w1", "u1") is None
+
+
+@pytest.mark.parametrize("legacy_generation", [False, True])
+def test_actual_expiry_clears_only_scoped_credentials(tmp_path, legacy_generation):
+    store = _store(tmp_path)
+    for workspace_id, user_id in [("w1", "u1"), ("w2", "u1"), ("w1", "u2")]:
+        store.save_connection(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            remote_nickname=None,
+            cookies={"auth": f"{workspace_id}-{user_id}"},
+            expires_at=_future(),
+        )
+    with store.connection:
+        store.connection.execute(
+            """
+            UPDATE learning_connections
+            SET expires_at = ?, connection_generation =
+                CASE WHEN ? THEN NULL ELSE connection_generation END
+            WHERE workspace_id = 'w1' AND user_id = 'u1'
+            """,
+            ((datetime.now(UTC) - timedelta(seconds=1)).isoformat(), legacy_generation),
+        )
+
+    expired = store.load_connection("w1", "u1")
+
+    assert expired is not None
+    assert expired.status == "expired"
+    assert expired.cookies is None
+    row = store.connection.execute(
+        "SELECT status, session_nonce, session_ciphertext FROM learning_connections "
+        "WHERE workspace_id = 'w1' AND user_id = 'u1'"
+    ).fetchone()
+    assert tuple(row) == ("expired", None, None)
+    assert store.load_connection("w2", "u1").cookies == {"auth": "w2-u1"}
+    assert store.load_connection("w1", "u2").cookies == {"auth": "w1-u2"}
+    store.revoke_connection("w1", "u1")
+    assert store.load_connection("w1", "u1") is None
+    assert store.load_connection("w2", "u1").status == "connected"
+    assert store.load_connection("w1", "u2").status == "connected"
 
 
 def test_preview_round_trip_is_scoped_to_workspace_and_user(tmp_path):

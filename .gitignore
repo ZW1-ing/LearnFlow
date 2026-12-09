@@ -28,3 +28,8 @@ presentation/
 # Local scratch
 .msg.txt
 .git-commit-msg.txt
+/scratch/
+
+# Local presentation sources and generated submission drafts
+/ppt/
+/知序LearnFlow项目简介.docx

@@ -178,15 +178,26 @@ def _extract_docx(path: Path) -> str:
 def _extract_pptx(path: Path) -> str:
     from pptx import Presentation
 
-    presentation = Presentation(str(path))
-    slides: list[str] = []
-    for index, slide in enumerate(presentation.slides, start=1):
+    def shape_text(shapes) -> list[str]:
         parts: list[str] = []
-        for shape in slide.shapes:
+        for shape in shapes:
             if getattr(shape, "has_text_frame", False):
                 value = shape.text.strip()
                 if value:
                     parts.append(value)
+            if getattr(shape, "has_table", False):
+                for row in shape.table.rows:
+                    value = " | ".join(cell.text.strip() for cell in row.cells)
+                    if value.strip(" |"):
+                        parts.append(value)
+            if hasattr(shape, "shapes"):
+                parts.extend(shape_text(shape.shapes))
+        return parts
+
+    presentation = Presentation(str(path))
+    slides: list[str] = []
+    for index, slide in enumerate(presentation.slides, start=1):
+        parts = shape_text(slide.shapes)
         if parts:
             slides.append(f"# 第 {index} 页\n\n" + "\n\n".join(parts))
     return "\n\n".join(slides)
@@ -204,12 +215,18 @@ def extract_text(path: Path, mime_type: str | None) -> TextExtraction:
         if suffix == ".md":
             text = _strip_markdown_metadata(text)
         return TextExtraction(text=text, status="ready")
-    if suffix == ".pdf":
-        return TextExtraction(text=_extract_pdf(path), status="ready")
-    if suffix == ".docx":
-        return TextExtraction(text=_extract_docx(path), status="ready")
-    if suffix == ".pptx":
-        return TextExtraction(text=_extract_pptx(path), status="ready")
+    document_extractors = {
+        ".pdf": _extract_pdf,
+        ".docx": _extract_docx,
+        ".pptx": _extract_pptx,
+    }
+    if suffix in document_extractors:
+        text = document_extractors[suffix](path)
+        return TextExtraction(
+            text=text,
+            status="ready",
+            error=None if text.strip() else "no_extractable_text",
+        )
     if suffix in {".png", ".jpg", ".jpeg", ".webp"}:
         try:
             text = _ocr_image(path)

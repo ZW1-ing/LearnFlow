@@ -76,6 +76,90 @@ def test_qr_login_polls_to_connected_state():
     assert adapter.take_cookies(started.id) == {"auth": "session-token"}
 
 
+@pytest.mark.parametrize("verification_flag", ["containTwoFactorLogin", "doubleFactorLogin"])
+@pytest.mark.parametrize("upstream_status", [True, False])
+def test_qr_login_requires_additional_verification_before_releasing_cookies(
+    verification_flag, upstream_status
+):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/login":
+            return httpx.Response(
+                200,
+                text=(
+                    '<input id="uuid" value="uuid-1">'
+                    '<input id="enc" value="enc-1">'
+                    '<img id="quickCode" src="/createqr?uuid=uuid-1">'
+                ),
+            )
+        if request.url.path == "/createqr":
+            return httpx.Response(200, content=PNG_BYTES)
+        if request.url.path == "/getauthstatus/v2":
+            return httpx.Response(
+                200,
+                json={
+                    "status": upstream_status,
+                    verification_flag: True,
+                    "twoFactorLoginPCUrl": "https://passport2.chaoxing.test/verification",
+                },
+                headers={"set-cookie": "auth=provisional-token; Path=/"},
+            )
+        raise AssertionError(f"unexpected request: {request.url}")
+
+    adapter = _adapter(handler)
+    ticket = adapter.start_login()
+
+    result = adapter.login_status(ticket.id)
+
+    assert result.status == "verification_required"
+    assert result.message == "verification_required"
+    assert adapter.login_status(ticket.id).status == "verification_required"
+    with pytest.raises(ValueError, match="^login_not_connected$"):
+        adapter.take_cookies(ticket.id)
+
+
+@pytest.mark.parametrize(
+    ("response_type", "expected_status", "expected_message"),
+    [
+        (2, "expired", "login_expired"),
+        (6, "cancelled", "login_cancelled"),
+        (7, "verification_required", "verification_required"),
+    ],
+)
+def test_qr_login_terminal_response_does_not_release_cookies(
+    response_type, expected_status, expected_message
+):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/login":
+            return httpx.Response(
+                200,
+                text=(
+                    '<input id="uuid" value="uuid-1">'
+                    '<input id="enc" value="enc-1">'
+                    '<img id="quickCode" src="/createqr?uuid=uuid-1">'
+                ),
+            )
+        if request.url.path == "/createqr":
+            return httpx.Response(200, content=PNG_BYTES)
+        if request.url.path == "/getauthstatus/v2":
+            return httpx.Response(
+                200,
+                json={"status": False, "type": response_type},
+                headers={"set-cookie": "auth=provisional-token; Path=/"},
+            )
+        raise AssertionError(f"unexpected request: {request.url}")
+
+    adapter = _adapter(handler)
+    ticket = adapter.start_login()
+
+    result = adapter.login_status(ticket.id)
+
+    assert result.status == expected_status
+    assert result.message == expected_message
+    assert adapter.login_status(ticket.id).status == expected_status
+    with pytest.raises(ValueError, match="^login_not_connected$"):
+        adapter.take_cookies(ticket.id)
+
+
 def test_login_expiry_and_refresh():
     revisions = {"qr": 0}
 

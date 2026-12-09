@@ -197,7 +197,14 @@ async def test_personal_tutor_answers_only_from_owned_course(workspace):
         assert foreign.status_code == 404
 
 
-def _quiz_run(app, workspace_id, learner_id, course_id, run_id="personal-run"):
+def _quiz_run(
+    app,
+    workspace_id,
+    learner_id,
+    course_id,
+    run_id="personal-run",
+    question_knowledge_point=None,
+):
     app.state.repository.create_run(
         GenerationRun(
             id=run_id,
@@ -222,6 +229,11 @@ def _quiz_run(app, workspace_id, learner_id, course_id, run_id="personal-run"):
                         "options": ["[0, 2, 4]", "[1, 2, 3]", "[2, 4, 6]"],
                         "answer": 0,
                         "explanation": "range(3) 产生 0、1、2，分别乘以 2。",
+                        **(
+                            {"knowledge_point": question_knowledge_point}
+                            if question_knowledge_point is not None
+                            else {}
+                        ),
                     }
                 ]
             },
@@ -257,12 +269,43 @@ async def test_personal_assessment_grades_the_same_owned_run_quiz(workspace):
     assert result.json()["total"] == 1
     assert result.json()["mastery"] == {"列表推导式": 0.95}
     assert result.json()["updated_profile"]["mastery"][f"{course['id']}:列表推导式"] == 0.95
+    assert result.json()["review"][0]["selected_answer"] == 0
+    assert result.json()["review"][0]["correct_answer"] == 0
+    assert result.json()["review"][0]["correct"] is True
+    assert result.json()["review"][0]["explanation"]
     for answers in [{"q1": 0}, {"list-q": 3}, {"list-q": -1}, {"list-q": True}]:
         invalid = await client.post(
             f"/api/learners/{learner['id']}/assessments",
             json={"runId": run_id, "answers": answers},
         )
         assert invalid.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_personal_assessment_falls_back_to_run_topic_for_unmapped_question(
+    workspace,
+):
+    app, client, workspace_id = workspace
+    learner = await _learner(client)
+    course = await _personal_course(client)
+    run_id = _quiz_run(
+        app,
+        workspace_id,
+        learner["id"],
+        course["id"],
+        question_knowledge_point="模型临时标签",
+    )
+
+    response = await client.post(
+        f"/api/learners/{learner['id']}/assessments",
+        json={"runId": run_id, "answers": {"list-q": 0}},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["mastery"] == {"列表推导式": 0.95}
+    assert response.json()["updated_profile"]["mastery"][
+        f"{course['id']}:列表推导式"
+    ] == 0.95
 
 
 @pytest.mark.asyncio
@@ -395,17 +438,22 @@ async def test_personal_course_level_quiz_updates_only_actual_point_mastery(
     ).json()["questions"]
     assert public[0]["knowledge_point"] == "列表推导式"
     assert public[1]["knowledge_point"] == "字典"
-    assert public[2]["knowledge_point"] == ""
+    assert public[2]["knowledge_point"] == topic
     result = await client.post(
         f"/api/learners/{learner['id']}/assessments",
         json={"runId": "course-level-run", "answers": {"q1": 0, "q2": 0, "q3": 1}},
     )
     assert result.status_code == 200
     assert result.json()["score"] == 33
-    assert result.json()["mastery"] == {"列表推导式": 0.95, "字典": 0.3}
+    expected_mastery = (
+        {"列表推导式": 0.62, "字典": 0.3}
+        if topic == "列表推导式"
+        else {"列表推导式": 0.95, "字典": 0.3, topic: 0.3}
+    )
+    assert result.json()["mastery"] == expected_mastery
     assert result.json()["updated_profile"]["mastery"] == {
-        f"{course['id']}:列表推导式": 0.95,
-        f"{course['id']}:字典": 0.3,
+        f"{course['id']}:{point}": value
+        for point, value in expected_mastery.items()
     }
     path = (
         await client.post(
@@ -414,7 +462,8 @@ async def test_personal_course_level_quiz_updates_only_actual_point_mastery(
     ).json()
     assert path["nodes"][0]["topic"] == "字典"
     assert "30%" in path["nodes"][0]["recommendation"]
-    assert "95%" in path["nodes"][1]["recommendation"]
+    expected_list_mastery = 62 if topic == "列表推导式" else 95
+    assert f"{expected_list_mastery}%" in path["nodes"][1]["recommendation"]
 
 
 @pytest.mark.asyncio

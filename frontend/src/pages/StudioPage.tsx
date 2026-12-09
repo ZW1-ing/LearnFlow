@@ -12,7 +12,14 @@ import type {
   LearningResource,
   RunSnapshot,
 } from "../types";
-import type { WorkspaceState, WorkspaceTarget } from "../workspace";
+import {
+  archiveRunForContext,
+  beginRunContext,
+  removeArchivedRun,
+  transitionRunContext,
+  type WorkspaceState,
+  type WorkspaceTarget,
+} from "../workspace";
 
 interface Props {
   learner: Learner | null;
@@ -97,6 +104,7 @@ export default function StudioPage({
   const [recoveryAttempt, setRecoveryAttempt] = useState(0);
   const [recoverable, setRecoverable] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const topicField = useRef<HTMLInputElement>(null);
   const editedTopicFor = useRef<string | null>(null);
   const viewingLegacyRun = Boolean(workspace.latestRunId && !workspace.sourceCourseId);
@@ -104,6 +112,13 @@ export default function StudioPage({
   useEffect(() => {
     setTopic(workspace.activeTopic);
   }, [workspace.activeTopic, learner?.id]);
+
+  useEffect(() => {
+    const pendingCourseId = workspace.pendingCaptureCourseId;
+    if (!pendingCourseId) return;
+    onWorkspaceChange({ pendingCaptureCourseId: null });
+    onCapture?.(pendingCourseId);
+  }, [onCapture, onWorkspaceChange, workspace.pendingCaptureCourseId]);
 
   // Offer a starting topic, but respect a deliberate edit to the field, including clearing it.
   useEffect(() => {
@@ -134,19 +149,24 @@ export default function StudioPage({
     const nextId = next?.id ?? "";
     setCourseId(nextId);
     if (nextId && nextId !== workspace.sourceCourseId) {
-      onWorkspaceChange({
-        sourceCourseId: nextId,
-        ...(workspace.sourceCourseId ? {
-          latestRunId: null,
-          latestRunStatus: "idle" as const,
-          resourceCount: 0,
-          pathGenerated: false,
-          lastAssessmentScore: null,
-          lastAssessmentAt: null,
-        } : {}),
-      });
+      if (workspace.sourceCourseId) {
+        onWorkspaceChange(transitionRunContext(workspace, {
+          sourceCourseId: nextId,
+          activeTopic: workspace.activeTopic,
+        }));
+      } else {
+        onWorkspaceChange({ sourceCourseId: nextId });
+      }
     }
-  }, [courseId, courses, onWorkspaceChange, topic, viewingLegacyRun, workspace.sourceCourseId]);
+  }, [
+    courseId,
+    courses,
+    onWorkspaceChange,
+    topic,
+    viewingLegacyRun,
+    workspace.activeTopic,
+    workspace.sourceCourseId,
+  ]);
 
   useEffect(() => {
     const learnerId = learner?.id;
@@ -173,6 +193,17 @@ export default function StudioPage({
             latestRunStatus: "queued",
           });
         } else {
+          onWorkspaceChange({
+            runHistory: archiveRunForContext(
+              workspace,
+              {
+                sourceCourseId: pending.courseId || null,
+                activeTopic: pending.topic,
+              },
+              run.id,
+              run.status as WorkspaceState["latestRunStatus"],
+            ),
+          });
           setGenerating(false);
         }
       })
@@ -223,6 +254,10 @@ export default function StudioPage({
           latestRunId: null,
           latestRunStatus: "idle",
           resourceCount: 0,
+          runHistory: removeArchivedRun(workspace.runHistory, {
+            sourceCourseId: workspace.sourceCourseId ?? null,
+            activeTopic: workspace.activeTopic,
+          }),
         });
         setError("上次生成内容与当前主题或知识来源不一致，请重新生成。");
         return false;
@@ -276,7 +311,15 @@ export default function StudioPage({
       } catch (caught) {
         if (!isCurrent()) return;
         if (caught instanceof ApiError && caught.status === 404) {
-          onWorkspaceChange({ latestRunId: null, latestRunStatus: "idle", resourceCount: 0 });
+          onWorkspaceChange({
+            latestRunId: null,
+            latestRunStatus: "idle",
+            resourceCount: 0,
+            runHistory: removeArchivedRun(workspace.runHistory, {
+              sourceCourseId: workspace.sourceCourseId ?? null,
+              activeTopic: workspace.activeTopic,
+            }),
+          });
           setError("上次资源运行已失效，请重新生成。");
         } else {
           setRecoverable(true);
@@ -321,9 +364,12 @@ export default function StudioPage({
     setError(null);
     setEvents([]);
     setResources([]);
-    onWorkspaceChange({
+    const context = {
       activeTopic: topic.trim(),
       sourceCourseId: courseId,
+    };
+    onWorkspaceChange({
+      ...beginRunContext(workspace, context),
       latestRunId: null,
       latestRunStatus: "queued",
       resourceCount: 0,
@@ -348,14 +394,15 @@ export default function StudioPage({
     setEvents([]);
     setError(null);
     setRecoverable(false);
+    const context = {
+      activeTopic: patch.activeTopic ?? workspace.activeTopic,
+      sourceCourseId: patch.sourceCourseId !== undefined
+        ? patch.sourceCourseId
+        : workspace.sourceCourseId,
+    };
     onWorkspaceChange({
       ...patch,
-      latestRunId: null,
-      latestRunStatus: "idle",
-      resourceCount: 0,
-      pathGenerated: false,
-      lastAssessmentScore: null,
-      lastAssessmentAt: null,
+      ...transitionRunContext(workspace, context),
     });
   };
 
@@ -371,6 +418,9 @@ export default function StudioPage({
     Boolean(selectedCourse) &&
     sourceReady;
   const alternativeSource = courses.find((course) => course.id !== courseId && course.knowledgeCount > 0);
+  const historyRuns = (workspace.runHistory ?? [])
+    .filter((run) => run.status !== "idle")
+    .slice(0, 4);
   const preparing = !generating && !workspace.latestRunId && !error;
   const awaitingProgress = Boolean(workspace.latestRunId)
     && (workspace.latestRunStatus === "queued" || workspace.latestRunStatus === "running");
@@ -482,6 +532,43 @@ export default function StudioPage({
                 ? "重试生成六类资源"
                 : "生成六类资源"}
           </button>
+          <div className="studio-history">
+            <button
+              className="secondary-button"
+              disabled={generating || Boolean(creation.current)}
+              onClick={() => setHistoryOpen((open) => !open)}
+            >
+              历史生成
+            </button>
+            {historyOpen ? (
+              <div className="studio-history-menu" role="menu">
+                {historyRuns.length ? historyRuns.map((run) => {
+                  const source = courses.find((course) => course.id === run.sourceCourseId);
+                  return (
+                    <button
+                      key={run.runId}
+                      role="menuitem"
+                      aria-label={`恢复《${run.topic}》`}
+                      onClick={() => {
+                        setHistoryOpen(false);
+                        setTopic(run.topic);
+                        setCourseId(run.sourceCourseId ?? "");
+                        changeContext({
+                          activeTopic: run.topic,
+                          sourceCourseId: run.sourceCourseId ?? null,
+                        });
+                      }}
+                    >
+                      <strong>恢复《{run.topic}》</strong>
+                      <span>{source?.title ?? "未绑定文件夹"}</span>
+                    </button>
+                  );
+                }) : (
+                  <p>暂无历史生成</p>
+                )}
+              </div>
+            ) : null}
+          </div>
         </div>
       </section>
 
