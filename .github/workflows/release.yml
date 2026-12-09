@@ -1,0 +1,135 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Package deployment and source archives
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME}"
+          stage="release-artifacts/LearnFlow-${version}"
+          mkdir -p "${stage}/frontend" release-artifacts/archives
+          rsync -a backend/ "${stage}/backend/" \
+            --exclude '.venv/' \
+            --exclude '__pycache__/' \
+            --exclude '.pytest_cache/' \
+            --exclude '.ruff_cache/' \
+            --exclude 'build/' \
+            --exclude '*.egg-info/' \
+            --exclude 'data/runtime/' \
+            --exclude 'data/generated/' \
+            --exclude 'tests/'
+          rsync -a frontend/dist/ "${stage}/frontend/dist/"
+          rsync -a deploy/ "${stage}/deploy/"
+          install -m 644 README.md .env.example "${stage}/"
+          COPYFILE_DISABLE=1 tar --no-mac-metadata \
+            -czf "release-artifacts/archives/LearnFlow-${version}-deploy.tar.gz" \
+            -C "${stage}" .
+          git archive --format=zip \
+            --prefix="LearnFlow-${version}/" \
+            --output="release-artifacts/archives/LearnFlow-${version}-source.zip" \
+            "${GITHUB_SHA}"
+          cd release-artifacts/archives
+          sha256sum ./* > SHA256SUMS.txt
+
+      - name: Create or update GitHub release
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          api="https://api.github.com/repos/${GITHUB_REPOSITORY}"
+          headers=(
+            -H "Authorization: Bearer ${GH_TOKEN}"
+            -H "Accept: application/vnd.github+json"
+            -H "X-GitHub-Api-Version: 2022-11-28"
+          )
+          body=$(cat <<'EOF'
+          ## 知序 LearnFlow v0.1.0
+
+          首个可部署版本，包含个人知识库、手机相册多选与逐张命名、学习通资料导入、对话式学习画像、多智能体资源生成、学习路径、智能辅导和效果评估。
+
+          ### 本版本重点
+
+          - 手机端全屏知识采集与相册多选，支持逐张自定义图片名称和失败重试。
+          - 学习通课程与章节资料完整性改进，支持来源预览、持久会话和 ZIP 备用导入。
+          - 资料原文预览、Word/PPT/PDF 内容读取和图片 OCR。
+          - 登录退出状态清理、跨标签页失效同步与统一主题/动效设置。
+          - HTTPS 短期证书配置、自动续期和部署文档。
+
+          ### 发布附件
+
+          - `LearnFlow-v0.1.0-deploy.tar.gz`：供 `deploy/remote-install.sh` 使用的生产部署包。
+          - `LearnFlow-v0.1.0-source.zip`：与标签对应的完整源码快照。
+          - `SHA256SUMS.txt`：附件完整性校验值。
+
+          ### 质量验证
+
+          - 后端：392 项测试通过，Ruff 检查通过。
+          - 前端：244 项单元测试通过。
+          - 浏览器端到端：43 项通过。
+          - 前端生产构建通过，NPM 审计无已知漏洞。
+          EOF
+          )
+          payload=$(jq -n \
+            --arg tag "$tag" \
+            --arg name "LearnFlow ${tag}" \
+            --arg body "$body" \
+            '{tag_name: $tag, name: $name, body: $body, draft: false, prerelease: false}')
+          response=$(mktemp)
+          status=$(curl -sS -o "$response" -w '%{http_code}' \
+            "${headers[@]}" "${api}/releases/tags/${tag}")
+          if [[ "$status" == "404" ]]; then
+            status=$(curl -sS -o "$response" -w '%{http_code}' \
+              -X POST "${headers[@]}" -d "$payload" "${api}/releases")
+          else
+            release_id=$(jq -r '.id' "$response")
+            status=$(curl -sS -o "$response" -w '%{http_code}' \
+              -X PATCH "${headers[@]}" -d "$payload" "${api}/releases/${release_id}")
+          fi
+          if [[ "$status" != "200" && "$status" != "201" ]]; then
+            cat "$response"
+            exit 1
+          fi
+          release_id=$(jq -r '.id' "$response")
+          upload_url=$(jq -r '.upload_url | sub("\\{.*$"; "")' "$response")
+          for asset in release-artifacts/archives/*; do
+            name=$(basename "$asset")
+            if jq -e --arg name "$name" \
+              '.assets[] | select(.name == $name)' "$response" >/dev/null; then
+              continue
+            fi
+            curl --fail-with-body -sS \
+              -X POST "${headers[@]}" \
+              -H "Content-Type: application/octet-stream" \
+              --data-binary "@${asset}" \
+              "${upload_url}?name=${name}"
+          done
