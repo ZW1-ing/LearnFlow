@@ -39,17 +39,6 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Install Android 37 SDK
-        run: |
-          set -euo pipefail
-          sdkmanager_bin=$(command -v sdkmanager || true)
-          if [[ -z "$sdkmanager_bin" ]]; then
-            sdkmanager_bin=$(find "${ANDROID_SDK_ROOT}" -type f -name sdkmanager | head -n 1)
-          fi
-          test -n "$sdkmanager_bin"
-          yes | "$sdkmanager_bin" --licenses >/dev/null || true
-          "$sdkmanager_bin" "platforms;android-37"
-
       - name: Build Android APK
         working-directory: frontend
         run: |
