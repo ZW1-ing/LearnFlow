@@ -420,6 +420,10 @@ export const knowledgeApi = {
     return request(`/assets/${encodeURIComponent(assetId)}`, { signal });
   },
 
+  translateAsset(assetId: string, signal?: AbortSignal): Promise<AssetDetail> {
+    return request(`/assets/${encodeURIComponent(assetId)}/translate`, { method: "POST", signal });
+  },
+
   deleteAsset(assetId: string): Promise<void> {
     return emptyRequest(`/assets/${encodeURIComponent(assetId)}`);
   },

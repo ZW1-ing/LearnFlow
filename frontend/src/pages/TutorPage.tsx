@@ -165,7 +165,7 @@ export default function TutorPage({
         <h2>先建立课程会话</h2>
         <p>有依据的辅导需要绑定当前学习者和课程知识库。</p>
         <button className="primary-button" onClick={onNeedLearner}>
-          建立我的学习画像
+          使用知识库开始
         </button>
       </div>
     );
@@ -239,7 +239,7 @@ export default function TutorPage({
       <section className="tutor-main">
         <div className="panel-heading">
           <div>
-            <span className="eyebrow">GROUNDED TUTOR</span>
+            <span className="eyebrow">基于资料的智能辅导</span>
             <h2>先找证据，再回答</h2>
             <p>{sourceDescription}；依据不足时系统会拒绝编造。</p>
           </div>
@@ -382,7 +382,7 @@ export default function TutorPage({
                         <div className="error-panel" role="region" aria-label="原资料">
                           <div className="section-heading compact-heading">
                             <div>
-                              <span className="eyebrow">ORIGINAL SOURCE</span>
+                              <span className="eyebrow">原始资料</span>
                               <h3>{sourceDetail.source.title}</h3>
                             </div>
                             <button
@@ -485,7 +485,7 @@ export default function TutorPage({
       </section>
 
       <aside className="tutor-aside">
-        <span className="eyebrow">SAFETY BOUNDARY</span>
+        <span className="eyebrow">辅导边界</span>
         <h3>可追溯回答</h3>
         <p>
           回答只使用当前知识来源中的证据；资料不足时会明确说明，并建议补充相关内容。

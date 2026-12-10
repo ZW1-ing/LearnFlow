@@ -68,7 +68,7 @@ export function QuizView({ questions }: { questions: QuizQuestion[] }) {
             key={question.id}
           >
             <span className="resource-kicker">
-              QUESTION {String(index + 1).padStart(2, "0")}
+              题目 {String(index + 1).padStart(2, "0")}
             </span>
             <h4>{question.stem}</h4>
             <div className="quiz-options">
@@ -218,7 +218,7 @@ export function CodelabView({
 
       <div className="code-block">
         <div className="code-block-head">
-          <span className="code-label">STARTER · {language}</span>
+          <span className="code-label">初始代码 · {language}</span>
           <button onClick={() => copy("starter", starter)}>
             {copied === "starter" ? "已复制" : "复制"}
           </button>
@@ -244,7 +244,7 @@ export function CodelabView({
       {showSolution ? (
         <div className="code-block">
           <div className="code-block-head">
-            <span className="code-label">REFERENCE</span>
+            <span className="code-label">参考答案</span>
             <button onClick={() => copy("solution", solution)}>
               {copied === "solution" ? "已复制" : "复制"}
             </button>

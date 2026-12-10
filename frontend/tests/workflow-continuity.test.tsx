@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useCallback, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { knowledgeApi } from "../src/api";
 import CourseDetailPage from "../src/pages/CourseDetailPage";
 import PathPage from "../src/pages/PathPage";
 import StudioPage from "../src/pages/StudioPage";
@@ -53,6 +54,7 @@ const initialWorkspace: WorkspaceState = {
 
 beforeEach(() => {
   localStorage.clear();
+  vi.spyOn(knowledgeApi, "search").mockResolvedValue([]);
 });
 
 function response(body: unknown, status = 200) {
@@ -180,11 +182,12 @@ test("a missing source folder offers navigation instead of a startup indicator",
   expect(onNavigate).toHaveBeenCalledExactlyOnceWith("courses");
 });
 
-test("the studio explains a missing topic and focuses the actual topic field", () => {
+test("the studio lets a learner clear the folder topic and focuses the actual topic field", () => {
   render(<StudioHarness initial={{
     ...initialWorkspace, activeTopic: "", latestRunId: null, latestRunStatus: "idle",
   }} />);
 
+  fireEvent.change(screen.getByLabelText("学习主题"), { target: { value: "" } });
   expect(screen.getByRole("button", { name: "生成六类资源" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "填写学习主题" }));
   expect(screen.getByLabelText("学习主题")).toHaveFocus();
@@ -443,8 +446,9 @@ test("run recovery does not require a still-available source folder", async () =
   vi.stubGlobal("fetch", vi.fn(async () => restored
     ? response(snapshot({ status: "completed", resources: [documentResource] }))
     : response({ detail: "temporary_unavailable" }, 503)));
-  render(<StudioHarness folders={[]} />);
-  const recover = await screen.findByRole("button", { name: "恢复生成进度" });
+  const view = render(<StudioHarness folders={[]} />);
+  const controls = within(view.container.querySelector(".studio-controls") as HTMLElement);
+  const recover = await controls.findByRole("button", { name: "恢复生成进度" });
   restored = true;
   fireEvent.click(recover);
 

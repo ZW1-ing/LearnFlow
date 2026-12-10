@@ -1,7 +1,7 @@
 import { AlertCircle, ArrowRight, Clock3, FilePlus2, LoaderCircle, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { ApiError, api } from "../api";
+import { ApiError, api, knowledgeApi } from "../api";
 import AgentTimeline from "../components/AgentTimeline";
 import ResourcePanel from "../components/ResourcePanel";
 import type {
@@ -31,14 +31,6 @@ interface Props {
   onCapture?: (courseId?: string, opener?: HTMLButtonElement) => void;
   onCreateCourse?: (opener?: HTMLButtonElement) => void;
 }
-
-const topics = [
-  "神经网络",
-  "机器学习",
-  "搜索与问题求解",
-  "人工智能伦理",
-  "人工智能概述",
-];
 
 interface PendingCreation {
   topic: string;
@@ -92,6 +84,7 @@ export default function StudioPage({
 }: Props) {
   const [topic, setTopic] = useState(workspace.activeTopic);
   const [courseId, setCourseId] = useState(workspace.sourceCourseId ?? "");
+  const [topics, setTopics] = useState<string[]>([]);
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [resources, setResources] = useState<LearningResource[]>([]);
   const [generating, setGenerating] = useState(
@@ -108,6 +101,7 @@ export default function StudioPage({
   const topicField = useRef<HTMLInputElement>(null);
   const editedTopicFor = useRef<string | null>(null);
   const viewingLegacyRun = Boolean(workspace.latestRunId && !workspace.sourceCourseId);
+  const sourceHasKnowledge = courses.some((course) => course.id === courseId && course.knowledgeCount > 0);
 
   useEffect(() => {
     setTopic(workspace.activeTopic);
@@ -120,16 +114,6 @@ export default function StudioPage({
     onCapture?.(pendingCourseId);
   }, [onCapture, onWorkspaceChange, workspace.pendingCaptureCourseId]);
 
-  // Offer a starting topic, but respect a deliberate edit to the field, including clearing it.
-  useEffect(() => {
-    if (!learner || workspace.activeTopic || editedTopicFor.current === learner.id) return;
-    const derived = topicFromProfile(learner);
-    if (derived) {
-      setTopic(derived);
-      onWorkspaceChange({ activeTopic: derived });
-    }
-  }, [learner, onWorkspaceChange, workspace.activeTopic]);
-
   useEffect(() => {
     if (viewingLegacyRun) {
       setCourseId("");
@@ -138,35 +122,48 @@ export default function StudioPage({
     const stored = courses.find((course) => course.id === workspace.sourceCourseId);
     const current = courses.find((course) => course.id === courseId);
     const usable = courses.filter((course) => (course.knowledgeCount ?? 0) > 0);
-    const probe = topic.slice(0, 2);
-    const matching =
-      probe.length > 0
-        ? usable.find((course) => course.title.includes(probe))
-        : undefined;
     const next = stored
       ?? (current && current.knowledgeCount > 0 ? current : undefined)
-      ?? matching ?? usable[0] ?? current ?? courses[0];
+      ?? usable[0] ?? current ?? courses[0];
     const nextId = next?.id ?? "";
+    const shouldUseFolderTopic = next
+      && ((!workspace.activeTopic && editedTopicFor.current !== nextId)
+        || Boolean(workspace.sourceCourseId && !stored));
+    const nextTopic = shouldUseFolderTopic ? next.title : workspace.activeTopic;
     setCourseId(nextId);
-    if (nextId && nextId !== workspace.sourceCourseId) {
+    if (shouldUseFolderTopic) setTopic(nextTopic);
+    if (nextId && (nextId !== workspace.sourceCourseId || nextTopic !== workspace.activeTopic)) {
       if (workspace.sourceCourseId) {
         onWorkspaceChange(transitionRunContext(workspace, {
           sourceCourseId: nextId,
-          activeTopic: workspace.activeTopic,
+          activeTopic: nextTopic,
         }));
       } else {
-        onWorkspaceChange({ sourceCourseId: nextId });
+        onWorkspaceChange({ sourceCourseId: nextId, activeTopic: nextTopic });
       }
     }
   }, [
     courseId,
     courses,
     onWorkspaceChange,
-    topic,
     viewingLegacyRun,
     workspace.activeTopic,
     workspace.sourceCourseId,
   ]);
+
+  useEffect(() => {
+    setTopics([]);
+    if (!learner || !courseId || !sourceHasKnowledge) return;
+    let active = true;
+    void knowledgeApi.search("", undefined, courseId).then((chunks) => {
+      if (!active) return;
+      const suggestions = [...new Set(chunks.map((chunk) => chunk.title?.trim()).filter(Boolean))];
+      if (suggestions.length) setTopics(suggestions);
+    }).catch(() => {
+      // Suggestions are optional; the chosen folder remains usable if this read fails.
+    });
+    return () => { active = false; };
+  }, [courseId, sourceHasKnowledge, learner?.id]);
 
   useEffect(() => {
     const learnerId = learner?.id;
@@ -340,32 +337,34 @@ export default function StudioPage({
     return (
       <div className="empty-page">
         <Sparkles size={28} />
-        <h2>先建立学习画像</h2>
-        <p>智能体需要画像来调整难度、媒介和资源组合。</p>
+        <h2>从自己的知识库开始</h2>
+        <p>选择资料就能生成学习内容，学习画像可随时补充。</p>
         <button className="primary-button" onClick={onNeedLearner}>
-          建立我的学习画像
+          使用知识库开始
         </button>
       </div>
     );
   }
 
-  const generate = () => {
+  const generate = (chosenTopic = topic.trim(), recoverExisting = true) => {
     if (creation.current || generating) return;
-    if (recoverable && workspace.latestRunId) {
+    if (recoverExisting && recoverable && workspace.latestRunId) {
       setRecoveryAttempt((value) => value + 1);
       return;
     }
-    if (!canGenerate) return;
+    if (!chosenTopic || !selectedCourse || !sourceReady) return;
     if (pendingCreations.has(learner.id)) {
       setCreationAttempt((value) => value + 1);
       return;
     }
     setGenerating(true);
     setError(null);
+    setRecoverable(false);
     setEvents([]);
     setResources([]);
+    setTopic(chosenTopic);
     const context = {
-      activeTopic: topic.trim(),
+      activeTopic: chosenTopic,
       sourceCourseId: courseId,
     };
     onWorkspaceChange({
@@ -378,9 +377,9 @@ export default function StudioPage({
       lastAssessmentAt: null,
     });
     const pending: PendingCreation = {
-      topic: topic.trim(),
+      topic: chosenTopic,
       courseId,
-      promise: api.createRun(learner.id, topic.trim(), courseId),
+      promise: api.createRun(learner.id, chosenTopic, courseId),
     };
     void pending.promise.catch(() => undefined);
     pendingCreations.set(learner.id, pending);
@@ -465,16 +464,16 @@ export default function StudioPage({
           : !sourceReady
             ? "需要先从笔记或文档中提取文字知识。当前没有启动生成任务。"
             : !topic.trim()
-              ? "输入想学习的知识点，例如：链表、神经网络。"
+              ? "输入资料中的知识点，或直接按整个文件夹生成。"
               : "知识来源已就绪，点击上方“生成六类资源”开始。";
 
   return (
     <div className="page-stack">
       <section className="studio-toolbar">
         <div>
-          <span className="eyebrow">MULTI-AGENT STUDIO</span>
-          <h2>把画像变成一套可学习的内容</h2>
-          <p>课程分析、资源生成与质检由不同角色协作完成。</p>
+          <span className="eyebrow">多智能体工作台</span>
+          <h2>把知识库变成可学习的内容</h2>
+          <p>以所选文件夹的资料为依据；画像用于调整学习偏好，可随时补充。</p>
         </div>
         <div className="studio-controls">
           <label>
@@ -484,8 +483,11 @@ export default function StudioPage({
               disabled={generating}
               onChange={(event) => {
                 const value = event.target.value;
+                const nextTopic = courses.find((course) => course.id === value)?.title ?? "";
+                editedTopicFor.current = null;
                 setCourseId(value);
-                changeContext({ sourceCourseId: value });
+                setTopic(nextTopic);
+                changeContext({ sourceCourseId: value, activeTopic: nextTopic });
               }}
             >
               {viewingLegacyRun ? <option value="">历史资源（未绑定文件夹）</option> : null}
@@ -505,7 +507,7 @@ export default function StudioPage({
               value={topic}
               disabled={generating}
               onChange={(event) => {
-                editedTopicFor.current = learner.id;
+                editedTopicFor.current = courseId;
                 const nextTopic = event.target.value;
                 setTopic(nextTopic);
                 changeContext({ activeTopic: nextTopic });
@@ -521,7 +523,7 @@ export default function StudioPage({
           <button
             className="primary-button"
             disabled={generating || (!recoverable && !canGenerate)}
-            onClick={generate}
+            onClick={() => generate()}
           >
             {generating ? <LoaderCircle className="spin" size={17} /> : <Sparkles size={17} />}
             {generating
@@ -531,6 +533,13 @@ export default function StudioPage({
                 : failed
                 ? "重试生成六类资源"
                 : "生成六类资源"}
+          </button>
+          <button
+            className="secondary-button"
+            disabled={generating || !sourceReady || !selectedCourse}
+            onClick={() => generate(selectedCourse?.title.trim() ?? "", false)}
+          >
+            按整个文件夹生成
           </button>
           <div className="studio-history">
             <button
@@ -631,7 +640,7 @@ export default function StudioPage({
         <aside className="timeline-panel">
           <div className="mini-heading">
             <div>
-              <span className="eyebrow">AGENT TRACE</span>
+              <span className="eyebrow">智能体运行记录</span>
               <h3>协作时间线</h3>
             </div>
             {generating ? <span className="run-dot" aria-label="任务正在处理" /> : (

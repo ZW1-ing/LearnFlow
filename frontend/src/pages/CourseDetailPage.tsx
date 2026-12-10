@@ -13,9 +13,10 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { knowledgeApi } from "../api";
+import ImageKnowledgePreview, { createImagePreviewQueue } from "../components/ImageKnowledgePreview";
 import type { Course, KnowledgeAsset, KnowledgeChunk } from "../types";
 
 interface Props {
@@ -96,6 +97,17 @@ export default function CourseDetailPage({
     items: chunks, loading: chunksLoading, error: chunksError, reload: reloadChunks,
   } = useFolderSection<KnowledgeChunk>(fetchChunks, "文件夹知识点加载失败");
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const imagePreviewQueue = useMemo(() => createImagePreviewQueue(), [course.id]);
+
+  const assetsById = new Map(assets.map((asset) => [asset.id, asset]));
+  const seenImages = new Set<string>();
+  const knowledgeCards = chunks.filter((chunk) => chunk.courseId === course.id).flatMap((chunk) => {
+    const source = assetsById.get(chunk.assetId);
+    const imageAsset = source?.kind === "image" ? source : undefined;
+    if (imageAsset && seenImages.has(imageAsset.id)) return [];
+    if (imageAsset) seenImages.add(imageAsset.id);
+    return [{ chunk, source, imageAsset }];
+  });
 
   const removeAsset = async (asset: KnowledgeAsset) => {
     if (!window.confirm(`删除资料《${asset.title}》及其知识片段？`)) return;
@@ -126,7 +138,7 @@ export default function CourseDetailPage({
           <FolderClosed className="library-entry-symbol" size={30} strokeWidth={1.5} />
         </span>
         <div>
-          <span className="eyebrow">PERSONAL KNOWLEDGE FOLDER</span>
+          <span className="eyebrow">个人知识文件夹</span>
           <h2>{course.title}</h2>
           <p>{course.description || "把资料、照片、笔记和知识点集中到这里。"}</p>
           <div className="course-detail-meta">
@@ -154,12 +166,12 @@ export default function CourseDetailPage({
       <section className="folder-knowledge-panel">
         <div className="knowledge-section-heading compact-heading">
           <div>
-            <span className="eyebrow">EXTRACTED KNOWLEDGE</span>
+            <span className="eyebrow">提取的知识</span>
             <h2>文件夹知识点</h2>
           </div>
-          <span className="soft-badge">{chunks.length} 条</span>
+          <span className="soft-badge">{knowledgeCards.length} 条</span>
         </div>
-        {chunksLoading ? (
+        {chunksLoading || assetsLoading ? (
           <div className="loading-panel" role="status">
             <LoaderCircle className="spin" size={20} />
             正在读取知识点
@@ -173,17 +185,23 @@ export default function CourseDetailPage({
               重新加载知识点
             </button>
           </div>
-        ) : chunks.length ? (
+        ) : knowledgeCards.length ? (
           <div className="folder-knowledge-list">
-            {chunks.slice(0, 12).map((chunk) => (
-              <article key={chunk.id}>
+            {knowledgeCards.slice(0, 12).map(({ chunk, source, imageAsset }) => (
+              <article key={`${course.id}:${imageAsset?.id ?? chunk.id}`}>
                 <span className="folder-knowledge-icon">
                   <BookMarked size={16} />
                 </span>
                 <div>
-                  <strong>{chunk.title}</strong>
-                  <p>{chunk.excerpt}</p>
-                  <small>来源：{chunk.assetTitle}</small>
+                  <strong>{imageAsset?.title || (source ? chunk.title : chunk.assetTitle)}</strong>
+                  {imageAsset ? (
+                    <ImageKnowledgePreview assetId={imageAsset.id} queue={imagePreviewQueue} />
+                  ) : (
+                    <p className="folder-knowledge-excerpt">
+                      {source ? chunk.excerpt : "来源资料信息暂不可用，可查看来源。"}
+                    </p>
+                  )}
+                  <small className="folder-knowledge-source">来源：{imageAsset?.title || chunk.assetTitle}</small>
                 </div>
                 <button className="library-action" onClick={(event) => onOpenAsset(chunk.assetId, event.currentTarget)}>
                   查看来源
@@ -201,7 +219,7 @@ export default function CourseDetailPage({
 
       <section className="knowledge-section-heading compact-heading">
         <div>
-          <span className="eyebrow">COURSE MATERIALS</span>
+          <span className="eyebrow">课程资料</span>
           <h2>文件夹资料</h2>
         </div>
         <span className="soft-badge">{assets.length} 项</span>
@@ -271,7 +289,9 @@ export default function CourseDetailPage({
                   </span>
                 </div>
                 <h3>{asset.title}</h3>
-                <p>{asset.summary || "资料已保存，等待查看正文。"}</p>
+                <p>{asset.kind === "image"
+                  ? "图片资料，可查看原图与整理后的中文内容。"
+                  : asset.summary || "资料已保存，等待查看正文。"}</p>
                 <div className="asset-card-tags">
                   {asset.tags.slice(0, 4).map((tag) => (
                     <span key={tag}>{tag}</span>

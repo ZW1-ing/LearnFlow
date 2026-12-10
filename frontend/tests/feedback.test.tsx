@@ -6,8 +6,9 @@ import {
   within,
 } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { knowledgeApi } from "../src/api";
 import ResourcePanel from "../src/components/ResourcePanel";
 import AssessmentPage from "../src/pages/AssessmentPage";
 import PathPage from "../src/pages/PathPage";
@@ -44,6 +45,8 @@ const documentResource: LearningResource = {
   metadata: {},
   status: "verified",
 };
+
+beforeEach(() => { vi.spyOn(knowledgeApi, "search").mockResolvedValue([]); });
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -250,7 +253,8 @@ test("profile interview accepts custom text, removes canned prompts and never re
   );
 
   expect(screen.getByText("0 / 8 个信息项")).toBeInTheDocument();
-  expect(screen.getByText(/还缺：先修知识/)).toBeInTheDocument();
+  expect(screen.getByText(/画像可选，未填写的项目不影响使用知识库/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "用知识库生成资源" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: /我每周只能学3小时/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /我想了解监督学习/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /我喜欢看视频/ })).not.toBeInTheDocument();

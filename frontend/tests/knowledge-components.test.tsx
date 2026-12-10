@@ -325,6 +325,7 @@ test("knowledge folder shows extracted knowledge points", async () => {
 
   expect(await screen.findByText("文件夹知识点")).toBeInTheDocument();
   expect(await screen.findByText("广度优先搜索")).toBeInTheDocument();
+  expect(screen.getByText(chunk.excerpt)).toHaveClass("folder-knowledge-excerpt");
 });
 
 test.each([

@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -208,6 +209,142 @@ test("asset detail fetches and shows original content plus extracted chunks", as
   expect(
     screen.getByRole("link", { name: "打开原始文件" }).getAttribute("href"),
   ).toMatch(/\/api\/assets\/asset-1\/file$/);
+});
+
+test("image detail reads cleaned paragraphs and keeps OCR noise collapsed for reference", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+    ...asset,
+    kind: "image",
+    mimeType: "image/png",
+    content: "ARAM BD\n\n\n15 REF R\n\n开启万物互联的智能新时代\n\nText(this.message)",
+    readableContent: "开启万物互联的智能新时代\n\n\n一次开发，多端部署。\n\n原生智能 多端协同 安全可靠 生态共享",
+  })));
+  const { container } = render(<AssetDetailPage assetId={asset.id} onBack={vi.fn()} />);
+
+  const reader = await screen.findByRole("region", { name: "整理后的文字" });
+  expect(reader).toHaveTextContent("开启万物互联的智能新时代");
+  expect(reader).not.toHaveTextContent(/ARAM BD|15 REF R|Text\(this.message\)/);
+  expect(reader.querySelectorAll("p")).toHaveLength(3);
+  expect(reader.querySelector("pre")).toBeNull();
+  const raw = screen.getByText(/ARAM BD/);
+  expect(raw).not.toBeVisible();
+  const original = container.querySelector("details.asset-ocr-original");
+  expect(original).not.toHaveAttribute("open");
+  fireEvent.click(screen.getByText("原始识别结果"));
+  expect(raw).toBeVisible();
+});
+
+test.each(["", undefined])("unreadable image content does not leak raw noise into the reading view (%s)", async (readableContent) => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+    ...asset, kind: "image", mimeType: "image/png",
+    content: "15 REF R <> 88 o> Text(this.message)", readableContent,
+  })));
+  render(<AssetDetailPage assetId={asset.id} onBack={vi.fn()} />);
+
+  const reader = await screen.findByRole("region", { name: "整理后的文字" });
+  expect(reader).toHaveTextContent("暂未整理出可读正文");
+  expect(reader).not.toHaveTextContent("Text(this.message)");
+  expect(screen.getByRole("button", { name: "查看原图" })).toBeEnabled();
+});
+
+test("English image text is automatically translated without exposing English as the default body", async () => {
+  let finishTranslation!: (response: Response) => void;
+  const photo = {
+    ...asset, kind: "image", mimeType: "image/png", needsTranslation: true,
+    content: "National Aeronautics and Space Administration. Your unique pixel identification number: 01104888.",
+    readableContent: "National Aeronautics and Space Administration.",
+    chunks: [], chineseContent: null,
+  };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/translate")) {
+      return new Promise<Response>((resolve) => { finishTranslation = resolve; });
+    }
+    return Response.json(photo);
+  }));
+  render(<AssetDetailPage assetId={asset.id} onBack={vi.fn()} />);
+
+  const reader = await screen.findByRole("region", { name: "整理后的文字" });
+  await waitFor(() => expect(reader).toHaveTextContent("正在翻译为中文"));
+  expect(reader).not.toHaveTextContent("National Aeronautics");
+  finishTranslation(Response.json({ ...photo, chineseContent: "美国国家航空航天局\n\n您的专属像素编号：01104888。" }));
+  await waitFor(() => expect(reader).toHaveTextContent("美国国家航空航天局"));
+  expect(reader).toHaveTextContent("01104888");
+  expect(screen.getByText(/National Aeronautics/)).not.toBeVisible();
+});
+
+test("failed image translation can be retried while retaining the original text", async () => {
+  const photo = {
+    ...asset, kind: "image", needsTranslation: true, chineseContent: null, chunks: [],
+    content: "This image comes from the Roman Space Telescope.",
+    readableContent: "This image comes from the Roman Space Telescope.",
+  };
+  let attempts = 0;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/translate")) {
+      attempts += 1;
+      return attempts === 1
+        ? Response.json({ detail: "translation_unavailable" }, { status: 503 })
+        : Response.json({ ...photo, chineseContent: "这张图像来自罗曼空间望远镜。" });
+    }
+    return Response.json(photo);
+  }));
+  render(<AssetDetailPage assetId={asset.id} onBack={vi.fn()} />);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("中文翻译暂不可用");
+  const reader = screen.getByRole("region", { name: "整理后的文字" });
+  expect(reader).not.toHaveTextContent("This image");
+  fireEvent.click(screen.getByRole("button", { name: "重新翻译" }));
+  await waitFor(() => expect(reader).toHaveTextContent("这张图像来自罗曼空间望远镜。"));
+});
+
+test("cached Chinese text is displayed without requesting another translation", async () => {
+  const translationRequests: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/translate")) {
+      translationRequests.push(String(input));
+      throw new Error("a cached translation must not be regenerated");
+    }
+    return Response.json({
+      ...asset, kind: "image", needsTranslation: true, chunks: [],
+      content: "National Aeronautics and Space Administration.",
+      readableContent: "National Aeronautics and Space Administration.",
+      chineseContent: "美国国家航空航天局",
+    });
+  }));
+  render(<AssetDetailPage assetId={asset.id} onBack={vi.fn()} />);
+
+  const reader = await screen.findByRole("region", { name: "整理后的文字" });
+  expect(reader).toHaveTextContent("美国国家航空航天局");
+  expect(reader).not.toHaveTextContent(/National Aeronautics|正在翻译/);
+  expect(translationRequests).toEqual([]);
+});
+
+test("leaving an image aborts translation and ignores its late result", async () => {
+  let finishTranslation!: (response: Response) => void;
+  let translationSignal: AbortSignal | null | undefined;
+  const photo = {
+    ...asset, kind: "image", needsTranslation: true, chineseContent: null, chunks: [],
+    content: "This image comes from the Roman Space Telescope.",
+  };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("/translate")) {
+      translationSignal = init?.signal;
+      return new Promise<Response>((resolve) => { finishTranslation = resolve; });
+    }
+    return Response.json(String(input).includes("second-asset")
+      ? { ...asset, id: "second-asset", title: "新的资料" }
+      : photo);
+  }));
+  const props = { onBack: vi.fn() };
+  const view = render(<AssetDetailPage assetId={asset.id} {...props} />);
+  await screen.findByText("正在翻译为中文…");
+  view.rerender(<AssetDetailPage assetId="second-asset" {...props} />);
+  await screen.findByRole("heading", { name: "新的资料" });
+  expect(translationSignal?.aborted).toBe(true);
+
+  await act(async () => { finishTranslation(Response.json({ ...photo, chineseContent: "旧图片的中文结果" })); });
+  expect(screen.getByRole("heading", { name: "新的资料" })).toBeInTheDocument();
+  expect(screen.queryByText("旧图片的中文结果")).not.toBeInTheDocument();
 });
 
 test.each([

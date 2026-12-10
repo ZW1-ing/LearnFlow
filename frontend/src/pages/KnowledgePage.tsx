@@ -91,7 +91,7 @@ export default function KnowledgePage({
     <div className="page-stack knowledge-browser">
       <section className="knowledge-search-hero">
         <div className="library-search-copy">
-          <span className="eyebrow">KNOWLEDGE LIBRARY</span>
+          <span className="eyebrow">个人知识库</span>
           <h2>从资料里找到答案</h2>
           <p>浏览所有文件夹的资料，也可以按关键词或标签查找。</p>
         </div>

@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .api import build_router
+from .asset_translation import AssetTranslationService
 from .auth import AuthManager
 from .auth_api import build_auth_router
 from .chaoxing_adapter import ChaoxingAdapter, decode_connector_key
@@ -23,6 +24,7 @@ from .learning_api import build_learning_router
 from .learning_service import LearningService
 from .learning_store import LearningStore
 from .learning_worker import LearningWorker
+from .model_gateway import create_provider
 from .repository import Repository
 
 logger = logging.getLogger("learnflow.http")
@@ -50,6 +52,7 @@ def create_app(
         seed_dir=backend_root / "data" / "knowledge" / "ai_intro",
     )
     knowledge_store.initialize()
+    asset_translation = AssetTranslationService(knowledge_store, create_provider(settings))
     connector_key = decode_connector_key(settings.connector_key)
     connector_enabled = bool(
         settings.chaoxing_enabled and connector_key is not None
@@ -93,6 +96,7 @@ def create_app(
     )
     app.state.repository = repository
     app.state.knowledge_store = knowledge_store
+    app.state.asset_translation = asset_translation
     app.state.auth_manager = auth_manager
     app.state.learning_store = learning_store
     app.state.learning_service = learning_service
@@ -133,7 +137,7 @@ def create_app(
             ),
         )
     )
-    app.include_router(build_knowledge_router(knowledge_store, auth_manager))
+    app.include_router(build_knowledge_router(knowledge_store, auth_manager, asset_translation))
     app.include_router(
         build_learning_router(
             learning_service,

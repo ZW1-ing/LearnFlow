@@ -209,7 +209,7 @@ export default function CoursesPage({
           <circle cx="184" cy="23" r="2" fill="currentColor" />
         </svg>
         <div>
-          <span className="eyebrow">PERSONAL COLLECTIONS</span>
+          <span className="eyebrow">个人资料集合</span>
           <h2>建立自己的知识文件夹</h2>
           <p>每个文件夹独立存放资料、照片、笔记和提取出的知识点。</p>
         </div>
@@ -259,7 +259,7 @@ export default function CoursesPage({
           }}>
           <div className="section-heading compact-heading course-editor-heading" ref={createHeading} tabIndex={-1}>
             <div>
-              <span className="eyebrow">NEW KNOWLEDGE FOLDER</span>
+              <span className="eyebrow">新建知识文件夹</span>
               <h2>创建知识文件夹</h2>
             </div>
             <button className="secondary-button library-action library-action-back course-editor-back"

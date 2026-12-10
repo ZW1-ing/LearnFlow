@@ -366,7 +366,7 @@ export default function CaptureDialog({
           <div className="capture-header-main">
             <span className="capture-header-icon" aria-hidden="true"><Plus size={25} /></span>
             <div>
-              <span className="eyebrow">QUICK CAPTURE</span>
+              <span className="eyebrow">快速收集资料</span>
               <h2 id="capture-title">添加知识</h2>
               <p>
                 {savedAsset

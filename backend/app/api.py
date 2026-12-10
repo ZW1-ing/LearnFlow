@@ -28,7 +28,7 @@ from .model_gateway import create_provider
 from .path_agent import LearningPath, PathAgent
 from .profile_agent import extract_profile_with_model
 from .repository import Repository
-from .resource_agents import LearningResource, ResourceBundle
+from .resource_agents import LearningResource, ResourceBundle, is_course_overview
 from .safety import SafetyService
 from .stream import RunStream
 
@@ -435,28 +435,34 @@ def build_router(
         learner = _require_learner(repository, learner_id, auth.workspace_id)
         personal_sources: list[KnowledgeChunk] = []
         if request.course_id:
-            if (
-                knowledge_store is None
-                or knowledge_store.get_course(
-                    request.course_id,
-                    auth.workspace_id,
-                )
-                is None
-            ):
+            course = (
+                knowledge_store.get_course(request.course_id, auth.workspace_id)
+                if knowledge_store is not None
+                else None
+            )
+            if course is None or knowledge_store is None:
                 raise HTTPException(status_code=404, detail="course_not_found")
-            personal_sources = knowledge_store.search(
-                request.topic,
-                course_id=request.course_id,
-                workspace_id=auth.workspace_id,
-                evidence_only=True,
-            ).items
-            if not personal_sources:
+            if is_course_overview(request.topic, course.title):
+                # Search pages are capped at 100 fragments, which can all
+                # belong to one large asset. Let the bundle distribute its
+                # bounded context budget across the full owned folder.
+                personal_sources = knowledge_store.list_course_chunks(
+                    request.course_id, auth.workspace_id
+                )
+            else:
                 personal_sources = knowledge_store.search(
-                    "",
+                    request.topic,
                     course_id=request.course_id,
                     workspace_id=auth.workspace_id,
                     evidence_only=True,
-                ).items[:6]
+                ).items
+                if not personal_sources:
+                    personal_sources = knowledge_store.search(
+                        "",
+                        course_id=request.course_id,
+                        workspace_id=auth.workspace_id,
+                        evidence_only=True,
+                    ).items
         run = GenerationRun(
             id=uuid4().hex,
             learner_id=learner_id,

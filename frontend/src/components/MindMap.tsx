@@ -56,7 +56,7 @@ export default function MindMap({ root }: Props) {
         </ol>
 
         <div className="mindmap-detail" aria-live="polite">
-          <span className="resource-kicker">SELECTED BRANCH</span>
+          <span className="resource-kicker">当前知识分支</span>
           <h4>{active?.label}</h4>
           {children.length ? (
             <ul>

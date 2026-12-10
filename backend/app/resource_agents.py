@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+from collections import deque
 from html import escape
 
 from pydantic import BaseModel, Field
@@ -23,6 +24,33 @@ class LearningResource(BaseModel):
 
 
 RESOURCE_ROLES = ("document", "mindmap", "quiz", "codelab", "slides", "animation")
+MAX_CONTEXT_SOURCES = 24
+MAX_SOURCE_EXCERPT = 500
+
+
+def is_course_overview(topic: str, course_title: str) -> bool:
+    def normalized(value: str) -> str:
+        return "".join(value.casefold().split())
+
+    return bool(normalized(topic)) and normalized(topic) == normalized(course_title)
+
+
+def _select_sources(sources: list[KnowledgeChunk]) -> list[KnowledgeChunk]:
+    # A long imported document must not crowd every other asset out of the
+    # prompt. Visit each asset once before taking its next indexed fragment.
+    by_asset: dict[str, deque[KnowledgeChunk]] = {}
+    for source in sources:
+        if source.excerpt.strip():
+            by_asset.setdefault(source.asset_id, deque()).append(source)
+    groups = deque(by_asset.values())
+    selected = []
+    while groups and len(selected) < MAX_CONTEXT_SOURCES:
+        group = groups.popleft()
+        selected.append(group.popleft())
+        if group:
+            groups.append(group)
+    return selected
+
 
 # Offline fallback, used only when a role's model call fails or returns an
 # unusable payload. It is deliberately plain: it exists to keep the six-resource
@@ -125,15 +153,16 @@ class ResourceBundle:
         personal_context: bool = False,
     ) -> list[LearningResource]:
         sources = personal_sources or []
+        selected_sources = _select_sources(sources)
         source_payload = [
             {
                 "assetId": source.asset_id,
                 "assetTitle": source.asset_title,
                 "courseTitle": source.course_title,
                 "title": source.title,
-                "excerpt": source.excerpt[:220],
+                "excerpt": source.excerpt[:MAX_SOURCE_EXCERPT],
             }
-            for source in sources[:6]
+            for source in selected_sources
         ]
         difficulty = _difficulty(profile)
         minutes = 25 if difficulty == "入门" else 40
@@ -143,6 +172,12 @@ class ResourceBundle:
             "difficulty": difficulty,
             "minutes": minutes,
             "sources": source_payload,
+            "source_selection": {
+                "available_chunks": len(sources),
+                "included_chunks": len(source_payload),
+                "available_assets": len({source.asset_id for source in sources}),
+                "included_assets": len({source.asset_id for source in selected_sources}),
+            },
             "personal_context": personal_context or bool(personal_sources),
             "profile": {
                 name: dimension.value for name, dimension in profile.dimensions.items()
@@ -203,7 +238,11 @@ class ResourceBundle:
         for source in context["sources"]:
             title = "".join(source["title"].casefold().split())
             body = "".join(source["excerpt"].casefold().split())
-            if body and (probe in title + body or (len(title) > 1 and title in probe)):
+            if body and (
+                is_course_overview(context["topic"], source["courseTitle"])
+                or probe in title + body
+                or (len(title) > 1 and title in probe)
+            ):
                 sources.append(source)
         if not sources or role in {"quiz", "codelab"}:
             message = (
@@ -291,6 +330,11 @@ class ResourceBundle:
             "estimated_minutes": context["minutes"],
             "personalization_reason": context["reason"],
             "sources": context["sources"],
+            "source_selection": {
+                **context["source_selection"],
+                "included_chunks": len(context["sources"]),
+                "included_assets": len({source["assetId"] for source in context["sources"]}),
+            },
             "generated_by": generated_by,
         }
 
@@ -301,7 +345,7 @@ class ResourceBundle:
         if not isinstance(sections, list) or not sections:
             return None
         rendered: list[str] = []
-        for item in sections[:8]:
+        for item in sections[:MAX_CONTEXT_SOURCES]:
             if not isinstance(item, dict):
                 continue
             heading = _as_text(item.get("heading"), 80)
@@ -560,9 +604,9 @@ class ResourceBundle:
             content={
                 "slides": [
                     {"title": context["topic"], "kicker": "个性化微课", "body": data["big_idea"]},
-                    {"title": "过程链", "kicker": "Know the flow", "body": " → ".join(data["chain"])},
-                    {"title": "生活化例子", "kicker": "Make it concrete", "body": data["example"]},
-                    {"title": "需要警惕", "kicker": "Check assumptions", "body": data["misconception"]},
+                    {"title": "过程链", "kicker": "理解流程", "body": " → ".join(data["chain"])},
+                    {"title": "生活化例子", "kicker": "结合实例", "body": data["example"]},
+                    {"title": "需要警惕", "kicker": "检查假设", "body": data["misconception"]},
                 ]
             },
             metadata=self._meta(context, source),

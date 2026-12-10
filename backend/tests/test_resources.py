@@ -418,3 +418,92 @@ async def test_personal_fallback_never_uses_sample_templates(provider, source_ca
         assert by_type[role].status == "verified"
         assert by_type[role].metadata["generated_by"] == "extractive"
         assert sources[0].excerpt in str(by_type[role].content)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", [MockProvider(), BrokenProvider()])
+async def test_folder_overview_covers_distinct_assets_without_requiring_title_in_text(provider):
+    from app.knowledge_domain import KnowledgeChunk
+
+    sources = [
+        KnowledgeChunk(
+            id=f"long-note-{index}",
+            asset_id="long-note",
+            asset_title="长篇讲义",
+            course_id="owned-folder",
+            course_title="Python 课堂",
+            title=f"知识点 {index}",
+            excerpt=f"长篇讲义的第 {index} 个片段。" + "内容" * 400,
+        )
+        for index in range(110)
+    ]
+    sources.append(
+        KnowledgeChunk(
+            id="different-note",
+            asset_id="different-note",
+            asset_title="独立课堂笔记",
+            course_id="owned-folder",
+            course_title="Python 课堂",
+            title="独立知识点",
+            excerpt="这份独立课堂笔记也必须覆盖，不能被长篇讲义挤掉。",
+        )
+    )
+    resources = await ResourceBundle().generate(
+        LearnerProfile(), "Python 课堂", provider, sources, personal_context=True
+    )
+    for resource in resources:
+        if resource.type in {"quiz", "codelab"}:
+            assert resource.status == "failed"
+            continue
+        assert resource.status == "verified"
+        assert "这份独立课堂笔记也必须覆盖" in str(resource.content)
+        selected = resource.metadata["sources"]
+        assert {source["assetId"] for source in selected} == {"long-note", "different-note"}
+        assert len(selected) < len(sources)
+        assert sum(len(source["excerpt"]) for source in selected) <= 12_000
+        assert all(source["excerpt"] in str(resource.content) for source in selected)
+
+
+@pytest.mark.asyncio
+async def test_live_generation_shares_the_bounded_folder_context_across_all_roles():
+    from app.knowledge_domain import KnowledgeChunk
+
+    sources = [
+        KnowledgeChunk(
+            id=f"long-note-{index}",
+            asset_id="long-note",
+            asset_title="长篇讲义",
+            course_id="owned-folder",
+            course_title="Python 课堂",
+            title=f"知识点 {index}",
+            excerpt=f"长篇讲义的第 {index} 个片段。" + "内容" * 400,
+        )
+        for index in range(110)
+    ]
+    sources.append(
+        KnowledgeChunk(
+            id="independent-note",
+            asset_id="independent-note",
+            asset_title="独立笔记",
+            course_id="owned-folder",
+            course_title="Python 课堂",
+            title="独立知识点",
+            excerpt="其他资料也必须成为模型的上下文。",
+        )
+    )
+    provider = ModelProvider()
+    resources = await ResourceBundle().generate(
+        LearnerProfile(), "Python 课堂", provider, sources, personal_context=True
+    )
+
+    for resource in resources:
+        assert resource.status == "verified"
+        assert {source["assetId"] for source in resource.metadata["sources"]} == {
+            "long-note", "independent-note"
+        }
+    for _, payload in provider.calls:
+        assert {source["assetId"] for source in payload["sources"]} == {
+            "long-note", "independent-note"
+        }
+        assert sum(len(source["excerpt"]) for source in payload["sources"]) <= 12_000
+        assert payload["profile"] == {}

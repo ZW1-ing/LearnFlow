@@ -33,6 +33,10 @@ jobs:
           npm ci
           npm run build
 
+      - name: Verify Chinese image cards
+        working-directory: frontend
+        run: npm test -- --run tests/folder-chinese-cards.test.tsx tests/knowledge-components.test.tsx tests/knowledge-pages.test.tsx tests/document-preview.test.tsx
+
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
@@ -48,6 +52,9 @@ jobs:
           ./gradlew assembleDebug --no-daemon
           test -s app/build/outputs/apk/debug/app-debug.apk
           unzip -tq app/build/outputs/apk/debug/app-debug.apk
+          android_build_tools=$(find "${ANDROID_HOME}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          "${android_build_tools}/apksigner" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk
+          "${android_build_tools}/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk | sed -n '1,5p'
 
       - name: Package deployment and source archives
         run: |
@@ -93,17 +100,20 @@ jobs:
           body=$(cat <<'EOF'
           ## 知序 LearnFlow __TAG__
 
-          可部署版本，包含个人知识库、手机相册多选与逐张命名、学习通资料导入、对话式学习画像、多智能体资源生成、学习路径、智能辅导和效果评估。
+          更新安卓安装包，并提供与本次标签一致的源码和部署包。安卓版本为 0.1.4，版本代码为 4，最低支持 Android 8.0。
 
           ### 本版本重点
 
-          - 手机端全屏知识采集与相册多选，支持逐张自定义图片名称和失败重试。
-          - 学习通课程与章节资料完整性改进，支持来源预览、持久会话和 ZIP 备用导入。
-          - 资料原文预览、Word/PPT/PDF 内容读取和图片 OCR。
-          - 登录退出状态清理、跨标签页失效同步与统一主题/动效设置。
-          - HTTPS 短期证书配置、自动续期和部署文档。
-          - 学习画像移除固定回答，支持完全自由填写，发送后不再回填系统提取的旧答案。
-          - 提供安卓手机可直接安装的 APK。
+          - 文件夹图片知识卡片与资料详情统一中文阅读，保留原图和折叠原文。
+          - 清理图片识别噪声，压缩概览、合并重复图片片段，改善文字段落与卡片排版。
+          - 增加英文图片正文翻译接口、原文版本缓存、取消请求及失败重试。
+          - 学习工具优先使用已上传资料，并保留个性化画像与学习闭环。
+
+          ### 使用说明
+
+          - App 联网加载当前线上服务，线上修复无需再次安装即可使用。
+          - 沿用现有调试 APK 构建方式；由于历史版本未保存固定签名，旧版若提示签名冲突，需要先卸载旧版再安装。
+          - 英文资料自动翻译需要配置真实模型；未配置时显示中文提示，不生成虚假译文。用户资料及已有译文不包含在公开安装包或源码中。
 
           ### 发布附件
 
@@ -114,10 +124,10 @@ jobs:
 
           ### 质量验证
 
-          - 后端：392 项测试通过，Ruff 检查通过。
-          - 前端：244 项单元测试通过。
-          - 浏览器端到端：43 项通过。
-          - 前端生产构建通过，NPM 审计无已知漏洞。
+          - 本次工作流执行前端生产构建与图片卡片、详情阅读相关测试。
+          - APK 执行 ZIP 完整性检查、签名验证与版本信息读取。
+          - 发布附件提供 SHA-256 校验值。
+          - 已知：全量前端测试中有一项既有学习工具状态断言待修正，本说明不将其计入已通过检查。
           EOF
           )
           body=${body//__TAG__/$tag}

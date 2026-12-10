@@ -123,6 +123,9 @@ class KnowledgeAsset(KnowledgeAssetListItem):
 class AssetDetail(KnowledgeAsset):
     chunks: list[KnowledgeChunk] = Field(default_factory=list)
     file_available: bool = False
+    readable_content: str | None = None
+    chinese_content: str | None = None
+    needs_translation: bool = False
 
 
 class KnowledgeOverview(CamelModel):

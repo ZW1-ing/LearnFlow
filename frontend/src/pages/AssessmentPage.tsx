@@ -184,7 +184,7 @@ export default function AssessmentPage({
         <h2>先选择一个学习者</h2>
         <p>评估结果会回写掌握度并影响后续资源推荐。</p>
         <button className="primary-button" onClick={onNeedLearner}>
-          建立我的学习画像
+          使用知识库开始
         </button>
       </div>
     );
@@ -245,7 +245,7 @@ export default function AssessmentPage({
             </div>
           </div>
           <div>
-            <span className="eyebrow">ASSESSMENT REPORT</span>
+            <span className="eyebrow">评估报告</span>
             <h2>{result.score >= 80 ? "掌握正在成形" : "找到了需要补强的位置"}</h2>
             <p>{result.recommendation}</p>
             <div className="result-actions">
@@ -276,7 +276,7 @@ export default function AssessmentPage({
         <section className="mastery-panel">
           <div className="section-heading compact-heading">
             <div>
-              <span className="eyebrow">KNOWLEDGE MASTERY</span>
+              <span className="eyebrow">知识掌握度</span>
               <h2>知识点掌握度</h2>
             </div>
             <span className="soft-badge">
@@ -299,7 +299,7 @@ export default function AssessmentPage({
           <div className="assessment-review-list">
             <div className="section-heading compact-heading">
               <div>
-                <span className="eyebrow">ANSWER REVIEW</span>
+                <span className="eyebrow">答题回顾</span>
                 <h2>逐题回顾</h2>
               </div>
             </div>
@@ -307,7 +307,7 @@ export default function AssessmentPage({
               {(result.review ?? []).map((item, index) => (
                 <article key={item.id}>
                   <div className="question-meta">
-                    <span>QUESTION {String(index + 1).padStart(2, "0")}</span>
+                    <span>题目 {String(index + 1).padStart(2, "0")}</span>
                     <strong>{item.knowledge_point}</strong>
                   </div>
                   <h3>{item.stem}</h3>
@@ -330,7 +330,7 @@ export default function AssessmentPage({
     <div className="page-stack">
       <section className="assessment-header">
         <div>
-          <span className="eyebrow">POST-LEARNING CHECK</span>
+          <span className="eyebrow">学后检测</span>
           <h2>检查当前知识点的掌握情况</h2>
           <p>提交后由后端评分，并更新画像中的知识点掌握度。</p>
         </div>
@@ -366,7 +366,7 @@ export default function AssessmentPage({
         {questions.map((question, index) => (
           <article key={question.id}>
             <div className="question-meta">
-              <span>QUESTION {String(index + 1).padStart(2, "0")}</span>
+              <span>题目 {String(index + 1).padStart(2, "0")}</span>
               <strong>{question.knowledge_point}</strong>
             </div>
             <h3>{question.stem}</h3>

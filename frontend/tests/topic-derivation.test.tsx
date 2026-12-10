@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+import { knowledgeApi } from "../src/api";
 import StudioPage, { topicFromProfile } from "../src/pages/StudioPage";
 import type { Course, Learner } from "../src/types";
 import { createDefaultWorkspace } from "../src/workspace";
@@ -30,6 +31,9 @@ const course: Course = {
   color: "#e25d3f",
   knowledgeCount: 5,
 } as Course;
+
+beforeEach(() => { vi.spyOn(knowledgeApi, "search").mockResolvedValue([]); });
+afterEach(() => { vi.restoreAllMocks(); });
 
 describe("topic derivation", () => {
   test("weak point wins over interest and goal", () => {
@@ -63,7 +67,7 @@ describe("topic derivation", () => {
   });
 });
 
-test("studio starts from the profile instead of a hardcoded topic", () => {
+test("studio starts from the knowledge folder instead of a profile subject from another course", () => {
   const onWorkspaceChange = vi.fn();
   const learner = learnerWith({ 当前薄弱点: "数据结构比较薄弱", 兴趣方向: "机器人" });
 
@@ -78,11 +82,10 @@ test("studio starts from the profile instead of a hardcoded topic", () => {
     />,
   );
 
-  // The topic input follows the profile, so a learner who said 数据结构薄弱 no
-  // longer receives 神经网络 material.
+  // The selected source is authoritative; the optional profile does not choose a different subject.
   const input = screen.getByLabelText("学习主题") as HTMLInputElement;
-  expect(input.value).toBe("数据结构");
-  expect(onWorkspaceChange).toHaveBeenCalledWith({ activeTopic: "数据结构" });
+  expect(input.value).toBe("人工智能导论");
+  expect(onWorkspaceChange).toHaveBeenCalledWith({ sourceCourseId: "c1", activeTopic: "人工智能导论" });
 });
 
 test("an explicitly chosen topic is never overwritten", () => {
@@ -102,9 +105,7 @@ test("an explicitly chosen topic is never overwritten", () => {
 
   const input = screen.getByLabelText("学习主题") as HTMLInputElement;
   expect(input.value).toBe("机器学习");
-  expect(onWorkspaceChange).not.toHaveBeenCalledWith(
-    expect.objectContaining({ activeTopic: expect.any(String) }),
-  );
+  expect(onWorkspaceChange.mock.calls.every(([patch]) => patch.activeTopic === undefined || patch.activeTopic === "机器学习")).toBe(true);
 });
 
 test("an empty course folder is never the default selection", () => {

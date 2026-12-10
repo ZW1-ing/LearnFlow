@@ -156,6 +156,136 @@ def test_transient_ocr_failure_does_not_replace_successful_text(tmp_path):
     assert not replacement.exists()
 
 
+def test_image_chunks_hide_unreadable_ocr_noise(tmp_path):
+    store = _store(tmp_path)
+    course = store.create_course(CourseCreate(title="课堂照片"))
+    noisy = (
+        "a BOS 3 ag it 估 生成失败 18 份资》 nid 看掌握度 "
+        "h BTS 4) 新建文件夹 ieee Bene = Bere CER RGD IR fy "
+        "1798817669075267432138812118991 加 re > ee fo"
+    )
+
+    asset = store.create_asset(
+        course_id=course.id,
+        kind="image",
+        title="手机拍摄",
+        original_name="photo.png",
+        mime_type="image/png",
+        file_relpath=None,
+        extraction=TextExtraction(text=noisy, status="ready"),
+        tags=["照片"],
+    )
+    detail = store.get_asset(asset.id)
+
+    assert asset.summary == "图片已保存；未提取到可靠文字内容。"
+    assert detail is not None
+    assert detail.chunks[0].excerpt == "图片资料：手机拍摄"
+    assert noisy not in detail.chunks[0].excerpt
+
+
+def test_existing_image_chunk_noise_is_cleaned_when_read(tmp_path):
+    store = _store(tmp_path)
+    course = store.create_course(CourseCreate(title="课堂照片"))
+    asset = store.create_asset(
+        course_id=course.id,
+        kind="image",
+        title="板书画像",
+        original_name="board.png",
+        mime_type="image/png",
+        file_relpath=None,
+        extraction=TextExtraction(
+            text="机器学习是人工智能的重要分支。",
+            status="ready",
+        ),
+        tags=["照片"],
+    )
+    noisy = "a BOS 3 ag it 估 ieee Bene = Bere 1798817669075267432138812118991"
+    with store.connection:
+        store.connection.execute(
+            "UPDATE knowledge_chunks SET excerpt = ? WHERE asset_id = ?",
+            (noisy, asset.id),
+        )
+
+    detail = store.get_asset(asset.id)
+
+    assert detail is not None
+    assert detail.chunks[0].excerpt == "这张图片暂未提取到可读文字。"
+
+
+def test_image_detail_exposes_readable_content_without_changing_raw_ocr(tmp_path):
+    store = _store(tmp_path)
+    course = store.create_course(CourseCreate(title="课堂照片"))
+    raw_ocr = (
+        "\n\nARAM BD\n\n"
+        "原生智能      多端协同     安全可靠     生态共享\n\n\n"
+        "15 REF R\n<> 88 名 o>\nCoumn0{\nText(this.message)\nfontSize(50)\n"
+    )
+    asset = store.create_asset(
+        course_id=course.id,
+        kind="image",
+        title="鸿蒙系统课堂",
+        original_name="lesson.png",
+        mime_type="image/png",
+        file_relpath=None,
+        extraction=TextExtraction(text=raw_ocr, status="ready"),
+        tags=[],
+    )
+
+    detail = store.get_asset(asset.id)
+
+    assert detail is not None
+    assert detail.content == raw_ocr
+    assert detail.readable_content == "原生智能 多端协同 安全可靠 生态共享"
+    assert detail.model_dump(by_alias=True)["readableContent"] == detail.readable_content
+    row = store.connection.execute(
+        "SELECT content FROM knowledge_assets WHERE id = ?", (asset.id,)
+    ).fetchone()
+    assert row["content"] == raw_ocr
+
+
+def test_existing_image_detail_cleans_the_entire_stored_ocr_when_read(tmp_path):
+    store = _store(tmp_path)
+    course = store.create_course(CourseCreate(title="课堂照片"))
+    asset = store.create_asset(
+        course_id=course.id,
+        kind="image",
+        title="旧课堂截图",
+        original_name="old-lesson.png",
+        mime_type="image/png",
+        file_relpath=None,
+        extraction=TextExtraction(text="机器学习是人工智能的重要分支。", status="ready"),
+        tags=[],
+    )
+    raw_ocr = "ARAM BD\n" + "\n".join(
+        f"第{index}页介绍设备协同的设计与实现。" for index in range(100)
+    )
+    with store.connection:
+        store.connection.execute(
+            "UPDATE knowledge_assets SET content = ? WHERE id = ?", (raw_ocr, asset.id)
+        )
+
+    detail = store.get_asset(asset.id)
+
+    assert detail is not None
+    assert detail.content == raw_ocr
+    assert len(detail.readable_content) > 1600
+    assert "ARAM BD" not in detail.readable_content
+    assert detail.readable_content.endswith("第99页介绍设备协同的设计与实现。")
+
+
+def test_note_detail_keeps_content_without_ocr_cleanup(tmp_path):
+    store = _store(tmp_path)
+    course = store.create_course(CourseCreate(title="开发笔记"))
+    content = "# 组件示例\n\nText(this.message)\nfontSize(50)"
+    asset = store.create_note(course.id, NoteCreate(title="界面开发", content=content))
+
+    detail = store.get_asset(asset.id)
+
+    assert detail is not None
+    assert detail.content == content
+    assert detail.readable_content is None
+
+
 def test_store_seeds_default_course_once(tmp_path):
     seed_dir = tmp_path / "seed"
     seed_dir.mkdir()

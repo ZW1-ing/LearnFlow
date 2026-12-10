@@ -99,7 +99,6 @@ export default function ProfilePage({
   const composerRef = useRef<HTMLTextAreaElement>(null);
 
   const dimensions = learner?.profile.dimensions ?? {};
-  const knownDimensions = PROFILE_DIMENSION_ORDER.filter((name) => Boolean(dimensions[name]));
   const missingDimensions = PROFILE_DIMENSION_ORDER.filter((name) => !dimensions[name]);
 
   useEffect(() => {
@@ -139,6 +138,7 @@ export default function ProfilePage({
         <h2>建立你的个人学习画像</h2>
         <p>
           通过一段简短对话记录基础、目标、薄弱点和偏好，不需要填写长表单。
+          画像为可选补充，也可以直接使用知识库。
         </p>
         {learnerCreationError ? (
           <p className="inline-error">
@@ -155,6 +155,9 @@ export default function ProfilePage({
             <LoaderCircle className="spin" size={17} />
           ) : null}
           {creatingPersonalLearner ? "正在建立画像" : "建立我的学习画像"}
+        </button>
+        <button className="secondary-button" onClick={() => onNavigate("studio")}>
+          用知识库生成资源
         </button>
       </div>
     );
@@ -196,7 +199,7 @@ export default function ProfilePage({
       <section className="chat-panel">
         <div className="panel-heading">
           <div>
-            <span className="eyebrow">PROFILE INTERVIEW</span>
+            <span className="eyebrow">学习画像访谈</span>
             <h2>让系统先认识你</h2>
           </div>
           <span className="soft-badge">{profileDimensions.length} / {PROFILE_DIMENSION_ORDER.length} 维画像</span>
@@ -258,31 +261,29 @@ export default function ProfilePage({
         <div className="profile-dimension-checklist" aria-label="画像完成进度">
           <div>
             <strong>{PROFILE_DIMENSION_ORDER.length - missingDimensions.length} / {PROFILE_DIMENSION_ORDER.length} 个信息项</strong>
-            <span>{missingDimensions.length ? `还缺：${missingDimensions.slice(0, 2).join("、")}` : "信息已齐全，可生成资源。"}</span>
+            <span>画像可选，未填写的项目不影响使用知识库。</span>
           </div>
           <div className="profile-dimension-dots" aria-hidden="true">
             {PROFILE_DIMENSION_ORDER.map((name) => <i className={dimensions[name] ? "complete" : ""} key={name} />)}
           </div>
         </div>
 
-        {knownDimensions.length >= PROFILE_DIMENSION_ORDER.length ? (
           <div className="profile-next-action">
             <div>
-              <strong>画像信息已足够</strong>
-              <span>用当前画像生成一套个性化学习资源。</span>
+              <strong>直接从知识库开始</strong>
+              <span>先根据资料生成学习内容，画像只用于补充难度和偏好。</span>
             </div>
             <button className="primary-button" onClick={() => onNavigate("studio")}>
-              用画像生成资源
+              用知识库生成资源
             </button>
           </div>
-        ) : null}
       </section>
 
       <aside className="profile-side">
         <div className="radar-card">
           <div className="mini-heading">
             <div>
-              <span className="eyebrow">LEARNING COORDINATES</span>
+              <span className="eyebrow">学习能力坐标</span>
               <h3>画像信息坐标</h3>
             </div>
             <ShieldCheck size={19} />

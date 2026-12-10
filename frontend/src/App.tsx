@@ -132,18 +132,21 @@ type LearningToolStatuses = Record<
 function learningToolStatuses(
   learner: Learner | null,
   workspace: WorkspaceState,
+  courses: Course[],
 ): LearningToolStatuses {
   const dimensions = learner ? Object.keys(learner.profile.dimensions).length : 0;
   const resourcesReady =
     workspace.resourceCount === 6 && workspace.latestRunStatus === "completed";
+  const knowledgeReady = courses.some((course) => course.knowledgeCount > 0
+    && (!workspace.sourceCourseId || course.id === workspace.sourceCourseId));
   return {
     profile: learner
       ? dimensions >= 8
         ? { value: `${dimensions}/8`, state: "ready" }
         : dimensions > 0
           ? { value: `${dimensions}/8`, state: "working" }
-          : { value: "待建立", state: "pending" }
-      : { value: "未建立", state: "blocked" },
+          : { value: "可选", state: "pending" }
+      : { value: "可选", state: "pending" },
     studio:
       workspace.latestRunStatus === "queued" || workspace.latestRunStatus === "running"
         ? { value: "生成中", state: "working" }
@@ -154,16 +157,14 @@ function learningToolStatuses(
                 value: `${workspace.resourceCount}/6`,
                 state: resourcesReady ? "ready" : "working",
               }
-            : { value: "待生成", state: learner ? "pending" : "blocked" },
+            : { value: knowledgeReady ? "待生成" : "待资料", state: "pending" },
     path: workspace.pathGenerated
       ? { value: "已规划", state: "ready" }
-      : workspace.resourceCount > 0
+      : knowledgeReady
         ? { value: "待规划", state: "pending" }
-        : { value: "待资源", state: "blocked" },
-    tutor: workspace.sourceCourseId
-      ? workspace.resourceCount > 0
-        ? { value: "可提问", state: "ready" }
-        : { value: "待资源", state: "pending" }
+        : { value: "待资料", state: "pending" },
+    tutor: knowledgeReady
+      ? { value: "可提问", state: "ready" }
       : { value: "待资料", state: "blocked" },
     assessment:
       workspace.lastAssessmentScore !== null
@@ -174,7 +175,7 @@ function learningToolStatuses(
             ? { value: "生成失败", state: "pending" }
             : workspace.pathGenerated && workspace.resourceCount > 0
               ? { value: "待评估", state: "pending" }
-              : { value: "未解锁", state: "blocked" },
+              : { value: "待测验", state: "pending" },
   };
 }
 
@@ -255,14 +256,14 @@ function LearningToolNextAction({
 }
 
 const headings: Record<AppTarget, { title: string; subtitle: string }> = {
-  home: { title: "个人知识工作台", subtitle: "PERSONAL KNOWLEDGE WORKSPACE" },
-  courses: { title: "知识文件夹", subtitle: "PERSONAL KNOWLEDGE FOLDERS" },
-  knowledge: { title: "知识库", subtitle: "PERSONAL KNOWLEDGE SEARCH" },
-  profile: { title: "学习画像", subtitle: "PROFILE & EVIDENCE" },
-  studio: { title: "智能生成", subtitle: "MULTI-AGENT RESOURCE STUDIO" },
-  path: { title: "学习计划", subtitle: "ADAPTIVE LEARNING ROUTE" },
-  tutor: { title: "智能辅导", subtitle: "EVIDENCE-GROUNDED TUTOR" },
-  assessment: { title: "效果评估", subtitle: "MASTERY & FEEDBACK" },
+  home: { title: "个人知识工作台", subtitle: "个人知识工作空间" },
+  courses: { title: "知识文件夹", subtitle: "个人知识文件夹" },
+  knowledge: { title: "知识库", subtitle: "个人知识检索" },
+  profile: { title: "学习画像", subtitle: "学习画像与依据" },
+  studio: { title: "智能生成", subtitle: "多智能体资源工作台" },
+  path: { title: "学习计划", subtitle: "自适应学习路径" },
+  tutor: { title: "智能辅导", subtitle: "基于资料的智能辅导" },
+  assessment: { title: "效果评估", subtitle: "掌握程度与学习反馈" },
 };
 
 const LEARNER_STORAGE_PREFIX = "learnflow_learner";
@@ -596,12 +597,11 @@ function App() {
     } catch { /* Browser caching is optional. */ }
   };
 
-  const createPersonalLearner = async () => {
+  const createPersonalLearner = async (target: AppTarget = "profile") => {
     const owner = authContext?.user.id;
     const generation = sessionGeneration.current;
     const isCurrent = () => authUserId.current === owner && sessionGeneration.current === generation;
     if (creatingLearner || restoringLearner || restoreError || !owner) return;
-    setActiveState("profile");
     setCreatingLearner(true);
     setLearnerCreationError(null);
     try {
@@ -610,10 +610,14 @@ function App() {
       );
       if (!isCurrent()) return;
       persistLearner(created);
-      setWorkspace(createDefaultWorkspace());
-      setActiveState("profile");
+      const source = courses.find((course) => course.id === workspace.sourceCourseId)
+        ?? courses.find((course) => course.knowledgeCount > 0)
+        ?? courses[0];
+      setWorkspace({ ...createDefaultWorkspace(), sourceCourseId: source?.id ?? null });
+      setActiveState(target);
+      pushLocationTarget(target);
     } catch (caught) {
-      if (isCurrent()) setLearnerCreationError(messageFor(caught, "个人学习画像创建失败"));
+      if (isCurrent()) setLearnerCreationError(messageFor(caught, "学习会话创建失败，请重试"));
     } finally {
       if (isCurrent()) setCreatingLearner(false);
     }
@@ -811,7 +815,7 @@ function App() {
   const learningCourse =
     courses.find((course) => course.id === workspace.sourceCourseId) ?? null;
   const currentHeading = activeAssetId
-    ? { title: "资料详情", subtitle: "KNOWLEDGE SOURCE" }
+    ? { title: "资料详情", subtitle: "知识来源" }
     : headings[active];
   const showWorkspaceBar =
     Boolean(learner) &&
@@ -820,28 +824,22 @@ function App() {
     active !== "courses" &&
     active !== "knowledge";
   const learningPage = learningTools.some(({ id }) => id === active);
-  const toolStatuses = learningToolStatuses(learner, workspace);
+  const toolStatuses = learningToolStatuses(learner, workspace, courses);
   const toolNextAction: NextAction = restoreError
     ? {
         target: "home",
         label: "恢复学习状态",
         reason: "学习状态恢复失败，请先重新恢复",
       }
-    : learner
-      ? deriveNextAction(learner, workspace)
-      : {
-          target: "profile",
-          label: "建立学习画像",
-          reason: "先记录学习目标、基础和偏好",
-        };
-  const toolActionDisabled = restoringLearner;
+    : deriveNextAction(learner, workspace);
+  const toolActionDisabled = restoringLearner || creatingLearner;
   const runToolAction = () => {
     if (toolActionDisabled) return;
     if (restoreError) {
       setRestoreAttempt((value) => value + 1);
       return;
     }
-    if (!learner) void createPersonalLearner();
+    if (!learner) void createPersonalLearner(toolNextAction.target);
     else navigate(toolNextAction.target);
   };
   const learningReady = !restoringLearner && !restoreError;
@@ -1091,6 +1089,9 @@ function App() {
         </div> : null}
 
         {!activeAssetId && learningPage && learningReady ? <div className="workspace-page" key={active} data-page={active}>
+        {learnerCreationError && active !== "profile" ? (
+          <p className="inline-error" role="alert">{learnerCreationError}</p>
+        ) : null}
         {active === "profile" ? (
           <ProfilePage
             learner={learner}
@@ -1106,7 +1107,7 @@ function App() {
         {active === "studio" ? (
           <StudioPage
             learner={learner}
-            onNeedLearner={() => void createPersonalLearner()}
+            onNeedLearner={() => void createPersonalLearner("studio")}
             workspace={workspace}
             onWorkspaceChange={updateWorkspace}
             onNavigate={navigate}
@@ -1119,7 +1120,7 @@ function App() {
         {active === "path" ? (
           <PathPage
             learner={learner}
-            onNeedLearner={() => void createPersonalLearner()}
+            onNeedLearner={() => void createPersonalLearner("path")}
             onWorkspaceChange={updateWorkspace}
             onNavigate={navigate}
             workspace={workspace}
@@ -1129,7 +1130,7 @@ function App() {
         {active === "tutor" ? (
           <TutorPage
             learner={learner}
-            onNeedLearner={() => void createPersonalLearner()}
+            onNeedLearner={() => void createPersonalLearner("tutor")}
             workspace={workspace}
             onNavigate={navigate}
             courses={courses}
@@ -1139,7 +1140,7 @@ function App() {
         {active === "assessment" ? (
           <AssessmentPage
             learner={learner}
-            onNeedLearner={() => void createPersonalLearner()}
+            onNeedLearner={() => void createPersonalLearner("assessment")}
             onProfileUpdated={updateProfile}
             onAssessmentComplete={(score) =>
               updateWorkspace({

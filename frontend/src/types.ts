@@ -218,6 +218,9 @@ export interface KnowledgeChunk {
 export interface AssetDetail extends KnowledgeAsset {
   chunks: KnowledgeChunk[];
   fileAvailable: boolean;
+  readableContent?: string | null;
+  chineseContent?: string | null;
+  needsTranslation?: boolean;
 }
 
 export interface KnowledgeOverview {

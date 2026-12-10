@@ -86,7 +86,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   login_cancelled: "本次扫码已取消。",
   login_not_found: "扫码会话不存在，请重新生成二维码。",
   session_expired: "学习通会话已过期或账号已切换，请重新读取课程，或重新扫码连接。",
-  verification_required: "学习通要求额外身份验证。请在学习通 App 完成验证，再重新扫码。",
+  verification_required: "学习通要求额外身份验证。请在学习通应用中完成验证，再重新扫码。",
   upstream_unavailable: "暂时无法访问学习通，请稍后重试。",
   upstream_timeout: "读取学习通资料超时，请稍后重试。",
   catalog_budget_exceeded: "课程资料较多，本次读取未完成，请稍后重试或使用 ZIP 导入。",
@@ -683,13 +683,13 @@ export default function LearningConnectorDialog({
         setNotice(
           result.remoteNickname
             ? `${result.remoteNickname} 已在学习通确认，等待登录完成…`
-            : "已扫码，请在学习通 App 中点击确认。",
+            : "已扫码，请在学习通应用中点击确认。",
         );
         return;
       }
       if (result.status === "pending") {
         setError(result.message ? ERROR_MESSAGES[result.message] ?? null : null);
-        setNotice("等待使用学习通 App 扫码…");
+        setNotice("等待使用学习通应用扫码…");
         return;
       }
       const reason = result.message ?? result.status;
@@ -782,7 +782,7 @@ export default function LearningConnectorDialog({
       updateLogin(started);
       setPhase("qr");
       setNow(Date.now());
-      setNotice("请使用学习通 App 扫描二维码。");
+      setNotice("请使用学习通应用扫描二维码。");
     } catch (caught) {
       if (dialogGenerationRef.current !== generation) return;
       setError(errorMessage(caught));
@@ -1103,7 +1103,7 @@ export default function LearningConnectorDialog({
       >
         <header className="capture-header learning-connector-header">
           <div>
-            <span className="eyebrow">LEARNING PLATFORM CONNECTOR</span>
+            <span className="eyebrow">学习平台连接</span>
             <h2 id="learning-connector-title">从学习通导入课程资料</h2>
           </div>
           <button
@@ -1118,7 +1118,7 @@ export default function LearningConnectorDialog({
         </header>
 
         <p className="learning-connector-intro">
-          使用你自己的学习通账号，在学习通 App 扫码确认。知序不会获取或保存你的学习通密码。
+          使用你自己的学习通账号，在学习通应用中扫码确认。知序不会获取或保存你的学习通密码。
         </p>
 
         <div className="learning-privacy-note">
@@ -1255,7 +1255,7 @@ export default function LearningConnectorDialog({
             </span>
             <h3>邀请学习通扫码授权</h3>
             <p>
-              点击生成一次性二维码，再使用学习通 App 扫码并确认登录。
+              点击生成一次性二维码，再使用学习通应用扫码并确认登录。
             </p>
             <div className="learning-state-actions">
               <button
@@ -1360,7 +1360,7 @@ export default function LearningConnectorDialog({
               </strong>
             </div>
             <div className="learning-qr-instructions">
-              <h3>打开学习通 App</h3>
+              <h3>打开学习通应用</h3>
               <ol>
                 <li>点击首页右上角扫一扫</li>
                 <li>扫描此处的二维码；若知序在同一部手机上打开，可用电脑打开知序来显示二维码。</li>
@@ -1403,7 +1403,7 @@ export default function LearningConnectorDialog({
           <div className="learning-preview">
             <div className="learning-step-heading">
               <div>
-                <span className="eyebrow">STEP 1 / COURSE PREVIEW</span>
+                <span className="eyebrow">第 1 步 / 课程预览</span>
                 <h3>选择要导入的课程</h3>
                 <p>
                   {readSuccessCount} / {preview.courses.length} 门资料已读取 ·{" "}
@@ -1564,7 +1564,7 @@ export default function LearningConnectorDialog({
           <div className="learning-preview">
             <div className="learning-step-heading">
               <div>
-                <span className="eyebrow">STEP 2 / FOLDER MAPPING</span>
+                <span className="eyebrow">第 2 步 / 文件夹对应</span>
                 <h3>资料要放到哪里？</h3>
                 <p>每门学习通课程可新建文件夹，或合并到已有文件夹。</p>
               </div>
@@ -1690,7 +1690,7 @@ export default function LearningConnectorDialog({
           <div className="learning-progress">
             <div className="learning-progress-heading">
               <div>
-                <span className="eyebrow">STEP 3 / BACKGROUND IMPORT</span>
+                <span className="eyebrow">第 3 步 / 后台导入</span>
                 <h3>{statusLabel(job.status)}</h3>
                 <p>
                   完成 {job.completedItems} · 跳过 {job.skippedItems} · 失败{" "}

@@ -194,10 +194,10 @@ test("personal sources drive generation, tutoring, plans and account recovery", 
   await expect(page.getByRole("log")).toContainText(customAnswer);
   await expect(profileInput).toHaveValue("");
   await expect(
-    page.getByRole("button", { name: "用画像生成资源" }),
+    page.getByRole("button", { name: "用知识库生成资源" }),
   ).toBeVisible();
 
-  await page.getByRole("button", { name: "用画像生成资源" }).click();
+  await page.getByRole("button", { name: "用知识库生成资源" }).click();
   await page.getByLabel("知识来源").selectOption({ label: folder });
   await page.getByLabel("学习主题").fill("链表");
   await page.getByRole("button", { name: "生成六类资源" }).click();

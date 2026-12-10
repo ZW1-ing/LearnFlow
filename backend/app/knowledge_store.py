@@ -10,6 +10,7 @@ from pathlib import Path
 from threading import RLock
 from uuid import uuid4
 
+from .asset_translation import content_hash, needs_chinese_translation
 from .domain import utc_now
 from .ingestion import (
     KnowledgeChunkDraft,
@@ -33,6 +34,7 @@ from .knowledge_domain import (
     normalize_tags,
 )
 from .tenancy import DEFAULT_WORKSPACE_ID
+from .text_quality import clean_ocr_excerpt, clean_ocr_text
 
 DEFAULT_MAX_WORKSPACE_BYTES = 500 * 1024 * 1024
 DEFAULT_MAX_WORKSPACE_ASSETS = 500
@@ -64,6 +66,7 @@ class KnowledgeStore:
         self._connection.create_function(
             "lf_has_body", 1, lambda content: bool(content and content.strip()), deterministic=True
         )
+        self._connection.create_function("lf_content_hash", 1, content_hash, deterministic=True)
         with self._lock, self.connection:
             self.connection.executescript(
                 """
@@ -125,6 +128,15 @@ class KnowledgeStore:
                     ON knowledge_chunks(asset_id);
                 CREATE INDEX IF NOT EXISTS idx_chunks_course
                     ON knowledge_chunks(course_id, created_at);
+
+                CREATE TABLE IF NOT EXISTS asset_translations (
+                    asset_id TEXT NOT NULL REFERENCES knowledge_assets(id) ON DELETE CASCADE,
+                    workspace_id TEXT NOT NULL,
+                    content_hash TEXT NOT NULL,
+                    chinese_content TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (asset_id, workspace_id, content_hash)
+                );
 
                 CREATE TABLE IF NOT EXISTS knowledge_seed_markers (
                     key TEXT PRIMARY KEY,
@@ -466,7 +478,13 @@ class KnowledgeStore:
 
         asset_id = uuid4().hex
         now = utc_now()
-        summary = excerpt(extraction.text) if extraction.text else chunks[0].excerpt
+        summary = (
+            clean_ocr_excerpt(extraction.text)
+            if kind == "image" and extraction.text
+            else excerpt(extraction.text) if extraction.text else chunks[0].excerpt
+        )
+        if kind == "image" and extraction.text and not summary:
+            summary = "图片已保存；未提取到可靠文字内容。"
         with self._lock, self.connection:
             self.connection.execute(
                 """
@@ -647,7 +665,13 @@ class KnowledgeStore:
             extraction=extraction,
             kind=kind,
         )
-        summary = excerpt(extraction.text) if extraction.text else chunks[0].excerpt
+        summary = (
+            clean_ocr_excerpt(extraction.text)
+            if kind == "image" and extraction.text
+            else excerpt(extraction.text) if extraction.text else chunks[0].excerpt
+        )
+        if kind == "image" and extraction.text and not summary:
+            summary = "图片已保存；未提取到可靠文字内容。"
         now = utc_now()
         old_relpath: str | None = None
         created = existing is None
@@ -863,6 +887,13 @@ class KnowledgeStore:
                 """,
                 (asset_id, workspace_id),
             ).fetchall()
+            translation = self.connection.execute(
+                """
+                SELECT chinese_content FROM asset_translations
+                WHERE asset_id = ? AND workspace_id = ? AND content_hash = ?
+                """,
+                (asset_id, workspace_id, content_hash(row["content"])),
+            ).fetchone() if row["kind"] == "image" else None
         asset = self._asset_from_row(row)
         file_available = bool(
             row["file_relpath"] and self._safe_path(row["file_relpath"]).is_file()
@@ -871,7 +902,38 @@ class KnowledgeStore:
             **asset.model_dump(),
             chunks=[self._chunk_from_row(item) for item in chunk_rows],
             file_available=file_available,
+            readable_content=(
+                clean_ocr_text(asset.content, limit=None) if asset.kind == "image" else None
+            ),
+            chinese_content=translation["chinese_content"] if translation else None,
+            needs_translation=asset.kind == "image" and needs_chinese_translation(asset.content),
         )
+
+    def save_asset_translation(
+        self,
+        asset_id: str,
+        workspace_id: str,
+        source_hash: str,
+        chinese_content: str,
+    ) -> bool:
+        # A single INSERT ... SELECT atomically checks the current source before
+        # saving, including when another process changed or deleted the asset.
+        # No model/network operation runs while this store lock is held.
+        with self._lock, self.connection:
+            result = self.connection.execute(
+                """
+                INSERT INTO asset_translations
+                    (asset_id, workspace_id, content_hash, chinese_content, created_at)
+                SELECT id, workspace_id, ?, ?, ? FROM knowledge_assets
+                WHERE id = ? AND workspace_id = ? AND kind = 'image'
+                  AND lf_content_hash(content) = ?
+                ON CONFLICT(asset_id, workspace_id, content_hash) DO UPDATE
+                SET chinese_content = excluded.chinese_content,
+                    created_at = excluded.created_at
+                """,
+                (source_hash, chinese_content, utc_now(), asset_id, workspace_id, source_hash),
+            )
+            return result.rowcount == 1
 
     def delete_asset(
         self,
@@ -978,6 +1040,7 @@ class KnowledgeStore:
                 """
                 WITH candidates AS (
                     SELECT c.id, a.id AS asset_id, a.title AS asset_title,
+                           a.kind AS asset_kind,
                            c.course_id, co.title AS course_title, c.title, c.excerpt,
                            c.tags_json, c.created_at, c.rowid AS chunk_order,
                            (:query = ''
@@ -1004,11 +1067,11 @@ class KnowledgeStore:
                           WHERE hit.asset_id = c.asset_id AND hit.matches_chunk
                       )
                 )
-                SELECT id, asset_id, asset_title, course_id, course_title, title,
+                SELECT id, asset_id, asset_title, asset_kind, course_id, course_title, title,
                        excerpt, tags_json, created_at, chunk_order
                 FROM candidates WHERE matches_chunk
                 UNION ALL
-                SELECT id, asset_id, asset_title, course_id, course_title, asset_title,
+                SELECT id, asset_id, asset_title, asset_kind, course_id, course_title, asset_title,
                        match_excerpt, tags_json, created_at, chunk_order
                 FROM fallback WHERE match_excerpt IS NOT NULL
                 ORDER BY created_at DESC, chunk_order DESC
@@ -1091,7 +1154,12 @@ class KnowledgeStore:
         extraction: TextExtraction,
         kind: str,
     ) -> list[KnowledgeChunkDraft]:
-        chunks = build_knowledge(extraction.text, title, tags)
+        source_text = (
+            clean_ocr_text(extraction.text)
+            if kind == "image" and extraction.text
+            else extraction.text
+        )
+        chunks = build_knowledge(source_text, title, tags)
         if chunks:
             return chunks
         placeholder = f"图片资料：{title}" if kind == "image" else f"资料：{title}"
@@ -1186,6 +1254,7 @@ class KnowledgeStore:
                 c.id,
                 c.asset_id,
                 a.title AS asset_title,
+                a.kind AS asset_kind,
                 c.course_id,
                 co.title AS course_title,
                 c.title,
@@ -1211,6 +1280,9 @@ class KnowledgeStore:
 
     @staticmethod
     def _asset_from_row(row: sqlite3.Row) -> KnowledgeAsset:
+        summary = row["summary"]
+        if row["kind"] == "image" and summary:
+            summary = clean_ocr_excerpt(summary) or "图片已保存；未提取到可靠文字内容。"
         return KnowledgeAsset(
             id=row["id"],
             course_id=row["course_id"],
@@ -1220,7 +1292,7 @@ class KnowledgeStore:
             original_name=row["original_name"],
             mime_type=row["mime_type"],
             status=row["status"],
-            summary=row["summary"],
+            summary=summary,
             content=row["content"],
             tags=json.loads(row["tags_json"]),
             knowledge_count=row["knowledge_count"],
@@ -1232,6 +1304,9 @@ class KnowledgeStore:
 
     @staticmethod
     def _chunk_from_row(row: sqlite3.Row) -> KnowledgeChunk:
+        chunk_excerpt = row["excerpt"]
+        if row["asset_kind"] == "image":
+            chunk_excerpt = clean_ocr_excerpt(chunk_excerpt) or "这张图片暂未提取到可读文字。"
         return KnowledgeChunk(
             id=row["id"],
             asset_id=row["asset_id"],
@@ -1239,7 +1314,7 @@ class KnowledgeStore:
             course_id=row["course_id"],
             course_title=row["course_title"],
             title=row["title"],
-            excerpt=row["excerpt"],
+            excerpt=chunk_excerpt,
             tags=json.loads(row["tags_json"]),
         )
 

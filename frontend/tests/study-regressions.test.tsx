@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useCallback, useState } from "react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { knowledgeApi } from "../src/api";
 import ResourcePanel from "../src/components/ResourcePanel";
 import ProfilePage from "../src/pages/ProfilePage";
 import StudioPage from "../src/pages/StudioPage";
@@ -54,7 +55,8 @@ function deferredResponse() {
   return resolve;
 }
 
-afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => { vi.spyOn(knowledgeApi, "search").mockResolvedValue([]); });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 test("a learner can clear and replace the suggested Studio topic", () => {
   function Harness() {
@@ -68,7 +70,7 @@ test("a learner can clear and replace the suggested Studio topic", () => {
 
   render(<Harness />);
   const input = screen.getByRole("combobox", { name: "学习主题" });
-  expect(input).toHaveValue("数据结构");
+  expect(input).toHaveValue("算法笔记");
 
   fireEvent.change(input, { target: { value: "" } });
   expect(input).toHaveValue("");

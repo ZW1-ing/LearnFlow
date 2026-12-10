@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useCallback, useState } from "react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { knowledgeApi } from "../src/api";
 import PathPage from "../src/pages/PathPage";
 import ProfilePage from "../src/pages/ProfilePage";
 import StudioPage from "../src/pages/StudioPage";
@@ -92,6 +93,8 @@ function archived(
     lastAssessmentAt: null,
   };
 }
+
+beforeEach(() => { vi.spyOn(knowledgeApi, "search").mockResolvedValue([]); });
 
 afterEach(() => {
   window.localStorage.clear();

@@ -113,9 +113,9 @@ export default function PathPage({
       <div className="empty-page">
         <Route size={28} />
         <h2>还没有学习路径</h2>
-        <p>路径会结合目标、薄弱点和学习节奏自动生成。</p>
+        <p>直接根据知识库安排学习顺序，画像可以之后补充。</p>
         <button className="primary-button" onClick={onNeedLearner}>
-          建立我的学习画像
+          使用知识库开始
         </button>
       </div>
     );
@@ -146,7 +146,7 @@ export default function PathPage({
     <div className="page-stack">
       <section className="path-intro">
         <div>
-          <span className="eyebrow">ADAPTIVE ROUTE</span>
+          <span className="eyebrow">自适应学习路径</span>
           <h2>不是固定课程目录，而是你的下一步。</h2>
           <p>节点顺序和推荐媒介会随画像、练习与评估结果变化。</p>
         </div>
@@ -227,7 +227,7 @@ export default function PathPage({
         <>
           <div className="path-summary">
             <div>
-              <span className="eyebrow">CURRENT PLAN</span>
+              <span className="eyebrow">当前学习计划</span>
               <h3>{path.title}</h3>
             </div>
             <p>{path.adjustment_note}</p>
@@ -267,7 +267,7 @@ export default function PathPage({
                 </div>
                 <article>
                   <div className="path-node-top">
-                    <span>STEP {String(index + 1).padStart(2, "0")}</span>
+                    <span>步骤 {String(index + 1).padStart(2, "0")}</span>
                     <strong>
                       {node.status === "completed"
                         ? "已完成"

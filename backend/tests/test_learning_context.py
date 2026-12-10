@@ -467,14 +467,15 @@ async def test_personal_course_level_quiz_updates_only_actual_point_mastery(
 
 
 @pytest.mark.asyncio
-async def test_empty_personal_course_never_generates_known_topic_sample(workspace):
+@pytest.mark.parametrize("topic", ["人工智能概述", "Empty course"])
+async def test_empty_personal_course_never_generates_known_topic_sample(workspace, topic):
     _, client, _ = workspace
     learner = await _learner(client)
     course = (await client.post("/api/courses", json={"title": "Empty course"})).json()
     run = (
         await client.post(
             f"/api/learners/{learner['id']}/runs",
-            json={"topic": "人工智能概述", "courseId": course["id"]},
+            json={"topic": topic, "courseId": course["id"]},
         )
     ).json()
 
@@ -482,3 +483,104 @@ async def test_empty_personal_course_never_generates_known_topic_sample(workspac
 
     assert snapshot["status"] == "failed"
     assert snapshot["resources"] == []
+
+
+@pytest.mark.asyncio
+async def test_empty_profile_can_generate_from_the_whole_owned_folder(workspace):
+    _, client, _ = workspace
+    learner = await _learner(client)
+    assert learner["profile"]["dimensions"] == {}
+    course = (await client.post("/api/courses", json={"title": "Python 课堂"})).json()
+    for index in range(8):
+        response = await client.post(
+            f"/api/courses/{course['id']}/notes",
+            json={
+                "title": f"课堂记录 {index}",
+                "content": f"# 知识点 {index}\n\n独立课堂内容编号 {index}，需要保留在整理结果中。",
+            },
+        )
+        assert response.status_code == 201
+
+    run = (
+        await client.post(
+            f"/api/learners/{learner['id']}/runs",
+            json={"topic": "Python 课堂", "courseId": course["id"]},
+        )
+    ).json()
+    snapshot = await _run_snapshot(client, run["id"])
+
+    assert snapshot["status"] == "partial"
+    by_type = {resource["type"]: resource for resource in snapshot["resources"]}
+    assert set(by_type) == {"document", "mindmap", "slides", "animation"}
+    for resource in by_type.values():
+        assert resource["metadata"]["generated_by"] == "extractive"
+        assert {source["courseTitle"] for source in resource["metadata"]["sources"]} == {
+            "Python 课堂"
+        }
+        for index in range(8):
+            assert f"独立课堂内容编号 {index}" in str(resource["content"])
+    assert (await client.get("/api/learners/current")).json()["learner"]["profile"][
+        "dimensions"
+    ] == {}
+
+
+@pytest.mark.asyncio
+async def test_folder_generation_keeps_assets_beyond_the_search_page(workspace):
+    _, client, _ = workspace
+    learner = await _learner(client)
+    course = (await client.post("/api/courses", json={"title": "资料合集"})).json()
+    note = await client.post(
+        f"/api/courses/{course['id']}/notes",
+        json={"title": "独立笔记", "content": "较早添加的独立资料也需要被整理。"},
+    )
+    assert note.status_code == 201
+    for index in range(2):
+        note = await client.post(
+            f"/api/courses/{course['id']}/notes",
+            json={
+                "title": f"长篇讲义 {index}",
+                "content": "\n\n".join(f"片段 {number}：" + "知识正文" * 170 for number in range(60)),
+            },
+        )
+        assert note.status_code == 201
+    page = await client.get("/api/knowledge/search", params={"courseId": course["id"]})
+    assert len(page.json()["items"]) == 100
+    assert all(item["assetTitle"] != "独立笔记" for item in page.json()["items"])
+
+    run = (
+        await client.post(
+            f"/api/learners/{learner['id']}/runs",
+            json={"topic": "资料合集", "courseId": course["id"]},
+        )
+    ).json()
+    snapshot = await _run_snapshot(client, run["id"])
+
+    assert snapshot["status"] == "partial"
+    for resource in snapshot["resources"]:
+        assert "较早添加的独立资料也需要被整理" in str(resource["content"])
+        assert {source["assetTitle"] for source in resource["metadata"]["sources"]} == {
+            "独立笔记", "长篇讲义 0", "长篇讲义 1"
+        }
+
+
+@pytest.mark.asyncio
+async def test_folder_generation_rejects_a_different_accounts_folder(workspace):
+    app, first, _ = workspace
+    course = await _personal_course(first)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as second:
+        await second.post(
+            "/api/auth/register",
+            json={
+                "name": "Other learner",
+                "email": "folder-owner@example.com",
+                "password": "LearningPass123!",
+            },
+        )
+        learner = await _learner(second)
+        response = await second.post(
+            f"/api/learners/{learner['id']}/runs",
+            json={"topic": "Python", "courseId": course["id"]},
+        )
+    assert response.status_code == 404

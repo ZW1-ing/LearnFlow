@@ -294,7 +294,7 @@ test("profile page can create a personal learner", async () => {
     await screen.findByRole("button", { name: "学习画像" }),
   );
   fireEvent.click(
-    screen.getByRole("button", { name: "建立我的学习画像" }),
+    await screen.findByRole("button", { name: "建立我的学习画像" }),
   );
 
   await waitFor(() => {
@@ -302,7 +302,7 @@ test("profile page can create a personal learner", async () => {
   });
 });
 
-test("learner-dependent pages guide the user to create a personal profile", async () => {
+test("starting knowledge generation keeps the user in the studio with an empty profile", async () => {
   installApi();
   render(<App />);
 
@@ -310,9 +310,11 @@ test("learner-dependent pages guide the user to create a personal profile", asyn
     await screen.findByRole("button", { name: "智能生成" }),
   );
 
-  expect(
-    await screen.findByRole("button", { name: "建立我的学习画像" }),
-  ).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "使用知识库开始" }));
+
+  expect(await screen.findByLabelText("知识来源")).toHaveValue(course.id);
+  expect(screen.queryByText("让系统先认识你")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "学习画像" })).toHaveTextContent("可选");
 });
 
 test("empty dashboard create action opens the course form directly", async () => {

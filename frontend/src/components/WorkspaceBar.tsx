@@ -62,7 +62,7 @@ export default function WorkspaceBar({
               ? "学习画像 8 项齐全"
               : profileReady
                 ? `学习画像 ${profileCount}/8 项`
-                : "学习画像 尚未建立"
+                : "学习画像 可选补充"
           }
         >
           <BrainCircuit size={15} />
@@ -70,7 +70,7 @@ export default function WorkspaceBar({
             ? "画像已完成"
             : profileReady
               ? `画像 ${profileCount}/8`
-              : "画像待建立"}
+              : "画像可选"}
         </button>
         <button
           data-ready={

@@ -103,8 +103,7 @@ export function createDefaultWorkspace(): WorkspaceState {
   return {
     courseId: "ai-intro",
     sourceCourseId: null,
-    // Empty means "let the profile decide". A hardcoded topic silently
-    // ignored whatever the learner said in the interview.
+    // The studio chooses a topic from the selected knowledge folder.
     activeTopic: "",
     latestRunId: null,
     latestRunStatus: "idle",
@@ -288,17 +287,9 @@ export function deriveNextAction(
 ): NextAction {
   if (!learner) {
     return {
-      target: "home",
-      label: "建立学习画像",
-      reason: "先记录你的学习目标、基础和偏好",
-    };
-  }
-
-  if (Object.keys(learner.profile.dimensions).length === 0) {
-    return {
-      target: "profile",
-      label: "开始学习画像",
-      reason: "先记录一点学习情况，后续可随时补充",
+      target: "studio",
+      label: "用知识库生成资源",
+      reason: "选择自己的资料即可开始，画像可随时补充",
     };
   }
 

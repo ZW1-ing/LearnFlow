@@ -46,6 +46,21 @@ test("idle learner is directed to resource generation", () => {
   );
 });
 
+test("knowledge generation does not require an existing learner or profile dimensions", () => {
+  const emptyLearner = { ...learner, persona_id: null, profile: { dimensions: {}, mastery: {} } };
+  expect(deriveNextAction(null, createDefaultWorkspace()).target).toBe("studio");
+  expect(deriveNextAction(emptyLearner, createDefaultWorkspace()).target).toBe("studio");
+});
+
+test("an empty profile never hides an accepted generation task", () => {
+  const emptyLearner = { ...learner, profile: { dimensions: {}, mastery: {} } };
+  const action = deriveNextAction(emptyLearner, {
+    ...createDefaultWorkspace(), latestRunId: "accepted", latestRunStatus: "running",
+  });
+  expect(action.target).toBe("studio");
+  expect(action.label).toBe("恢复生成进度");
+});
+
 test("a partially completed profile remains usable and is not a forced next step", () => {
   const partial = {
     ...learner,

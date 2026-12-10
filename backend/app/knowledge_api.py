@@ -15,6 +15,11 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse, Response
 
+from .asset_translation import (
+    AssetTranslationService,
+    TranslationSourceChanged,
+    TranslationUnavailable,
+)
 from .auth import AuthContext, AuthManager
 from .document_preview import DocumentPreviewError, build_document_preview, safe_inline_type
 from .ingestion import (
@@ -62,6 +67,7 @@ async def _save_upload(upload: UploadFile, destination: Path) -> int:
 def build_knowledge_router(
     store: KnowledgeStore,
     auth_manager: AuthManager,
+    translation_service: AssetTranslationService,
 ) -> APIRouter:
     router = APIRouter(
         prefix="/api",
@@ -325,6 +331,20 @@ def build_knowledge_router(
         if asset is None:
             raise HTTPException(status_code=404, detail="asset_not_found")
         return asset
+
+    @router.post("/assets/{asset_id}/translate", response_model=AssetDetail)
+    async def translate_asset(
+        asset_id: str,
+        auth: AuthContext = Depends(auth_manager.require_auth),
+    ) -> AssetDetail:
+        try:
+            return await translation_service.translate(asset_id, auth.workspace_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="asset_not_found") from exc
+        except TranslationSourceChanged as exc:
+            raise HTTPException(status_code=409, detail="translation_source_changed") from exc
+        except TranslationUnavailable as exc:
+            raise HTTPException(status_code=503, detail="translation_unavailable") from exc
 
     @router.get("/assets/{asset_id}/file/preview")
     def preview_asset_file(
