@@ -308,6 +308,7 @@ function App() {
   const [signingOut, setSigningOut] = useState(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [modelMode, setModelMode] = useState<string | null>(null);
+  const [serviceOnline, setServiceOnline] = useState<boolean | null>(null);
   const [knowledgeSearch, setKnowledgeSearch] = useState({ query: "", tag: null as string | null });
   const [mobile, setMobile] = useState(
     () => typeof window.matchMedia === "function" && window.matchMedia("(max-width: 900px)").matches,
@@ -546,8 +547,15 @@ function App() {
   useEffect(() => {
     const controller = new AbortController();
     api.getHealth(controller.signal)
-      .then((health) => { if (!controller.signal.aborted) setModelMode(health.model_mode); })
-      .catch(() => {});
+      .then((health) => {
+        if (controller.signal.aborted) return;
+        setServiceOnline(health.status === "ok");
+        setModelMode(health.model_mode);
+      })
+      .catch((caught) => {
+        if (controller.signal.aborted || (caught instanceof DOMException && caught.name === "AbortError")) return;
+        setServiceOnline(false);
+      });
     return () => controller.abort();
   }, []);
 
@@ -837,6 +845,20 @@ function App() {
     else navigate(toolNextAction.target);
   };
   const learningReady = !restoringLearner && !restoreError;
+  const modeLabel = serviceOnline === false
+    ? "连接中断"
+    : modelMode === "live"
+      ? "AI 已配置"
+      : modelMode === "mock"
+        ? "在线 · 基础模式"
+        : "连接中";
+  const modeTitle = serviceOnline === false
+    ? "暂时无法连接知序服务，请检查网络后刷新"
+    : modelMode === "live"
+      ? "AI 服务已配置；每份资源会标明实际生成方式"
+      : modelMode === "mock"
+        ? "知识库在线；当前未配置大模型，使用本地规则整理资料"
+        : "正在检查服务状态";
   const onDashboard = active === "home" && !activeAssetId && (Boolean(overview) || (!knowledgeLoading && !knowledgeError));
   const hasLibraryPage = active === "home" || active === "courses" || active === "knowledge";
   const pageName = active === "courses" && activeCourse ? "course-detail" : active;
@@ -963,12 +985,15 @@ function App() {
             >
               {signingOut ? <LoaderCircle className="spin" size={17} /> : <LogOut size={17} />}
             </button>
-            <div className="mode-chip" data-mode={modelMode} title={
-              modelMode === "live" ? "AI 服务已配置；每份资源会标明实际生成方式" :
-              modelMode === "mock" ? "当前使用离线资料整理，部分资源需要连接 AI 服务" : "正在检查服务状态"
-            }>
+            <div
+              className="mode-chip"
+              data-mode={serviceOnline === false ? "offline" : modelMode}
+              aria-label={modeTitle}
+              aria-live="polite"
+              title={modeTitle}
+            >
               <span className="status-dot" />
-              {modelMode === "live" ? "AI 已配置" : modelMode === "mock" ? "离线模式" : "连接中"}
+              {modeLabel}
             </div>
           </div>
         </header>
@@ -1164,7 +1189,13 @@ function App() {
                 }}
               />
             </nav>
-            <small>{modelMode === "live" ? "AI 服务已配置" : "离线资料整理模式"}</small>
+            <small>
+              {serviceOnline === false
+                ? "服务连接中断"
+                : modelMode === "live"
+                  ? "AI 服务已配置"
+                  : "在线知识库 · 本地规则模式"}
+            </small>
           </section>
         </div>
       ) : null}

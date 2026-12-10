@@ -146,6 +146,14 @@ test("app opens on the personal knowledge workspace", async () => {
   ).not.toBeInTheDocument();
 });
 
+test("online service with an unconfigured model is not labeled offline", async () => {
+  installApi();
+  render(<App />);
+
+  expect(await screen.findByText("在线 · 基础模式")).toBeInTheDocument();
+  expect(screen.queryByText("离线模式")).not.toBeInTheDocument();
+});
+
 test("anonymous visitor is required to sign in", async () => {
   vi.stubGlobal(
     "fetch",
